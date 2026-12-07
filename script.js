@@ -18,7 +18,7 @@ const REGIONS = [
 
 const NATIONALITIES = [
   "대한민국", "미국", "도미니카공화국", "푸에르토리코", "쿠바",
-  "베네수엘라", "일본", "대만", "캐나다", "호주"
+  "베네수엘라", "일본", "대만", "캐나다", "호주", "파나마"
 ];
 
 const PITCH_TYPES = ["직구", "슬라이더", "커브", "체인지업", "포크", "커터", "싱커"];
@@ -256,6 +256,11 @@ function roundSalaryFor(p, won) {
 function normalizeAllSalaries() {
   if (!state || !Array.isArray(state.teams)) return;
   const fixP = p => {
+    // 달러 금액을 '만원'으로 잘못 넣어 1만 배가 된 외국인 연봉 바로잡기 (3,000만 달러 초과는 비정상)
+    if (isForeignPlayer(p) && (p.salaryWon || 0) > 30000000 * USD_KRW) {
+      p.salaryWon = Math.round(p.salaryWon / 10000);
+      if (p.contract && p.contract.salary > 30000000 * USD_KRW) p.contract.salary = Math.round(p.contract.salary / 10000);
+    }
     if (!p || typeof p.salaryWon !== "number") return;
     const r = roundSalaryFor(p, p.salaryWon);
     if (r !== p.salaryWon) p.salaryWon = Math.max(MIN_SALARY_WON, r);
@@ -269,6 +274,32 @@ function normalizeAllSalaries() {
 // 외국인 선수 연봉은 달러 표기 (1달러 = 1,350원 기준, 내부 값은 원)
 const USD_KRW = 1350;
 function isForeignPlayer(p) { return !!(p && (p.isForeign || (p.nationality && p.nationality !== "대한민국"))); }
+// 나이 = 시즌 연도 - 출생 연도 (생년월일이 있으면 항상 그것을 기준으로)
+const curSeasonYear = () => (typeof state !== "undefined" && state && state.seasonYear) || 2026;
+function birthYearOf(x) { const m = /^(\d{4})/.exec(String((x && x.birthDate) || "")); return m ? parseInt(m[1], 10) : null; }
+function syncAgeFromBirth(p) { const by = birthYearOf(p); if (by) p.age = Math.max(15, Math.min(60, curSeasonYear() - by)); return p.age; }
+// 포수·2루수·3루수·유격수는 우투만
+const RIGHT_THROW_ONLY_POS = ["C", "2B", "3B", "SS"];
+function enforceThrowRule(p) { if (RIGHT_THROW_ONLY_POS.includes(p.pos) && p.throws === "L") { p.throws = "R"; return true; } return false; }
+// 입단 연도·서비스 일수: 나이에 맞게 (고졸 19세 · 대졸 23세 입단 기준)
+function deriveCareerStart(p) {
+  const sy = curSeasonYear();
+  if (p.isForeign) return sy - rand(0, 2);
+  const debut = (p.college ? 23 : 19) + rand(0, 1);
+  return Math.min(sy, Math.max(sy - 25, sy - Math.max(0, (p.age || 20) - debut)));
+}
+function fixCareerService(p, trustStartYear = false) {
+  const sy = curSeasonYear();
+  const by = birthYearOf(p);
+  const minStart = by ? by + 17 : sy - 28;
+  if (!p.startYear || p.startYear > sy || p.startYear < minStart) p.startYear = deriveCareerStart(p);
+  const cap = () => Math.max(0, sy - p.startYear) * 145 + 145;
+  if ((p.serviceDays || 0) > cap()) {
+    // 서비스 일수가 입단 연도로 설명이 안 되면: 입단 연도를 앞당기고(나이 한도 안), 그래도 넘치면 서비스 일수를 줄임
+    if (!trustStartYear) p.startYear = Math.max(minStart, sy - Math.ceil((p.serviceDays || 0) / 145));
+    if (p.serviceDays > cap()) p.serviceDays = Math.max(0, sy - p.startYear) * rand(90, 140);
+  }
+}
 function formatUsd(won) {
   const man = (Number(won) || 0) / USD_KRW / 10000;
   return `${man >= 100 ? Math.round(man).toLocaleString() : man.toFixed(1).replace(/\.0$/, "")}만 달러`;
@@ -775,10 +806,14 @@ function migratePlayerRosterFields(player, idx = 0) {
   }
 
   if (!player.form) player.form = "보통";
-  if (!player.role) player.role = player.pos === "SP" ? "선발" : player.pos === "CP" ? "마무리" : "추격조";
+  if (!isPitcherPos(player.pos)) player.role = "";
+  else if (!player.role) player.role = player.pos === "SP" ? "선발" : player.pos === "CP" ? "마무리" : "추격조";
+  syncAgeFromBirth(player);
+  enforceThrowRule(player);
   if (!Array.isArray(player.recentPitchLog3d)) player.recentPitchLog3d = [];
   if (!Array.isArray(player.awards)) player.awards = [];
-  if (typeof player.serviceDays !== "number") player.serviceDays = Math.max(0, (player.age - 19) * 90);
+  if (typeof player.serviceDays !== "number") player.serviceDays = 0;
+  fixCareerService(player);
   if (typeof player.fatigue !== "number") player.fatigue = 0;
   if (typeof player.recent2ndGames7d !== "number") player.recent2ndGames7d = 0;
   if (typeof player.recent1stGames7d !== "number") player.recent1stGames7d = 0;
@@ -847,7 +882,7 @@ function generatePlayer(pos, usedNames, idx, team = null) {
   const by = rand(1992, 2006);
   const bm = String(rand(1, 12)).padStart(2, "0");
   const bd = String(rand(1, 28)).padStart(2, "0");
-  const age = clampInt(2026 - by + 1, 18, 46, 25);
+  const age = clampInt(curSeasonYear() - by, 18, 46, 25);
 
   const birthRegion = team && team.homeRegion && idx % 4 === 0
     ? team.homeRegion
@@ -863,7 +898,7 @@ function generatePlayer(pos, usedNames, idx, team = null) {
   const recovery = sampleNormal(55, 11, 20, 99);
   const gbfb = clampInt(Math.round(sampleNormal(0, 18, -50, 50)), -50, 50, 0);
   const hold = sampleNormal(55, 11, 20, 99);
-  const throwsHand = idx % 4 === 0 ? "L" : "R";
+  const throwsHand = idx % 4 === 0 && !RIGHT_THROW_ONLY_POS.includes(normPos) ? "L" : "R";
 
   const contact = sampleNormal(55, 11, 20, 99);
   const gap = sampleNormal(55, 11, 20, 99);
@@ -889,7 +924,7 @@ function generatePlayer(pos, usedNames, idx, team = null) {
     highSchool,
     college,
     prefTask: pitcher ? (normPos === "SP" ? "선발투수" : normPos === "CP" ? "마무리투수" : "중간계투") : `${normPos} 주전 출전`,
-    startYear: rand(2016, 2025),
+    startYear: 0,
     squad,
     level: squad === "FIRST" ? "1군" : "2군",
     isDevelopmental: false,
@@ -897,10 +932,10 @@ function generatePlayer(pos, usedNames, idx, team = null) {
     military: isForeign ? "해당 없음" : (age >= 28 ? "군필" : "미필"),
     recallDate: "",
     form: "보통",
-    role: normPos === "SP" ? "선발" : normPos === "CP" ? "마무리" : "추격조",
+    role: !pitcher ? "" : normPos === "SP" ? "선발" : normPos === "CP" ? "마무리" : "추격조",
     recentPitchLog3d: [],
     awards: [],
-    serviceDays: Math.max(0, (age - 19) * 85),
+    serviceDays: 0,
     fatigue: 0,
     recent2ndGames7d: 0,
     recent1stGames7d: 0,
@@ -943,6 +978,8 @@ function generatePlayer(pos, usedNames, idx, team = null) {
   };
   player.salaryWon = calcInitialSalaryWon(player, squad === "FIRST");
   player.contract.salary = player.salaryWon;
+  player.startYear = deriveCareerStart(player);
+  player.serviceDays = Math.max(0, curSeasonYear() - player.startYear) * rand(40, 130);
   return player;
 }
 
@@ -1343,7 +1380,7 @@ function ensureTeamStaff(team, usedNames = new Set()) {
     }
   });
   team.staffList.forEach((s, idx) => {
-    if (!REGIONS.includes(s.birthRegion)) s.birthRegion = team.homeRegion || "서울";
+    if (!REGIONS.includes(s.birthRegion) && s.birthRegion !== "-") s.birthRegion = team.homeRegion || "서울";
     if (!s.highSchool) s.highSchool = pickHighSchoolForRegion(s.birthRegion);
     if (s.college === undefined) s.college = pickCollegeRandomly(idx % 2 === 0);
     if (typeof s.coachYears !== "number") s.coachYears = rand(1, 6);
@@ -4294,11 +4331,13 @@ function populateAllSelects() {
   const colOpts = `<option value="">없음 (고졸)</option>${optionsHtml(schools.colleges.map(c => [c, c]))}`;
   const natOpts = optionsHtml(NATIONALITIES.map(n => [n, n]));
   const regionOpts = optionsHtml(REGIONS.map(r => [r, r]));
-  ["sBasicCollege"].forEach(id => setHtml(id, colOpts));
+  void colOpts;
   setHtml("pBasicCollegeList", optionsHtml(["해외대 졸", ...schools.colleges].map(c => [c, c])));
   ["pBasicOrigin", "sBasicOrigin"].forEach(id => setHtml(id, natOpts));
   ["pBasicBirthRegion", "sBasicBirthRegion", "tBasicHomeRegion"].forEach(id => setHtml(id, regionOpts));
   setHtml("pBasicBirthRegion", `<option value="-">- (해외)</option>` + regionOpts);
+  setHtml("sBasicBirthRegion", `<option value="-">- (해외)</option>` + regionOpts);
+  setHtml("sBasicCollegeList", optionsHtml(["해외대 졸", ...schools.colleges].map(c => [c, c])));
 }
 
 function syncSchoolSelectsByRegion(regionSelectId, hsSelectId, selectedSchool = null) {
@@ -4418,6 +4457,10 @@ function teamNumberHolders(team) {
 function teamNumberOwner(team, num, excludeObj = null) {
   const h = teamNumberHolders(team).find(x => x.o !== excludeObj && x.o.role !== GM_ROLE && parseInt(x.o.number, 10) === num);
   return h ? h.o : null;
+}
+function numberOwnerText(team, o) {
+  const isStaff = teamNumberHolders(team).some(x => x.o === o && x.kind === "staff");
+  return isStaff ? `${o.role} ${o.name}` : `${posKorean(o)} ${o.name} 선수`;
 }
 function pickAvailableNumberForStaffOrPlayer(team, preferredNum, excludeId = null) {
   const blocked = new Set(team.id !== undefined ? ensureTeamRetiredNumbers(team, team.id) : []);
@@ -4849,11 +4892,14 @@ function savePlayerBasicEditor() {
   if (reqNum !== parseInt(p.number, 10)) {
     if (ensureTeamRetiredNumbers(team, team.id).includes(reqNum)) { notify(`#${reqNum}은(는) 영구결번입니다.`); return; }
     const dupOwner = teamNumberOwner(team, reqNum, p);
-    if (dupOwner) { notify(`#${reqNum}은(는) 이미 ${dupOwner.role ? `${dupOwner.role} ${dupOwner.name}` : `${dupOwner.name} 선수`}이(가) 사용 중입니다.`); return; }
+    if (dupOwner) { notify(`#${reqNum}은(는) 이미 ${numberOwnerText(team, dupOwner)}이(가) 사용 중입니다.`); return; }
   }
   p.number = reqNum;
   const thr = getVal("pBasicThrows"), bat = getVal("pBasicBats");
-  if (["L", "R", "LU", "RU"].includes(thr)) { p.throws = thr[0]; p.armSlot = thr.endsWith("U") ? "UNDER" : "OVER"; }
+  if (["L", "R", "LU", "RU"].includes(thr)) {
+    if (thr[0] === "L" && RIGHT_THROW_ONLY_POS.includes(p.pos)) { notify(`${posKorean(p)}는 좌투로 설정할 수 없습니다.`); return; }
+    p.throws = thr[0]; p.armSlot = thr.endsWith("U") ? "UNDER" : "OVER";
+  }
   if (["L", "R", "S"].includes(bat)) p.bats = bat;
   const nameVal = getVal("pBasicName").trim();
   if (nameVal) p.name = nameVal;
@@ -4870,6 +4916,8 @@ function savePlayerBasicEditor() {
   p.weightKg = clampInt(getVal("pBasicWeight"), 55, 145, p.weightKg);
   if (isPitcherPos(p.pos)) p.prefTask = getVal("pBasicPrefTask") || normalizePrefTask(p);
   p.startYear = clampInt(getVal("pBasicStartYear"), 1995, 2040, p.startYear);
+  syncAgeFromBirth(p);
+  fixCareerService(p, true); // 직접 고친 입단 연도는 그대로 두고 서비스 일수를 맞춤
   saveToStorage();
   renderAll();
   notify("선수 기본 정보가 저장되었습니다.");
@@ -4906,12 +4954,15 @@ function savePlayerAdvancedEditor() {
   }
   const dupOwner = teamNumberOwner(team, reqNum, p);
   if (dupOwner) {
-    notify(`#${reqNum}은(는) 이미 ${dupOwner.role ? `${dupOwner.role} ${dupOwner.name}` : `${dupOwner.name} 선수`}이(가) 사용 중입니다.`);
+    notify(`#${reqNum}은(는) 이미 ${numberOwnerText(team, dupOwner)}이(가) 사용 중입니다.`);
     return;
   }
 
+  const nextPos = normalizePos(getVal("pAdvPos", p.pos));
+  if (p.throws === "L" && RIGHT_THROW_ONLY_POS.includes(nextPos)) { notify("좌투 선수는 포수·2루수·3루수·유격수로 바꿀 수 없습니다."); return; }
   p.number = reqNum;
-  p.pos = normalizePos(getVal("pAdvPos", p.pos));
+  p.pos = nextPos;
+  if (!isPitcherPos(p.pos)) p.role = "";
   p.level = targetLevel;
   p.squad = targetLevel === "1군" ? "FIRST" : "SECOND";
   const salMan = parseInt(getVal("pAdvSalaryMan"), 10);
@@ -5121,9 +5172,9 @@ function saveStaffBasicEditor() {
   staff.nickname = getVal("sBasicNickname").trim();
   staff.birthDate = getVal("sBasicBirthDate") || staff.birthDate;
   const region = getVal("sBasicBirthRegion", staff.birthRegion);
-  if (REGIONS.includes(region)) staff.birthRegion = region;
-  staff.highSchool = getVal("sBasicHighSchool") || staff.highSchool;
-  staff.college = getVal("sBasicCollege", staff.college || "") || null;
+  if (REGIONS.includes(region) || region === "-") staff.birthRegion = region;
+  staff.highSchool = getVal("sBasicHighSchool").trim() || staff.highSchool;
+  staff.college = getVal("sBasicCollege", staff.college || "").trim() || null;
   staff.nationality = getVal("sBasicOrigin", staff.nationality) || staff.nationality;
   staff.heightCm = clampInt(getVal("sBasicHeight"), 155, 220, staff.heightCm);
   staff.weightKg = clampInt(getVal("sBasicWeight"), 55, 150, staff.weightKg);
@@ -5152,7 +5203,7 @@ function saveStaffAdvancedEditor() {
   if (reqNum !== parseInt(staff.number, 10)) {
     if (ensureTeamRetiredNumbers(parentTeam, parentTeam.id).includes(reqNum)) { notify(`#${reqNum}은(는) 영구결번입니다.`); return; }
     const dup = teamNumberOwner(parentTeam, reqNum, staff);
-    if (dup) { notify(`#${reqNum}은(는) 이미 ${dup.role ? `${dup.role} ${dup.name}` : `${dup.name} 선수`}이(가) 사용 중입니다.`); return; }
+    if (dup) { notify(`#${reqNum}은(는) 이미 ${numberOwnerText(parentTeam, dup)}이(가) 사용 중입니다.`); return; }
   }
   staff.number = reqNum;
   const salMan = parseInt(getVal("sAdvSalaryMan"), 10);
@@ -5428,7 +5479,7 @@ function resetFullLeague() {
 // 외국인 3명(투수 3명·야수 3명 동시 보유 불가) + 아시아쿼터 1명. 4명 모두 출전 가능.
 // 교체: 외국인 시즌 2회, 아시아쿼터 1회. 아시아쿼터 연봉 상한 20만 달러(약 2.9억원), 신규 외국인 첫해 100만 달러(약 14.5억원)
 const FOREIGN_RULES = { regularMax: 3, asiaMax: 1, regularSwaps: 2, asiaSwaps: 1, asiaMaxSalaryWon: 290000000, newForeignMaxSalaryWon: 1450000000 };
-const FOREIGN_NATIONS = ["미국", "도미니카공화국", "베네수엘라", "쿠바", "푸에르토리코", "캐나다"];
+const FOREIGN_NATIONS = ["미국", "도미니카공화국", "베네수엘라", "쿠바", "푸에르토리코", "캐나다", "파나마"];
 const ASIA_QUOTA_NATIONS = ["일본", "대만", "호주", "중국"];
 const FOREIGN_SURNAMES = ["윌리엄스", "에르난데스", "가르시아", "로페즈", "앤더슨", "마르티네스", "스미스", "존슨", "브라운", "데이비스", "산체스", "라미레스", "톰슨", "화이트", "해리스", "로버츠", "카브레라", "페레스", "곤잘레스", "메디나", "레예스", "알칸타라", "켈리", "쿠에바스", "로하스", "어빈", "모리스", "벨", "카터", "밀러"];
 const ASIA_NAMES = { 일본: ["다나카", "스즈키", "야마모토", "사토", "와타나베", "이토", "나카무라", "고바야시"], 대만: ["린즈웨이", "천관위", "왕웨이중", "장위청", "황쯔하오"], 호주: ["존스", "윌슨", "테일러", "캠벨", "맥도널드"], 중국: ["왕펑", "리웨이", "장하오"] };
@@ -8405,11 +8456,37 @@ function createLiveGame(ctx) {
     away: liveMakeSide(ctx.awayTeam, ctx.awayBatters, ctx.awayStarter),
     home: liveMakeSide(ctx.homeTeam, ctx.homeBatters, ctx.homeStarter),
     inning: 1, top: true, outs: 0, bases: [null, null, null],
-    log: [], over: false, mode: "key", win: null, loss: null, halfRuns: 0, started: false, notice: ""
+    log: [], over: false, mode: "key", win: null, loss: null, halfRuns: 0, started: false, notice: "",
+    phase: "pre", opts: { offense: "user", pitching: "user" }, paOn: false, count: { b: 0, s: 0 }, seq: [], lastSeq: [], runnerGoing: false
   };
   g.away.line.push(0);
+  liveAssignDefense(g.away, ctx.homeStarter);
+  liveAssignDefense(g.home, ctx.awayStarter);
   return g;
 }
+// 오늘 수비 위치: 라인업 화면의 지정 위치를 따르되, 겹치거나 못 맡는 자리는 수비 능력으로 다시 배치
+function liveAssignDefense(side, oppStarter) {
+  const team = side.team;
+  const split = oppStarter && oppStarter.throws === "L" ? "LHP" : "RHP";
+  const slots = (team.lineups && team.lineups[split]) || [];
+  const fit = (p, pos) => pos === "DH" ? 30 : p.pos === pos ? 99 : ((p.posRatings || {})[pos] || 0);
+  const free = new Set(LINEUP_DEFENSE_SLOTS);
+  const def = new Map();
+  side.order.forEach(p => {
+    const s = slots.find(x => x.playerId === p.id);
+    if (s && free.has(s.pos) && fit(p, s.pos) >= 45) { def.set(p.id, s.pos); free.delete(s.pos); }
+  });
+  // 남은 선수: 주 포지션 → 가장 잘 맡는 빈자리 (포수부터 채움)
+  side.order.filter(p => !def.has(p.id)).forEach(p => { if (free.has(p.pos) && p.pos !== "DH") { def.set(p.id, p.pos); free.delete(p.pos); } });
+  ["C", "SS", "2B", "CF", "3B", "1B", "LF", "RF", "DH"].forEach(pos => {
+    if (!free.has(pos)) return;
+    const cand = side.order.filter(p => !def.has(p.id)).sort((a, b) => fit(b, pos) - fit(a, pos))[0];
+    if (cand) { def.set(cand.id, pos); free.delete(pos); }
+  });
+  side.def = def;
+}
+const liveDefPos = (side, p) => (side.def && side.def.get(p.id)) || p.pos;
+const liveDefKo = (side, p) => posKorean({ pos: liveDefPos(side, p) });
 
 const liveBatSide = g => (g.top ? g.away : g.home);
 const liveFieldSide = g => (g.top ? g.home : g.away);
@@ -8508,8 +8585,7 @@ function liveResolvePA(g, outcome) {
   const line = liveBatLine(bat, b);
   const me = { p: b, resp: rec };
   const [b1, b2, b3] = g.bases;
-  const pc = LIVE_PITCHES[outcome] || [3, 4];
-  rec.pitches += rand(pc[0], pc[1]);
+  rec.bf = (rec.bf || 0) + 1; // 투구 수는 livePitch에서 공마다 더함
   const name = esc(b.name);
   let txt = "";
 
@@ -8562,7 +8638,7 @@ function liveResolvePA(g, outcome) {
         else third = b2;
       }
       if (b1) {
-        if (!third && Math.random() < 0.25 + liveRunnerSpeedBonus(b1)) third = b1;
+        if (!third && Math.random() < (g.runnerGoing ? 0.75 : 0.25) + liveRunnerSpeedBonus(b1)) third = b1;
         else second = b1;
       }
       g.bases = [me, second, third];
@@ -8573,7 +8649,7 @@ function liveResolvePA(g, outcome) {
       line.ab += 1;
       const r = Math.random();
       const type = r < 0.45 ? "ground" : r < 0.85 ? "fly" : "line";
-      if (type === "ground" && b1 && g.outs < 2 && Math.random() < 0.24 - ((b.speed || 55) - 55) * 0.003) {
+      if (type === "ground" && b1 && g.outs < 2 && !g.runnerGoing && Math.random() < 0.24 - ((b.speed || 55) - 55) * 0.003) {
         g.outs += 2; rec.outs += 2;
         g.bases[0] = null;
         if (g.outs < 3) {
@@ -8615,7 +8691,6 @@ function liveBunt(g) {
   const bat = liveBatSide(g), fld = liveFieldSide(g);
   const b = liveCurBatter(g), rec = liveCurRec(fld), line = liveBatLine(bat, b);
   const [b1, b2, b3] = g.bases;
-  rec.pitches += rand(1, 3);
   const r = Math.random();
   const ok = 0.72 + ((b.contact || 55) - 55) * 0.004;
   if (r < 0.06) {
@@ -8641,14 +8716,14 @@ function liveBunt(g) {
 }
 
 // 도루 (타석 전 이벤트)
-function liveSteal(g, base) {
+function liveSteal(g, base, noPitch = false) {
   const bat = liveBatSide(g), fld = liveFieldSide(g);
   const rec = liveCurRec(fld);
   const from = base - 1;
   const runner = g.bases[from];
   if (!runner || g.bases[base]) return false;
   const chance = clampNum(0.6 + ((runner.p.steal || 55) - 55) * 0.012 - ((rec.p.hold || 55) - 55) * 0.006 - (base === 2 ? 0.08 : 0), 0.25, 0.93);
-  rec.pitches += 1;
+  if (!noPitch) rec.pitches += 1;
   if (Math.random() < chance) {
     g.bases[base] = runner; g.bases[from] = null;
     liveBatLine(bat, runner.p).sb += 1;
@@ -8742,28 +8817,210 @@ function liveAfterPlay(g) {
   }
   // 새 이닝: AI 쪽 투수 관리 (내 팀은 자동 모드일 때만 AI가 대신)
   const fld = liveFieldSide(g);
-  if (!fld.team.isUser || g.mode === "end") liveAiManage(g, fld, true);
+  if (!liveUserControls(g, fld, "pitching")) liveAiManage(g, fld, true);
   void bat;
 }
 
 // AI 공격 작전 (상대 팀 또는 자동 모드의 내 팀): 가끔 도루
 function liveAiOffense(g) {
   const bat = liveBatSide(g);
-  if (bat.team.isUser && g.mode !== "end") return;
+  if (liveUserControls(g, bat, "offense")) return;
   const r1 = g.bases[0];
   if (r1 && !g.bases[1] && g.outs < 2 && (r1.p.steal || 55) >= 65 && Math.random() < 0.08) liveSteal(g, 1);
 }
 
-// 한 타석 진행 (작전 없음)
+/* ---------- 투구 단위 엔진 ----------
+   타석 결과 확률(liveOutcomeProbs)은 그대로 두고, 공 하나하나(볼·스트라이크·파울·몸에 맞는 공·인플레이)의 확률을
+   볼카운트 마르코프 모델로 역산해 볼넷·삼진 비율이 기존과 같도록 맞춤 → 밸런스 유지 */
+const LIVE_FIT_CACHE = new Map();
+function liveCountDP(m) {
+  const memo = new Array(12);
+  const f = (b, s) => {
+    const key = b * 3 + s;
+    if (memo[key]) return memo[key];
+    const r = { bb: 0, k: 0, h: 0, x: 0 };
+    const add = (o, w) => { r.bb += o.bb * w; r.k += o.k * w; r.h += o.h * w; r.x += o.x * w; };
+    if (b === 3) r.bb += m.pB; else add(f(b + 1, s), m.pB);
+    if (s === 2) r.k += m.pS; else add(f(b, s + 1), m.pS + m.pF);
+    r.h += m.pH; r.x += m.pX;
+    const norm = s === 2 ? 1 - m.pF : 1; // 2스트라이크 파울은 제자리
+    r.bb /= norm; r.k /= norm; r.h /= norm; r.x /= norm;
+    memo[key] = r;
+    return r;
+  };
+  return f(0, 0);
+}
+function liveFitPitchModel(pr) {
+  const key = `${pr.bb.toFixed(3)}|${pr.k.toFixed(3)}|${pr.hbp.toFixed(3)}`;
+  if (LIVE_FIT_CACHE.has(key)) return LIVE_FIT_CACHE.get(key);
+  const m = { pB: 0.36, pS: 0.2, pF: 0.18, pH: 0.003, pX: 0.25 };
+  const setX = () => { m.pX = 1 - m.pB - m.pS - m.pF - m.pH; };
+  // 바깥: 볼 확률(볼넷 맞춤) / 안쪽: 스트라이크 확률(삼진 맞춤) 이분법
+  const fitS = () => {
+    let lo = 0.02, hi = Math.max(0.03, 0.97 - m.pB - m.pF - m.pH);
+    for (let i = 0; i < 28; i++) { m.pS = (lo + hi) / 2; setX(); if (liveCountDP(m).k < pr.k) lo = m.pS; else hi = m.pS; }
+  };
+  for (let rep = 0; rep < 3; rep++) {
+    let lo = 0.08, hi = 0.62;
+    for (let i = 0; i < 28; i++) { m.pB = (lo + hi) / 2; fitS(); if (liveCountDP(m).bb < pr.bb) lo = m.pB; else hi = m.pB; }
+    m.pH = clampNum(m.pH * pr.hbp / Math.max(1e-5, liveCountDP(m).h), 0.0005, 0.02);
+  }
+  fitS();
+  if (LIVE_FIT_CACHE.size > 3000) LIVE_FIT_CACHE.clear();
+  LIVE_FIT_CACHE.set(key, m);
+  return m;
+}
+function liveInPlayOutcome(pr) {
+  const keys = ["hr", "single", "double", "triple", "out"];
+  const tot = keys.reduce((a, k) => a + pr[k], 0);
+  let r = Math.random() * tot;
+  for (const k of keys) { if ((r -= pr[k]) < 0) return k; }
+  return "out";
+}
+const PITCH_VELO_DIFF = { "직구": 0, "투심": -2, "싱커": -3, "커터": -5, "슬라이더": -10, "포크": -12, "체인지업": -13, "커브": -20 };
+function livePickPitchType(p) {
+  const arsenal = Object.entries(p.pitches || {}).filter(([, v]) => v > 0);
+  if (!arsenal.length) return { name: "직구", velo: p.velocity || 142 };
+  const w = arsenal.map(([k, v]) => [k, (k === "직구" ? 2.2 : 1) * v]);
+  let r = Math.random() * w.reduce((a, x) => a + x[1], 0);
+  let name = w[0][0];
+  for (const [k, v] of w) { if ((r -= v) < 0) { name = k; break; } }
+  const velo = Math.round((p.velocity || 142) + (PITCH_VELO_DIFF[name] ?? -10) + rand(-2, 1));
+  return { name, velo };
+}
+const liveUserControls = (g, side, area) => side.team.isUser && g.mode !== "end" && g.opts[area] === "user";
+
+function livePAStart(g) {
+  const fld = liveFieldSide(g);
+  if (!liveUserControls(g, fld, "pitching")) liveAiManage(g, fld, false);
+  liveAiOffense(g);
+  g.paOn = true;
+  g.count = { b: 0, s: 0 };
+  g.seq = [];
+}
+function livePAEnd(g) {
+  g.paOn = false;
+  g.lastSeq = g.seq;
+  g.runnerGoing = false;
+  liveAfterPlay(g);
+}
+// 공 하나. intent: normal | take | hitrun | bunt | buntHit | squeeze | steal2 | steal3 | double
+// 반환: 타석이 끝났으면 true
+function livePitch(g, intent = "normal") {
+  if (g.over) return true;
+  if (!g.paOn) {
+    livePAStart(g);
+    if (g.outs >= 3 || g.over) { g.paOn = false; liveAfterPlay(g); return true; }
+  }
+  const bat = liveBatSide(g), fld = liveFieldSide(g);
+  const b = liveCurBatter(g), rec = liveCurRec(fld);
+  const pr = liveOutcomeProbs(b, rec);
+  const m = liveFitPitchModel(pr);
+  // 도루: 투구와 동시에 주자가 뜀 (타자는 공을 지켜봄)
+  if (intent === "steal2" || intent === "steal3" || intent === "double") {
+    if (intent === "double") { liveSteal(g, 2, true); if (g.outs < 3) liveSteal(g, 1, true); }
+    else liveSteal(g, intent === "steal2" ? 1 : 2, true);
+    if (g.outs >= 3) { rec.pitches += 1; rec.strikes = (rec.strikes || 0) + (Math.random() < 0.5 ? 1 : 0); livePAEnd(g); return true; }
+    intent = "take";
+  }
+  const pt = livePickPitchType(rec.p);
+  rec.pitches += 1;
+  const r = Math.random();
+  let res;
+  if (intent === "take") {
+    const zone = 0.47 * (1 - m.pB - m.pH);
+    res = r < m.pH ? "hbp" : r < m.pH + m.pB / (m.pB + zone) * (1 - m.pH) ? "ball" : "called";
+  } else if (intent === "hitrun") {
+    res = r < 0.18 ? "whiff" : r < 0.43 ? "foul" : "inplay";
+  } else if (intent === "bunt" || intent === "buntHit" || intent === "squeeze") {
+    const skill = ((b.contact || 55) - 55) * 0.004;
+    if (intent !== "squeeze" && r < m.pB * 0.55) res = "ball";
+    else res = Math.random() < 0.27 - skill ? (Math.random() < 0.6 ? "bfoul" : "bmiss") : "binplay";
+  } else {
+    const a = m.pB, c = a + m.pS * 0.5, d = c + m.pS * 0.5, e = d + m.pF, h = e + m.pH;
+    res = r < a ? "ball" : r < c ? "called" : r < d ? "whiff" : r < e ? "foul" : r < h ? "hbp" : "inplay";
+  }
+  if (!["ball", "hbp"].includes(res)) rec.strikes = (rec.strikes || 0) + 1;
+  const label = { ball: "볼", called: "스트라이크", whiff: "헛스윙", foul: "파울", hbp: "몸에 맞는 공", inplay: "타격", bfoul: "번트 파울", bmiss: "번트 헛스윙", binplay: "번트" }[res];
+  const cnt = g.count;
+  const pushSeq = () => g.seq.push({ n: g.seq.length + 1, type: pt.name, velo: pt.velo, res: label, b: cnt.b, s: cnt.s });
+  if (res === "ball") {
+    cnt.b += 1; pushSeq();
+    if (cnt.b >= 4) { liveResolvePA(g, "bb"); livePAEnd(g); return true; }
+    return false;
+  }
+  if (res === "hbp") { pushSeq(); liveResolvePA(g, "hbp"); livePAEnd(g); return true; }
+  if (res === "called" || res === "whiff" || res === "bmiss" || res === "foul" || res === "bfoul") {
+    const isFoul = res === "foul";
+    if (!isFoul || cnt.s < 2) cnt.s += 1;
+    if (res === "bfoul" && cnt.s > 3) cnt.s = 3;
+    pushSeq();
+    // 스퀴즈 헛스윙 → 3루 주자 협살
+    if (intent === "squeeze" && res === "bmiss" && g.bases[2]) {
+      const runner = g.bases[2];
+      if (Math.random() < 0.8) { g.bases[2] = null; g.outs += 1; rec.outs += 1; livePush(g, `${esc(runner.p.name)}: 스퀴즈 실패, 홈에서 아웃 · ${g.outs}사 ${liveBaseText(g)}`, "is-bad"); }
+    }
+    if (cnt.s >= 3 && g.outs < 3) {
+      liveResolvePA(g, "k");
+      if (intent === "hitrun" && g.outs < 3) liveSteal(g, 1, true);
+      livePAEnd(g); return true;
+    }
+    if (intent === "hitrun" && res === "whiff") liveSteal(g, 1, true);
+    if (g.outs >= 3) { livePAEnd(g); return true; }
+    return false;
+  }
+  pushSeq();
+  if (res === "binplay") {
+    if (intent === "squeeze") liveSqueeze(g); else if (intent === "buntHit") liveBuntHit(g); else liveBunt(g);
+    livePAEnd(g); return true;
+  }
+  if (intent === "hitrun") g.runnerGoing = true;
+  liveResolvePA(g, liveInPlayOutcome(pr));
+  livePAEnd(g);
+  return true;
+}
+// 한 타석 (AI 작전)
 function livePlayOne(g) {
   if (g.over) return;
-  const fld = liveFieldSide(g);
-  if (!fld.team.isUser || g.mode === "end") liveAiManage(g, fld, false);
-  liveAiOffense(g);
-  if (g.outs >= 3) { liveAfterPlay(g); return; }
-  const outcome = liveRollOutcome(liveCurBatter(g), liveCurRec(fld));
-  liveResolvePA(g, outcome);
-  liveAfterPlay(g);
+  let guard = 0;
+  while (!livePitch(g, "normal") && guard++ < 40) { /* 타석 끝날 때까지 */ }
+}
+// 기습 번트
+function liveBuntHit(g) {
+  const bat = liveBatSide(g), fld = liveFieldSide(g);
+  const b = liveCurBatter(g), rec = liveCurRec(fld), line = liveBatLine(bat, b);
+  const [b1, b2] = g.bases;
+  const me = { p: b, resp: rec };
+  line.ab += 1;
+  if (Math.random() < clampNum(0.28 + ((b.speed || 55) - 55) * 0.009, 0.1, 0.55)) {
+    line.h += 1; rec.h += 1; bat.hits += 1;
+    liveAdvanceForce(g, me, line);
+    livePush(g, `${esc(b.name)}: 기습 번트 안타! · ${g.outs}사 ${liveBaseText(g)}`, "is-big");
+  } else {
+    g.outs += 1; rec.outs += 1;
+    if (g.outs < 3) g.bases = [null, b1, b2 || g.bases[2]];
+    livePush(g, `${esc(b.name)}: 기습 번트 아웃 · ${g.outs}사 ${liveBaseText(g)}`, "is-bad");
+  }
+  bat.idx = (bat.idx + 1) % 9;
+}
+// 스퀴즈 번트 (3루 주자 홈으로)
+function liveSqueeze(g) {
+  const bat = liveBatSide(g), fld = liveFieldSide(g);
+  const b = liveCurBatter(g), rec = liveCurRec(fld), line = liveBatLine(bat, b);
+  const [b1, b2, b3] = g.bases;
+  if (!b3) { liveBunt(g); return; }
+  if (Math.random() < 0.7 + ((b.contact || 55) - 55) * 0.004) {
+    g.outs += 1; rec.outs += 1;
+    liveScore(g, b3, line);
+    g.bases = [null, b1, b2];
+    livePush(g, `${esc(b.name)}: 스퀴즈 성공! 3루 주자 득점 · ${g.outs}사 ${liveBaseText(g)}`, "is-big");
+  } else {
+    line.ab += 1;
+    g.outs += 1; rec.outs += 1;
+    g.bases = [{ p: b, resp: rec }, b1 ? b1 : null, b2];
+    livePush(g, `${esc(b.name)}: 스퀴즈 실패, 3루 주자 홈에서 아웃 · ${g.outs}사 ${liveBaseText(g)}`, "is-bad");
+  }
+  bat.idx = (bat.idx + 1) % 9;
 }
 
 // 승부처인가? (key 모드에서 멈출 지점)
@@ -8777,7 +9034,7 @@ function liveIsKeyMoment(g) {
     return "";
   }
   const rec = liveCurRec(user);
-  const why = liveShouldPull(g, user, g.outs === 0 && !g.bases.some(Boolean));
+  const why = g.opts.pitching === "user" ? liveShouldPull(g, user, g.outs === 0 && !g.bases.some(Boolean)) : "";
   if (why && rec.pitches - rec.declinedAt >= 10) return `투수 교체 고려 · ${why}`;
   if (risp && g.inning >= 6 && diff <= 3) return `실점 위기 · ${liveBaseText(g)}`;
   return "";
@@ -8849,68 +9106,8 @@ function applyLiveBoxToSide(t, sideBox, participants) {
 let liveOnDone = null;
 let livePicker = null; // "PH" | "PITCH" | null
 
-function openLiveGame(ctx, onDone) {
-  live = createLiveGame(ctx);
-  liveOnDone = onDone;
-  livePicker = null;
-  const user = liveUserSide(live);
-  const opp = liveOther(live, user);
-  livePush(live, `플레이볼! 선발 ${esc(live.away.pitchers[0].p.name)} vs ${esc(live.home.pitchers[0].p.name)}`);
-  live.log[0].text = live.log[0].text.replace(/^1회초 /, "");
-  void opp;
-  byId("liveGameScreen").style.display = "flex";
-  document.body.classList.add("start-open");
-  renderLiveGame();
-}
 
-function liveRun(mode) {
-  if (!live || live.over) return;
-  live.mode = mode;
-  livePicker = null;
-  live.notice = "";
-  let guard = 0;
-  do {
-    livePlayOne(live);
-    guard++;
-    if (live.over) break;
-    if (mode === "step") break;
-    if (mode === "key") {
-      const why = liveIsKeyMoment(live);
-      if (why) { live.notice = why; break; }
-      if (live.outs === 0 && !live.bases.some(Boolean) && live.halfRuns === 0 && guard > 0 && liveBatSide(live) === liveUserSide(live) && live.inning >= 7 && Math.abs(live.home.runs - live.away.runs) <= 2) {
-        live.notice = `${live.inning}회 공격 시작 · 접전`;
-        break;
-      }
-    }
-  } while (guard < 400);
-  renderLiveGame();
-}
 
-function liveTactic(kind) {
-  if (!live || live.over) return;
-  const g = live;
-  const user = liveUserSide(g);
-  g.notice = "";
-  if (kind === "BUNT") {
-    if (liveBatSide(g) !== user || g.outs >= 2 || !(g.bases[0] || g.bases[1])) return;
-    liveBunt(g); liveAfterPlay(g);
-  } else if (kind === "STEAL2") {
-    if (!liveSteal(g, 1)) return;
-    liveAfterPlay(g);
-  } else if (kind === "STEAL3") {
-    if (!liveSteal(g, 2)) return;
-    liveAfterPlay(g);
-  } else if (kind === "IBB") {
-    if (liveFieldSide(g) !== user) return;
-    liveResolvePA(g, "ibb"); liveAfterPlay(g);
-  } else if (kind === "KEEP") {
-    const rec = liveCurRec(user);
-    rec.declinedAt = rec.pitches;
-    liveRun("step");
-    return;
-  }
-  renderLiveGame();
-}
 
 function liveOpenPicker(kind) {
   livePicker = livePicker === kind ? null : kind;
@@ -8925,6 +9122,7 @@ function livePick(id) {
     if (!np || liveBatSide(g) !== user) return;
     const old = liveCurBatter(g);
     user.order[user.idx % 9] = np;
+    if (user.def) user.def.set(np.id, liveDefPos(user, old));
     user.used.add(np.id);
     liveBatLine(user, np);
     livePush(g, `대타: ${esc(old.name)} → ${esc(np.name)}`, "is-sub");
@@ -8972,97 +9170,334 @@ function liveRatingChip(label, v) {
   return `<span class="lv-chip ${cls}">${label} ${n}</span>`;
 }
 
-function renderLiveGame() {
+function openLiveGame(ctx, onDone) {
+  live = createLiveGame(ctx);
+  liveOnDone = onDone;
+  livePicker = null;
   const g = live;
-  if (!g) return;
+  g.phase = "pre";
+  g.opts = { offense: "user", pitching: "user" };
+  const home = ctx.homeTeam;
+  const cap = home.stadiumCap || 20000;
+  const fill = clampNum(0.5 + ((home.fanInterest ?? 50) - 50) * 0.006 + Math.random() * 0.3 + (ctx.postseason ? 0.4 : 0), 0.3, 1);
+  const month = ctx.postseason ? 10 : Math.min(9, 4 + Math.floor((state.gamesPlayed || 0) / 25));
+  const temp = { 4: 15, 5: 21, 6: 25, 7: 28, 8: 29, 9: 24, 10: 17 }[month] + rand(-3, 3);
+  const sky = ["맑음", "맑음", "구름 조금", "흐림"][rand(0, 3)];
+  const windDir = ["좌측 외야로", "우측 외야로", "홈 쪽으로", "중앙 외야로"][rand(0, 3)];
+  g.pre = { attendance: typeof ctx.att === "number" ? ctx.att : Math.round(cap * fill / 10) * 10, temp, sky, wind: `${windDir} ${rand(1, 6)}m/s`, stadium: home.stadium || home.city || "홈구장" };
+  livePush(g, `플레이볼! 선발 ${esc(g.away.pitchers[0].p.name)} vs ${esc(g.home.pitchers[0].p.name)}`);
+  g.log[0].text = g.log[0].text.replace(/^1회초 /, "");
+  byId("liveGameScreen").style.display = "flex";
+  document.body.classList.add("start-open");
+  renderLiveGame();
+}
+function liveSetOpt(k, v) { if (live) { live.opts[k] = v; } }
+function liveStartGame(auto = false) {
+  if (!live) return;
+  live.phase = "play";
+  if (auto) { live.opts.offense = "ai"; live.opts.pitching = "ai"; liveRun("end"); return; }
+  renderLiveGame();
+}
+const liveHalfIdx = g => g.inning * 2 + (g.top ? 0 : 1);
+// 시뮬레이션 단위: pitch(1구) · pa(1타석) · out(아웃 1개) · half(이번 공격/수비) · inning(이닝 끝) · key(승부처) · end(경기 끝)
+function liveRun(mode) {
+  if (!live || live.over) return;
+  const g = live;
+  g.mode = mode;
+  livePicker = null;
+  g.notice = "";
+  const st = { outs: g.outs, half: liveHalfIdx(g), inning: g.inning };
+  let guard = 0;
+  while (guard++ < 4000) {
+    if (mode === "key" && !g.paOn && guard > 1) {
+      const why = liveIsKeyMoment(g);
+      if (why) { g.notice = why; break; }
+    }
+    const ended = livePitch(g, "normal");
+    if (g.over) break;
+    if (mode === "pitch") break;
+    if (mode === "pa" && ended) break;
+    if (mode === "out" && (g.outs !== st.outs || liveHalfIdx(g) !== st.half) && !g.paOn) break;
+    if (mode === "half" && liveHalfIdx(g) !== st.half) break;
+    if (mode === "inning" && g.inning !== st.inning) break;
+  }
+  if (mode === "end") g.mode = "key";
+  if (g.over) g.phase = "post";
+  renderLiveGame();
+}
+// 공 하나마다 작전 지시
+function liveUserPitch(intent) {
+  if (!live || live.over) return;
+  const g = live;
+  const user = liveUserSide(g);
+  g.mode = "pitch";
+  g.notice = "";
+  livePicker = null;
+  const atk = liveBatSide(g) === user;
+  const [b1, b2, b3] = g.bases;
+  const ok = {
+    normal: true, take: atk,
+    bunt: atk && g.outs < 2 && (b1 || b2), buntHit: atk, squeeze: atk && b3 && g.outs < 2,
+    hitrun: atk && b1 && !b2, steal2: atk && b1 && !b2, steal3: atk && b2 && !b3, double: atk && b1 && b2 && !b3
+  }[intent];
+  if (!ok) { notify("지금 상황에서는 쓸 수 없는 작전입니다."); return; }
+  livePitch(g, intent);
+  if (g.over) g.phase = "post";
+  renderLiveGame();
+}
+function liveTactic(kind) {
+  if (!live || live.over) return;
+  const g = live;
+  const user = liveUserSide(g);
+  g.notice = "";
+  if (kind === "IBB") {
+    if (liveFieldSide(g) !== user) return;
+    if (!g.paOn) livePAStart(g);
+    const rec = liveCurRec(liveFieldSide(g));
+    rec.pitches += 4 - g.count.b;
+    liveResolvePA(g, "ibb");
+    livePAEnd(g);
+  } else if (kind === "KEEP") {
+    const rec = liveCurRec(user);
+    rec.declinedAt = rec.pitches;
+    liveRun("pa");
+    return;
+  }
+  if (g.over) g.phase = "post";
+  renderLiveGame();
+}
+
+/* ---------- 화면 ---------- */
+function liveStars(p) { const o = getPlayerOvrMetrics(p); return `<span class="stars">${starGlyphs(o.currentStars)}</span>`; }
+const liveHand = p => (p.bats === "L" ? "좌" : p.bats === "S" ? "양" : "우");
+const liveThrow = p => `${p.throws === "L" ? "좌" : "우"}${p.armSlot === "UNDER" ? "언" : ""}`;
+function liveSeasonBat(p, today = null) {
+  const s = p.stats || {};
+  const ab = (s.ab || 0) + (today ? today.ab : 0), h = (s.h || 0) + (today ? today.h : 0), bb = (s.bb || 0) + (today ? today.bb : 0);
+  const d2 = (s.d2 || 0) + (today ? today.d2 || 0 : 0), d3 = (s.d3 || 0) + (today ? today.d3 || 0 : 0), hr = (s.hr || 0) + (today ? today.hr : 0);
+  const avg = ab ? h / ab : 0, obp = ab + bb ? (h + bb) / (ab + bb) : 0, slg = ab ? (h + d2 + 2 * d3 + 3 * hr) / ab : 0;
+  return { avg: rate3(avg), obp: rate3(obp), ops: rate3(obp + slg), hr, rbi: (s.rbi || 0) + (today ? today.rbi : 0), sb: s.sb || 0 };
+}
+function liveSeasonPit(p, today = null) {
+  const s = p.stats || {};
+  const outs = (s.ipOuts || 0) + (today ? today.outs : 0), er = (s.er || 0) + (today ? today.er : 0);
+  const h = (s.ha || 0) + (today ? today.h : 0), bb = (s.bba || 0) + (today ? today.bb : 0), k = (s.k || 0) + (today ? today.k : 0);
+  return { era: outs ? (er * 27 / outs).toFixed(2) : "0.00", whip: outs ? ((h + bb) * 3 / outs).toFixed(2) : "0.00", k9: per9(k, outs), bb9: per9(bb, outs), w: s.w || 0, l: s.l || 0, sv: s.sv || 0 };
+}
+function liveLineupTable(side, label) {
+  const sp = side.pitchers[0].p;
+  const ps = liveSeasonPit(sp);
+  return `<div class="lvp-team">
+    <div class="lvp-team-title" style="--tc:${esc((side.team.colors && side.team.colors[0]) || "#1f4e9c")}">${esc(side.team.name)} <span>${label} 라인업 · 선발투수</span></div>
+    <div class="table-wrap"><table class="lvp-tbl">
+      <thead><tr><th>#</th><th class="ta-left">선수</th><th>포지션</th><th>타</th><th>타율</th><th>홈런</th><th>타점</th><th>OPS</th><th>나이</th><th>종합</th></tr></thead>
+      <tbody>${side.order.map((p, i) => { const s = liveSeasonBat(p); return `<tr><td>${i + 1}</td><td class="ta-left"><b>${esc(p.name)}</b></td><td>${liveDefKo(side, p)}</td><td>${liveHand(p)}</td><td>${s.avg}</td><td>${s.hr}</td><td>${s.rbi}</td><td>${s.ops}</td><td>${p.age}</td><td>${liveStars(p)}</td></tr>`; }).join("")}</tbody>
+      <thead><tr><th></th><th class="ta-left">투수</th><th>포지션</th><th>투</th><th>평균자책</th><th>WHIP</th><th>K/9</th><th>BB/9</th><th>나이</th><th>종합</th></tr></thead>
+      <tbody><tr><td></td><td class="ta-left"><b>${esc(sp.name)}</b> <span class="sub-info">${ps.w}승 ${ps.l}패</span></td><td>선발투수</td><td>${liveThrow(sp)}</td><td>${ps.era}</td><td>${ps.whip}</td><td>${ps.k9}</td><td>${ps.bb9}</td><td>${sp.age}</td><td>${liveStars(sp)}</td></tr></tbody>
+    </table></div></div>`;
+}
+function liveRenderPre(g) {
+  const user = liveUserSide(g), opp = liveOther(g, user);
+  const mgr = t => { const m = (t.staffList || []).find(s => s.role === "감독"); return m ? m.name : "감독"; };
+  const sel = (k, cur) => `<select onchange="liveSetOpt('${k}', this.value)"><option value="user" ${cur === "user" ? "selected" : ""}>직접 지휘</option><option value="ai" ${cur === "ai" ? "selected" : ""}>${esc(mgr(user.team))} 감독에게 맡김</option></select>`;
+  const p = g.pre;
+  return `
+    <div class="lvp-bar"><span>${g.ctx.postseason ? `🍂 ${esc((PS_ROUNDS.find(d => d.key === g.ctx.seriesKey) || {}).name || "포스트시즌")} ${g.ctx.gameNo}차전` : formatGameDateLabel(state.seasonYear, state.gamesPlayed)} · ${esc(g.away.team.name)} @ ${esc(g.home.team.name)}</span>
+      <span class="sub-info">${esc(p.stadium)} · 관중 ${p.attendance.toLocaleString()}명 · ${esc(p.sky)} ${p.temp}°C · 바람 ${esc(p.wind)}</span></div>
+    <div class="lvp-grid">
+      <div class="lvp-opts pd-panel">
+        <div class="pd-panel-title">경기 옵션</div>
+        <div class="lvp-sec">${esc(user.team.name)} 지휘</div>
+        <div class="lvp-row"><span>공격 작전 · 주루 · 대타</span>${sel("offense", g.opts.offense)}</div>
+        <div class="lvp-row"><span>투수 운용 · 수비 작전</span>${sel("pitching", g.opts.pitching)}</div>
+        <div class="lvp-sec">${esc(opp.team.name)} 지휘</div>
+        <div class="lvp-row"><span>전체</span><b>${esc(mgr(opp.team))} 감독</b></div>
+        <div class="lvp-sec">일반</div>
+        <div class="lvp-row"><span>지명타자</span><b>사용</b></div>
+        <div class="lvp-row"><span>최대 이닝</span><b>${g.ctx.postseason ? `${PS_MAX_INNINGS}회` : `${LIVE_MAX_INNINGS}회 (이후 무승부)`}</b></div>
+        <div class="lvp-btns">
+          <button class="btn-main lv-big" onclick="liveStartGame(false)">경기 시작!</button>
+          <button class="btn-sub" onclick="liveStartGame(true)">감독에게 맡기고 결과 보기</button>
+        </div>
+      </div>
+      <div class="lvp-lineups">${liveLineupTable(g.away, "원정")}${liveLineupTable(g.home, "홈")}</div>
+    </div>`;
+}
+const LIVE_FIELD_XY = { C: [50, 93], "1B": [72, 60], "2B": [61, 44], SS: [39, 44], "3B": [28, 60], LF: [17, 26], CF: [50, 13], RF: [83, 26] };
+function liveFieldHtml(g) {
+  const fld = liveFieldSide(g);
+  const rec = liveCurRec(fld);
+  const tags = [];
+  const seen = new Set();
+  fld.order.forEach(p => {
+    const pos = liveDefPos(fld, p);
+    if (!LIVE_FIELD_XY[pos] || seen.has(pos)) return;
+    seen.add(pos);
+    const [x, y] = LIVE_FIELD_XY[pos];
+    tags.push(`<div class="lvf-tag" style="left:${x}%;top:${y}%"><b>${esc(p.name)}</b><span>${posKorean({ pos })} 수비 ${toScale20To80(pos === "C" ? (p.catcherAbility || 50) : ((p.glove || 50) + (p.range || 50)) / 2)}</span></div>`);
+  });
+  tags.push(`<div class="lvf-tag is-p" style="left:50%;top:66%"><b>${esc(rec.p.name)}</b><span>${liveThrow(rec.p)}투 · ${rec.pitches}구</span></div>`);
+  const RB = [[67, 70], [50, 54], [33, 70]];
+  g.bases.forEach((r, i) => { if (r) tags.push(`<div class="lvf-run" style="left:${RB[i][0]}%;top:${RB[i][1]}%">${esc(r.p.name)}</div>`); });
+  if (!g.over) { const b = liveCurBatter(g); tags.push(`<div class="lvf-run is-bat" style="left:50%;top:84%">${esc(b.name)}</div>`); }
+  return `<div class="lv-field"><div class="lvf-grass"></div><div class="lvf-diamond"></div>${tags.join("")}</div>`;
+}
+function liveScoreboard(g) {
   const user = liveUserSide(g);
   const innings = Math.max(9, g.inning);
   const cell = (side, i) => (side.line[i] === undefined ? "" : side.line[i]);
-  const teamRow = side => `<tr class="${side === user ? "is-user" : ""}"><th>${esc(side.team.name.split(" ")[1] || side.team.name)}</th>${Array.from({ length: innings }, (_, i) => `<td>${cell(side, i)}</td>`).join("")}<td class="lv-r">${side.runs}</td><td>${side.hits}</td></tr>`;
-  const head = `<tr><th></th>${Array.from({ length: innings }, (_, i) => `<th>${i + 1}</th>`).join("")}<th>R</th><th>H</th></tr>`;
-
+  const short = t => esc(t.name.split(" ")[1] || t.name);
+  const row = side => `<tr class="${side === user ? "is-user" : ""}"><th>${short(side.team)}</th>${Array.from({ length: innings }, (_, i) => `<td>${cell(side, i)}</td>`).join("")}<td class="lv-r">${side.runs}</td><td>${side.hits}</td></tr>`;
+  const cnt = g.count || { b: 0, s: 0 };
+  const dots = (n, max, cls) => Array.from({ length: max }, (_, i) => `<span class="lv-dot ${cls} ${i < n ? "on" : ""}"></span>`).join("");
+  return `<div class="table-wrap lv-score"><table><tr><th>${g.over ? "경기 종료" : `${g.inning}회${g.top ? "초" : "말"}`}</th>${Array.from({ length: innings }, (_, i) => `<th>${i + 1}</th>`).join("")}<th>R</th><th>H</th></tr>${row(g.away)}${row(g.home)}</table></div>
+    <div class="lv-bso"><span>B ${dots(g.paOn ? cnt.b : 0, 3, "b")}</span><span>S ${dots(g.paOn ? cnt.s : 0, 2, "s")}</span><span>O ${dots(g.outs, 2, "o")}</span></div>`;
+}
+function liveOffenseTable(g) {
+  const bat = liveBatSide(g);
+  const cur = liveCurBatter(g);
+  return `<div class="lv-box-title">${esc(bat.team.name)} 공격</div><div class="table-wrap"><table class="lv-mini">
+    <thead><tr><th class="ta-left">타순</th><th>포지션</th><th>타</th><th>오늘</th><th>타율</th><th>홈런</th><th>타점</th></tr></thead>
+    <tbody>${bat.order.map((p, i) => { const l = liveBatLine(bat, p), s = liveSeasonBat(p, l); return `<tr class="${p === cur ? "is-cur" : ""}"><td class="ta-left">${i + 1} ${esc(p.name)}</td><td>${liveDefKo(bat, p)}</td><td>${liveHand(p)}</td><td>${l.ab}-${l.h}${l.hr ? ` ${l.hr}홈런` : ""}</td><td>${s.avg}</td><td>${s.hr}</td><td>${s.rbi}</td></tr>`; }).join("")}</tbody></table></div>`;
+}
+function livePlayerCards(g) {
+  if (g.over) return "";
   const bat = liveBatSide(g), fld = liveFieldSide(g);
-  const b = liveCurBatter(g), rec = liveCurRec(fld);
-  const bl = liveBatLine(bat, b);
+  const b = liveCurBatter(g), rec = liveCurRec(fld), l = liveBatLine(bat, b);
+  const s = liveSeasonBat(b, l);
   const limit = livePitchLimit(rec);
-  const userBatting = bat === user;
-  const half = g.over ? "경기 종료" : `${g.inning}회${g.top ? "초" : "말"} · ${g.outs}아웃`;
-  const outsDots = [0, 1].map(i => `<span class="lv-out ${i < g.outs ? "on" : ""}"></span>`).join("");
-  const diamond = `<div class="lv-diamond"><span class="lv-base b2 ${g.bases[1] ? "on" : ""}"></span><span class="lv-base b3 ${g.bases[2] ? "on" : ""}"></span><span class="lv-base b1 ${g.bases[0] ? "on" : ""}"></span></div>`;
-
-  let actions = "";
-  if (g.over) {
-    const won = (user === g.home ? g.home.runs > g.away.runs : g.away.runs > g.home.runs);
-    const tie = g.home.runs === g.away.runs;
-    actions = `<div class="lv-final ${tie ? "" : won ? "is-win" : "is-loss"}">${tie ? "무승부" : won ? "승리!" : "패배"} ${g.away.runs} : ${g.home.runs}</div>
-      <button class="btn-main btn-block lv-big" onclick="liveFinish()">결과 저장하고 돌아가기</button>`;
+  const sc = v => toScale20To80(v || 50);
+  return `<div class="lv-card">
+      <div class="lv-card-h">투수 · ${liveThrow(rec.p)}투 <b>${esc(rec.p.name)}</b></div>
+      <div class="lv-card-l">오늘 ${ipText(rec.outs)} 이닝 ${rec.h}피안타 ${rec.er}실점 ${rec.bb}볼넷 ${rec.k}삼진 · <span class="${rec.pitches >= limit ? "res-loss" : rec.pitches >= limit - 15 ? "warn-text" : ""}">투구 ${rec.pitches}/${limit}</span></div>
+      <div>${liveRatingChip("구위", sc(rec.p.stuff))}${liveRatingChip("무브", sc(rec.p.movement))}${liveRatingChip("제구", sc(rec.p.control))}${liveRatingChip("체력", sc(rec.p.stamina))}<span class="lv-chip">${rec.p.velocity || "-"}km</span></div>
+    </div>
+    <div class="lv-card">
+      <div class="lv-card-h">타자 · ${liveHand(b)}타 <b>${esc(b.name)}</b> <span class="sub-info">${bat.idx % 9 + 1}번 ${liveDefKo(bat, b)}</span></div>
+      <div class="lv-card-l">시즌 ${s.avg} / ${s.obp} / OPS ${s.ops} · 오늘 ${l.ab}타수 ${l.h}안타${l.rbi ? ` ${l.rbi}타점` : ""}</div>
+      <div>${liveRatingChip("컨택", sc(b.contact))}${liveRatingChip("파워", sc(b.power))}${liveRatingChip("선구", sc(b.eye))}${liveRatingChip("스피드", sc(b.speed))}${liveRatingChip("도루", sc(b.steal))}</div>
+    </div>`;
+}
+function livePitchSeq(g) {
+  const seq = g.paOn ? g.seq : (g.lastSeq || []);
+  return `<div class="lv-box-title">투구 내용 ${g.paOn ? "(현재 타석)" : "(직전 타석)"}</div>
+    <div class="lv-seq">${seq.length ? seq.map(x => `<div class="lv-seq-i ${x.res === "볼" ? "is-ball" : x.res === "타격" || x.res === "번트" ? "is-play" : "is-strike"}"><span>${x.n}</span><b>${esc(x.res)}</b><span>${esc(x.type)} ${x.velo}km</span><span>${x.b}-${x.s}</span></div>`).join("") : `<div class="sub-info">아직 던진 공이 없습니다.</div>`}</div>`;
+}
+function liveQuickBox(g, side) {
+  return `<div class="lv-box-title">${esc(side.team.name)}</div><div class="table-wrap"><table class="lv-mini"><thead><tr><th class="ta-left">선수</th><th>타수</th><th>득점</th><th>안타</th><th>타점</th><th>볼넷</th><th>삼진</th></tr></thead>
+    <tbody>${side.order.map(p => { const l = liveBatLine(side, p); return `<tr><td class="ta-left">${esc(p.name)}</td><td>${l.ab}</td><td>${l.r}</td><td>${l.h}</td><td>${l.rbi}</td><td>${l.bb}</td><td>${l.so}</td></tr>`; }).join("")}</tbody></table></div>`;
+}
+function liveControls(g) {
+  const user = liveUserSide(g);
+  const atk = liveBatSide(g) === user;
+  const [b1, b2, b3] = g.bases;
+  const btn = (fn, label, on = true, cls = "") => `<button class="lv-ctl ${cls}" ${on ? "" : "disabled"} onclick="${fn}">${label}</button>`;
+  let tactics;
+  if (atk) {
+    tactics = [
+      btn("liveUserPitch('normal')", "강공", true, "is-main"),
+      btn("liveUserPitch('take')", "공 하나 기다리기"),
+      btn("liveUserPitch('bunt')", "희생번트", g.outs < 2 && (b1 || b2)),
+      btn("liveUserPitch('buntHit')", "기습번트"),
+      btn("liveUserPitch('hitrun')", "히트앤드런", b1 && !b2),
+      btn("liveUserPitch('squeeze')", "스퀴즈", b3 && g.outs < 2),
+      btn("liveUserPitch('steal2')", "2루 도루", b1 && !b2),
+      btn("liveUserPitch('steal3')", "3루 도루", b2 && !b3),
+      btn("liveUserPitch('double')", "더블 스틸", b1 && b2 && !b3),
+      btn("liveOpenPicker('PH')", "대타", true, livePicker === "PH" ? "is-on" : "")
+    ];
   } else {
-    const t = [];
-    if (userBatting) {
-      if (g.outs < 2 && (g.bases[0] || g.bases[1])) t.push(`<button class="btn-sub" onclick="liveTactic('BUNT')">번트</button>`);
-      if (g.bases[0] && !g.bases[1]) t.push(`<button class="btn-sub" onclick="liveTactic('STEAL2')">2루 도루</button>`);
-      if (g.bases[1] && !g.bases[2]) t.push(`<button class="btn-sub" onclick="liveTactic('STEAL3')">3루 도루</button>`);
-      t.push(`<button class="btn-sub ${livePicker === "PH" ? "is-on" : ""}" onclick="liveOpenPicker('PH')">대타</button>`);
-    } else {
-      t.push(`<button class="btn-sub ${livePicker === "PITCH" ? "is-on" : ""}" onclick="liveOpenPicker('PITCH')">투수 교체</button>`);
-      if (g.bases.some(Boolean) && !(g.bases[0] && g.bases[1] && g.bases[2])) t.push(`<button class="btn-sub" onclick="liveTactic('IBB')">고의4구</button>`);
-      if (g.notice.startsWith("투수 교체")) t.push(`<button class="btn-sub" onclick="liveTactic('KEEP')">그대로 간다</button>`);
-    }
-    actions = `
-      <div class="lv-tactics">${t.join("")}</div>
-      <div class="lv-run">
-        <button class="btn-main" onclick="liveRun('step')">다음 타석</button>
-        <button class="btn-sub" onclick="liveRun('key')">승부처까지</button>
-        <button class="btn-sub" onclick="liveRun('end')">끝까지 자동</button>
-      </div>`;
+    tactics = [
+      btn("liveUserPitch('normal')", "정상 승부 (1구)", true, "is-main"),
+      btn("liveTactic('IBB')", "고의4구", !(b1 && b2 && b3)),
+      btn("liveOpenPicker('PITCH')", "투수 교체", true, livePicker === "PITCH" ? "is-on" : ""),
+      g.notice.startsWith("투수 교체") ? btn("liveTactic('KEEP')", "그대로 간다") : ""
+    ];
   }
-
-  let picker = "";
-  if (livePicker === "PH" && !g.over) {
+  return `<div class="lv-box-title">작전 (${atk ? "공격" : "수비"}) · 공 하나마다 지시</div>
+    <div class="lv-ctls">${tactics.join("")}</div>
+    <div class="lv-box-title">시뮬레이션</div>
+    <div class="lv-sims">
+      ${btn("liveRun('pitch')", "1구")}${btn("liveRun('pa')", "1타석")}${btn("liveRun('out')", "아웃 1개")}
+      ${btn("liveRun('half')", atk ? "이번 공격 끝까지" : "이번 수비 끝까지")}${btn("liveRun('inning')", "이닝 끝까지")}${btn("liveRun('key')", "승부처까지")}
+      ${btn("liveRun('end')", "경기 끝까지", true, "is-wide")}
+    </div>`;
+}
+function livePickerHtml(g) {
+  const user = liveUserSide(g);
+  if (livePicker === "PH") {
     const bench = user.team.roster.filter(p => p.level === "1군" && !isPitcherPos(p.pos) && !user.used.has(p.id));
-    picker = bench.length ? bench.sort((a, c) => batterOvr(c) - batterOvr(a)).map(p =>
-      `<button class="lv-pick" onclick="livePick('${p.id}')"><b>${esc(p.name)}</b> <span class="sub-info">${p.pos} · ${p.bats === "L" ? "좌타" : p.bats === "S" ? "양타" : "우타"}</span>
-       <span>${liveRatingChip("컨택", p.contact)}${liveRatingChip("파워", p.power)}${liveRatingChip("선구", p.eye)}</span></button>`).join("")
+    return bench.length ? bench.sort((a, c) => batterOvr(c) - batterOvr(a)).map(p =>
+      `<button class="lv-pick" onclick="livePick('${p.id}')"><b>${esc(p.name)}</b> <span class="sub-info">${posKorean(p)} · ${liveHand(p)}타 · 타율 ${liveSeasonBat(p).avg}</span>
+       <span>${liveRatingChip("컨택", toScale20To80(p.contact))}${liveRatingChip("파워", toScale20To80(p.power))}${liveRatingChip("선구", toScale20To80(p.eye))}</span></button>`).join("")
       : `<div class="sub-info">벤치에 남은 야수가 없습니다.</div>`;
-  } else if (livePicker === "PITCH" && !g.over) {
+  }
+  if (livePicker === "PITCH") {
     const pen = liveBullpen(g, user).sort((a, c) => (a.inRotation - c.inRotation) || pitcherOvr(c.p) - pitcherOvr(a.p));
-    picker = pen.length ? pen.map(x => {
-      const role = x.p.id === user.team.closerId ? "마무리" : x.p.id === user.team.setupId ? "셋업" : x.inRotation ? "선발진" : x.p.pos;
-      return `<button class="lv-pick" onclick="livePick('${x.p.id}')"><b>${esc(x.p.name)}</b> <span class="sub-info">${role} · ${x.p.throws === "L" ? "좌" : "우"}${x.p.armSlot === "UNDER" ? "언" : "투"}${x.recentPitches ? ` · 최근3일 ${x.recentPitches}구` : ""}${x.yest ? " · 어제 등판" : ""}</span>
-       <span>${liveRatingChip("구위", x.p.stuff)}${liveRatingChip("제구", x.p.control)}${liveRatingChip("변화", x.p.movement)}</span></button>`;
+    return pen.length ? pen.map(x => {
+      const role = x.p.id === user.team.closerId ? "마무리" : x.p.id === user.team.setupId ? "셋업" : x.inRotation ? "선발진" : "불펜";
+      return `<button class="lv-pick" onclick="livePick('${x.p.id}')"><b>${esc(x.p.name)}</b> <span class="sub-info">${role} · ${liveThrow(x.p)}투 · 평균자책 ${liveSeasonPit(x.p).era}${x.recentPitches ? ` · 최근3일 ${x.recentPitches}구` : ""}${x.yest ? " · 어제 등판" : ""}</span>
+       <span>${liveRatingChip("구위", toScale20To80(x.p.stuff))}${liveRatingChip("제구", toScale20To80(x.p.control))}${liveRatingChip("무브", toScale20To80(x.p.movement))}</span></button>`;
     }).join("") : `<div class="sub-info">남은 투수가 없습니다.</div>`;
   }
-
-  const rowLine = l => `${l.ab}타수 ${l.h}안타${l.hr ? ` ${l.hr}홈런` : ""}${l.rbi ? ` ${l.rbi}타점` : ""}${l.bb ? ` ${l.bb}볼넷` : ""}`;
-  const ipText = o => `${Math.floor(o / 3)}${o % 3 ? ` ${o % 3}/3` : ""}`;
-
-  setHtml("liveGameBody", `
-    <div class="lv-head">
-      <span>${esc(g.away.team.name)} <span class="sub-info">vs</span> ${esc(g.home.team.name)}</span>
-      <span class="sub-info">${g.ctx.postseason ? `🍂 ${esc((PS_ROUNDS.find(d => d.key === g.ctx.seriesKey) || {}).name || "포스트시즌")} ${g.ctx.gameNo}차전` : formatGameDateLabel(state.seasonYear, state.gamesPlayed)}</span>
-    </div>
-    <div class="lv-col-l">
-    <div class="table-wrap lv-score"><table>${head}${teamRow(g.away)}${teamRow(g.home)}</table></div>
-    <div class="lv-situ">
-      <div class="lv-situ-left">${diamond}<div class="lv-outs">${outsDots}</div></div>
-      <div class="lv-situ-right">
-        <div class="lv-half">${half}${g.over ? "" : ` · ${userBatting ? "<b class='lv-atk'>공격</b>" : "<b class='lv-def'>수비</b>"}`}</div>
-        ${g.over ? "" : `
-        <div class="lv-matchup"><span class="sub-info">타자</span> <b>${esc(b.name)}</b> <span class="sub-info">${bat.idx % 9 + 1}번 · ${b.pos} · 오늘 ${rowLine(bl)}</span></div>
-        <div>${liveRatingChip("컨택", b.contact)}${liveRatingChip("파워", b.power)}${liveRatingChip("선구", b.eye)}${liveRatingChip("주루", b.speed)}</div>
-        <div class="lv-matchup"><span class="sub-info">투수</span> <b>${esc(rec.p.name)}</b> <span class="sub-info">${ipText(rec.outs)}이닝 ${rec.er}실점 ${rec.k}K</span></div>
-        <div>${liveRatingChip("구위", rec.p.stuff)}${liveRatingChip("제구", rec.p.control)}<span class="lv-chip ${rec.pitches >= limit ? "is-bad" : rec.pitches >= limit - 15 ? "is-warn" : ""}">투구 ${rec.pitches}/${limit}</span></div>`}
-      </div>
-    </div>
-    ${g.notice ? `<div class="lv-notice">⚡ ${esc(g.notice)}</div>` : ""}
-    </div>
-    <div class="lv-col-r">
-    ${picker ? `<div class="lv-picker">${picker}</div>` : ""}
-    <div class="lv-actions">${actions}</div>
-    <div class="lv-log">${g.log.map(x => `<div class="lv-log-item ${x.cls}">${x.text}</div>`).join("")}</div>
-    </div>
-  `);
+  return "";
 }
+function liveRenderPlay(g) {
+  const picker = livePickerHtml(g);
+  return `
+    <div class="lvp-bar"><span>${esc(g.away.team.name)} <span class="sub-info">@</span> ${esc(g.home.team.name)}</span><span class="sub-info">${esc(g.pre ? `${g.pre.stadium} · 관중 ${g.pre.attendance.toLocaleString()}명` : "")}</span></div>
+    <div class="lvg-top">${liveScoreboard(g)}</div>
+    <div class="lvg-grid">
+      <div class="lvg-l">${livePlayerCards(g)}${liveOffenseTable(g)}</div>
+      <div class="lvg-m">${liveFieldHtml(g)}${g.notice ? `<div class="lv-notice">⚡ ${esc(g.notice)}</div>` : ""}${picker ? `<div class="lv-picker">${picker}</div>` : ""}${liveControls(g)}</div>
+      <div class="lvg-r">${livePitchSeq(g)}<div class="lv-box-title">중계</div><div class="lv-log">${g.log.slice(0, 30).map(x => `<div class="lv-log-item ${x.cls}">${x.text}</div>`).join("")}</div>${liveQuickBox(g, g.away)}${liveQuickBox(g, g.home)}</div>
+    </div>`;
+}
+function liveRenderPost(g) {
+  const box = liveBuildBox(g);
+  const user = liveUserSide(g);
+  const won = user.runs > liveOther(g, user).runs, tie = g.home.runs === g.away.runs;
+  const innings = Math.max(9, g.inning);
+  const cell = (side, i) => (side.line[i] === undefined ? (side === g.home && i === g.inning - 1 && g.home.runs > g.away.runs ? "X" : "") : side.line[i]);
+  const tRow = side => `<tr><th class="ta-left">${esc(side.team.name)}</th>${Array.from({ length: innings }, (_, i) => `<td>${cell(side, i)}</td>`).join("")}<td class="lv-r">${side.runs}</td><td>${side.hits}</td></tr>`;
+  const batTbl = side => {
+    const lines = [...side.bat.values()].filter(l => l.ab + l.bb > 0 || side.order.includes(l.p));
+    const tot = lines.reduce((a, l) => { ["ab", "r", "h", "rbi", "bb", "so"].forEach(k => { a[k] += l[k] || 0; }); return a; }, { ab: 0, r: 0, h: 0, rbi: 0, bb: 0, so: 0 });
+    const notes = [];
+    const list = (k, lbl) => { const xs = lines.filter(l => l[k]); if (xs.length) notes.push(`<b>${lbl}:</b> ${xs.map(l => `${esc(l.p.name)}${l[k] > 1 ? ` ${l[k]}` : ""}`).join(", ")}`); };
+    list("d2", "2루타"); list("d3", "3루타"); list("hr", "홈런"); list("sb", "도루"); list("cs", "도루자");
+    return `<div class="lvb-title">${esc(side.team.name)} 타격</div><div class="table-wrap"><table class="lvb-tbl"><thead><tr><th class="ta-left">선수</th><th>타수</th><th>득점</th><th>안타</th><th>타점</th><th>볼넷</th><th>삼진</th><th>타율</th><th>홈런</th></tr></thead>
+      <tbody>${lines.map(l => { const s = liveSeasonBat(l.p, l); return `<tr><td class="ta-left">${l.starter === false ? "└ " : ""}${esc(l.p.name)} <span class="sub-info">${liveDefKo(side, l.p)}</span></td><td>${l.ab}</td><td>${l.r}</td><td>${l.h}</td><td>${l.rbi}</td><td>${l.bb}</td><td>${l.so}</td><td>${s.avg}</td><td>${s.hr}</td></tr>`; }).join("")}
+      <tr class="fin-total"><td class="ta-left"><b>합계</b></td><td>${tot.ab}</td><td>${tot.r}</td><td>${tot.h}</td><td>${tot.rbi}</td><td>${tot.bb}</td><td>${tot.so}</td><td></td><td></td></tr></tbody></table></div>
+      ${notes.length ? `<div class="lvb-notes">${notes.join("<br>")}</div>` : ""}`;
+  };
+  const pitTbl = side => {
+    const recs = side.pitchers;
+    const bp = box.sides[side.team.id].pitchers;
+    return `<div class="lvb-title">${esc(side.team.name)} 투구</div><div class="table-wrap"><table class="lvb-tbl"><thead><tr><th class="ta-left">투수</th><th>이닝</th><th>피안타</th><th>실점</th><th>볼넷</th><th>삼진</th><th>피홈런</th><th>투구수</th><th>스트라이크</th><th>평균자책</th></tr></thead>
+      <tbody>${recs.map((r, i) => { const d = bp[i] || {}; const tag = d.w ? " <b class='money-pos'>승</b>" : d.l ? " <b class='res-loss'>패</b>" : d.sv ? " <b>세</b>" : d.hld ? " <b>홀</b>" : ""; return `<tr><td class="ta-left">${esc(r.p.name)}${tag}</td><td>${ipText(r.outs)}</td><td>${r.h}</td><td>${r.er}</td><td>${r.bb}</td><td>${r.k}</td><td>${r.hr}</td><td>${r.pitches}</td><td>${r.strikes || 0}</td><td>${liveSeasonPit(r.p, r).era}</td></tr>`; }).join("")}</tbody></table></div>`;
+  };
+  return `
+    <div class="lvb-head">
+      <div class="lvb-match">${esc(g.away.team.name)} <span class="sub-info">@</span> ${esc(g.home.team.name)}</div>
+      <div class="sub-info">${g.ctx.postseason ? "포스트시즌" : formatGameDateLabel(state.seasonYear, state.gamesPlayed)}${g.pre ? ` · 관중 ${g.pre.attendance.toLocaleString()}명` : ""}</div>
+      <div class="lv-final ${tie ? "" : won ? "is-win" : "is-loss"}">${tie ? "무승부" : won ? "승리!" : "패배"} ${g.away.runs} : ${g.home.runs}</div>
+      ${box.tie ? "" : `<div class="sub-info">승 ${esc(box.wName)} · 패 ${esc(box.lName)}${box.svName ? ` · 세 ${esc(box.svName)}` : ""}</div>`}
+    </div>
+    <div class="table-wrap lv-score lvb-line"><table><tr><th></th>${Array.from({ length: innings }, (_, i) => `<th>${i + 1}</th>`).join("")}<th>R</th><th>H</th></tr>${tRow(g.away)}${tRow(g.home)}</table></div>
+    <div class="lvb-grid"><div>${batTbl(g.away)}${pitTbl(g.away)}</div><div>${batTbl(g.home)}${pitTbl(g.home)}</div></div>
+    <details class="lvb-log"><summary>경기 로그</summary><div class="lv-log">${g.log.map(x => `<div class="lv-log-item ${x.cls}">${x.text}</div>`).join("")}</div></details>
+    <button class="btn-main btn-block lv-big lvb-done" onclick="liveFinish()">결과 저장하고 돌아가기</button>`;
+}
+function renderLiveGame() {
+  const g = live;
+  if (!g) return;
+  if (g.over) g.phase = "post";
+  const scr = byId("liveGameScreen");
+  if (scr) scr.dataset.phase = g.phase || "play";
+  setHtml("liveGameBody", g.phase === "pre" ? liveRenderPre(g) : g.phase === "post" ? liveRenderPost(g) : liveRenderPlay(g));
+}
+
 
 function toggleLiveGameMode(on) {
   state.liveGameMode = Boolean(on);
@@ -9205,7 +9640,7 @@ function buildPlayerFromRosterRow(row, team, idx, usedNames, seasonYear) {
   if (bd) {
     const y = Number(bd[1]);
     p.birthDate = `${y}-${String(bd[2] || 1).padStart(2, "0")}-${String(bd[3] || 1).padStart(2, "0")}`;
-    p.age = clampInt(seasonYear - y + 1, 18, 46, p.age);
+    p.age = clampInt(seasonYear - y, 18, 46, p.age);
   }
 
   const hands = parseHands(row["투타"]);
@@ -9295,7 +9730,14 @@ function buildPlayerFromRosterRow(row, team, idx, usedNames, seasonYear) {
   p.prefTask = pitcher ? normalizePrefTask(p) : `${pos} 주전 출전`;
 
   const salMan = numOrNull(row["연봉"]);
-  p.salaryWon = salMan !== null && salMan > 0 ? Math.max(MIN_SALARY_WON, Math.round(salMan) * 10000) : calcInitialSalaryWon(p, p.level === "1군");
+  // 외국인: 1만 이상이면 달러(예 1700000), 그보다 작으면 만 달러(예 170) / 국내: 만원
+  const salWon = salMan === null || salMan <= 0 ? null
+    : p.isForeign ? (salMan >= 10000 ? salMan * USD_KRW : salMan * 10000 * USD_KRW) : salMan * 10000;
+  p.salaryWon = salWon !== null ? Math.max(MIN_SALARY_WON, roundSalaryFor(p, salWon)) : calcInitialSalaryWon(p, p.level === "1군");
+  const sy = numOrNull(row["입단연도"] ?? row["입단"]);
+  p.startYear = sy !== null && sy > 1980 ? Math.round(sy) : deriveCareerStart(p);
+  p.serviceDays = Math.max(0, seasonYear - p.startYear) * rand(60, 130);
+  enforceThrowRule(p);
   p.contract = { years: 1, salary: p.salaryWon, option: null };
   return p;
 }
@@ -9648,3 +10090,61 @@ window.addEventListener("DOMContentLoaded", async () => {
 
 // 이 줄까지 실행됐다면 script.js 전체가 정상적으로 불러와진 것 (index.html의 오류 안내 배너가 확인함)
 window.__KBO_SCRIPT_READY__ = true;
+
+/* ==================== 표 정렬: 기록 표 제목 칸을 누르면 정렬 (다시 누르면 반대로) ==================== */
+const tableSortState = {};
+function sortCellValue(td) {
+  const t = (td ? td.textContent : "").trim();
+  if (!t || t === "-") return null;
+  const m = /^[+-]?\d*\.?\d+/.exec(t.replace(/,/g, ""));
+  if (m && /^[+\-\d.]/.test(t)) {
+    let v = parseFloat(m[0]);
+    if (/억/.test(t)) v *= 10000; // 연봉: 억 → 만 단위로 비교
+    return v;
+  }
+  return t;
+}
+function sortKeyFor(table) {
+  const host = table.closest("[id]");
+  return host ? `${host.id}` : null;
+}
+function applyTableSort(table, col, dir) {
+  const tb = table.tBodies[0];
+  if (!tb) return;
+  const rows = [...tb.rows];
+  const fixed = rows.filter(r => r.classList.contains("fin-total"));
+  const body = rows.filter(r => !r.classList.contains("fin-total"));
+  body.sort((a, b) => {
+    const va = sortCellValue(a.cells[col]), vb = sortCellValue(b.cells[col]);
+    if (va === null && vb === null) return 0;
+    if (va === null) return 1;
+    if (vb === null) return -1;
+    const c = typeof va === "number" && typeof vb === "number" ? va - vb : String(va).localeCompare(String(vb), "ko");
+    return dir === "asc" ? c : -c;
+  });
+  [...body, ...fixed].forEach(r => tb.appendChild(r));
+  const ths = table.tHead ? table.tHead.rows[0].cells : [];
+  [...ths].forEach((th, i) => { th.classList.toggle("sort-asc", i === col && dir === "asc"); th.classList.toggle("sort-desc", i === col && dir === "desc"); });
+}
+document.addEventListener("click", e => {
+  const th = e.target.closest(".stats-wide thead th, .sortable thead th");
+  if (!th || th.closest(".no-sort")) return;
+  const table = th.closest("table");
+  if (!table || !table.tHead || table.tHead.rows.length !== 1) return;
+  const col = th.cellIndex;
+  const key = sortKeyFor(table);
+  const prev = key ? tableSortState[key] : null;
+  const firstVal = [...(table.tBodies[0] || { rows: [] }).rows].map(r => sortCellValue(r.cells[col])).find(v => v !== null);
+  const dir = prev && prev.col === col ? (prev.dir === "desc" ? "asc" : "desc") : (typeof firstVal === "number" ? "desc" : "asc");
+  if (key) tableSortState[key] = { col, dir };
+  applyTableSort(table, col, dir);
+});
+// 다시 그려진 표에도 마지막 정렬을 유지
+new MutationObserver(muts => {
+  const seen = new Set();
+  muts.forEach(m => m.addedNodes.forEach(n => {
+    if (n.nodeType !== 1) return;
+    const tables = n.matches && n.matches("table") ? [n] : [...(n.querySelectorAll ? n.querySelectorAll(".stats-wide table, table.sortable") : [])];
+    tables.forEach(t => { if (seen.has(t)) return; seen.add(t); const k = sortKeyFor(t); const st = k && tableSortState[k]; if (st && t.tHead && t.tHead.rows.length === 1) applyTableSort(t, st.col, st.dir); });
+  }));
+}).observe(document.documentElement, { childList: true, subtree: true });
