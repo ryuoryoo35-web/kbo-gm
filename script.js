@@ -8936,6 +8936,13 @@ function livePitch(g, intent = "normal") {
     const skill = ((b.contact || 55) - 55) * 0.004;
     if (intent !== "squeeze" && r < m.pB * 0.55) res = "ball";
     else res = Math.random() < 0.27 - skill ? (Math.random() < 0.6 ? "bfoul" : "bmiss") : "binplay";
+  } else if (intent === "around") {
+    // 피해가기: 유인구 위주 → 볼↑ · 정타↓ (볼넷 위험을 안고 장타를 피함)
+    const pB = Math.min(0.7, m.pB * 1.55), pS = m.pS * 0.85, pF = m.pF * 0.9, pH = m.pH * 1.3;
+    const pX = Math.max(0.03, 1 - pB - pS - pF - pH);
+    const a = pB, c = a + pS * 0.4, d = c + pS * 0.6, e = d + pF, h = e + pH;
+    res = r < a ? "ball" : r < c ? "called" : r < d ? "whiff" : r < e ? "foul" : r < h ? "hbp" : "inplay";
+    void pX;
   } else {
     const a = m.pB, c = a + m.pS * 0.5, d = c + m.pS * 0.5, e = d + m.pF, h = e + m.pH;
     res = r < a ? "ball" : r < c ? "called" : r < d ? "whiff" : r < e ? "foul" : r < h ? "hbp" : "inplay";
@@ -8975,7 +8982,8 @@ function livePitch(g, intent = "normal") {
     livePAEnd(g); return true;
   }
   if (intent === "hitrun") g.runnerGoing = true;
-  liveResolvePA(g, liveInPlayOutcome(pr));
+  // 피해간 공을 쳐낸 경우 약한 타구가 많음
+  liveResolvePA(g, liveInPlayOutcome(intent === "around" ? { ...pr, hr: pr.hr * 0.55, double: pr.double * 0.75, triple: pr.triple * 0.75, single: pr.single * 0.9, out: pr.out * 1.15 } : pr));
   livePAEnd(g);
   return true;
 }
@@ -9236,7 +9244,7 @@ function liveUserPitch(intent) {
   const atk = liveBatSide(g) === user;
   const [b1, b2, b3] = g.bases;
   const ok = {
-    normal: true, take: atk,
+    normal: true, take: atk, around: !atk,
     bunt: atk && g.outs < 2 && (b1 || b2), buntHit: atk, squeeze: atk && b3 && g.outs < 2,
     hitrun: atk && b1 && !b2, steal2: atk && b1 && !b2, steal3: atk && b2 && !b3, double: atk && b1 && b2 && !b3
   }[intent];
@@ -9408,7 +9416,8 @@ function liveControls(g) {
     ];
   } else {
     tactics = [
-      btn("liveUserPitch('normal')", "정상 승부 (1구)", true, "is-main"),
+      btn("liveUserPitch('normal')", "정면 승부 (1구)", true, "is-main"),
+      btn("liveUserPitch('around')", "피해가기 (1구)"),
       btn("liveTactic('IBB')", "고의4구", !(b1 && b2 && b3)),
       btn("liveOpenPicker('PITCH')", "투수 교체", true, livePicker === "PITCH" ? "is-on" : ""),
       g.notice.startsWith("투수 교체") ? btn("liveTactic('KEEP')", "그대로 간다") : ""
