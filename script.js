@@ -3236,6 +3236,47 @@ function setNextStarter(idx) {
   renderLineup();
 }
 
+// 라인업 > 야수진: 상단 야수 기록표 + 타순(선수·수비 위치) + 벤치
+function renderBatterLineupTables(firstTeam, batters, slots, batterItems, posItems) {
+  const lg = leagueConsts();
+  const slotOf = new Map(slots.map((sl, i) => [sl.playerId, { i, pos: sl.pos }]));
+  const nameLink = p => `<span class="clickable-name" onclick="openPlayerDetailPage(${firstTeam.id}, ${firstTeam.roster.indexOf(p)}, 'lineup')">${esc(p.name)}</span>`;
+  const avg = s => s.ab ? rate3(s.h / s.ab) : "-";
+  const obp = s => { const pa = s.ab + (s.bb || 0); return pa ? rate3((s.h + (s.bb || 0)) / pa) : "-"; };
+  const sorted = [...batters].sort((a, b) => {
+    const x = slotOf.get(a.id), y = slotOf.get(b.id);
+    if (x && y) return x.i - y.i;
+    if (x || y) return x ? -1 : 1;
+    return ((b.stats.ab || 0) + (b.stats.bb || 0)) - ((a.stats.ab || 0) + (a.stats.bb || 0));
+  });
+  const head = ["포지션", "#", "이름", "타", "투", "경기", "타석", "타수", "안타", "홈런", "타점", "볼넷", "삼진", "도루", "타율", "출루율", "WAR"];
+  const rows = sorted.map(p => {
+    const s = { ...createEmptyStats(), ...(p.stats || {}) };
+    const sl = slotOf.get(p.id);
+    return [sl ? `<b>${sl.pos}</b>` : `<span class="sub-info">${p.pos}</span>`, p.number, nameLink(p), p.bats === "S" ? "S" : p.bats, p.throws, s.g, s.ab + (s.bb || 0), s.ab, s.h, s.hr, s.rbi, s.bb || 0, s.so, s.sb || 0, avg(s), obp(s), warText(calcWar(s, false, p.pos, lg))];
+  });
+  setHtml("batterStatsTable", `<div class="table-wrap stats-wide lu-stats"><table><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((c, i) => `<td${i === 2 ? ' class="ta-left"' : ""}>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);
+
+  const byId2 = new Map(batters.map(p => [p.id, p]));
+  setHtml("batterLineupList", `<div class="table-wrap"><table class="lu-rot"><thead><tr><th>#</th><th>타</th><th>타자</th><th>수비</th><th>타율</th><th>홈런</th><th>타점</th></tr></thead><tbody>${slots.map((slot, idx) => {
+    const p = byId2.get(slot.playerId);
+    const s = p ? { ...createEmptyStats(), ...p.stats } : null;
+    return `<tr>
+      <td>${idx + 1}</td><td>${p ? p.bats : ""}</td>
+      <td class="ta-left"><select aria-label="${idx + 1}번 타자" onchange="updateBatterSlot(${idx}, this.value, null)"><option value="">-- 선수 선택 --</option>${optionsHtml(batterItems, slot.playerId)}</select></td>
+      <td><select class="pos-select" aria-label="${idx + 1}번 수비 위치" onchange="updateBatterSlot(${idx}, null, this.value)">${optionsHtml(posItems, slot.pos)}</select></td>
+      <td>${s ? avg(s) : ""}</td><td>${s ? s.hr : ""}</td><td>${s ? s.rbi : ""}</td>
+    </tr>`;
+  }).join("")}</tbody></table></div>`);
+
+  const bench = sorted.filter(p => !slotOf.has(p.id));
+  setHtml("batterBenchList", bench.length ? `<div class="table-wrap"><table class="lu-pen"><thead><tr><th>타</th><th>이름</th><th>포지션</th><th>타율</th><th>홈런</th><th>도루</th><th>상태</th></tr></thead><tbody>${bench.map(p => {
+    const s = { ...createEmptyStats(), ...p.stats };
+    const resting = (firstTeam.restingTwo || []).includes(p.id);
+    return `<tr><td>${p.bats}</td><td class="ta-left">${nameLink(p)}</td><td>${posKorean(p)}</td><td>${avg(s)}</td><td>${s.hr}</td><td>${s.sb || 0}</td><td>${p.injury ? '<span class="res-loss">부상</span>' : resting ? "휴식" : "대기"}</td></tr>`;
+  }).join("")}</tbody></table></div>` : `<div class="sub-info">벤치 야수가 없습니다.</div>`);
+}
+
 // 라인업 > 투수진: 상단 투수 기록표 + 선발 로테이션 + 불펜 보직
 function renderPitchingStaff(firstTeam, target, pitchers, rotSize) {
   const inRotation = new Set(target.rotation.slice(0, rotSize).filter(Boolean));
@@ -3359,19 +3400,25 @@ function renderLineup() {
 
   renderPitchingStaff(firstTeam, target, pitchers, rotSize);
 
-  // 야수 1~9번 타순 & 중복 불가 포지션
+  // 야수 1~9번 타순 & 중복 불가 포지션 (비어 있으면 실제 경기에 쓰는 기본 타순으로 미리 채워 보여줌)
+  if (!target.lineups[activeBatterSplit].some(x => x.playerId)) {
+    const base = (Array.isArray(target.lineup) ? target.lineup : []).map(id => batters.find(p => p.id === id)).filter(p => p && !p.injury);
+    batters.filter(p => !base.includes(p) && !p.injury).sort((a, b) => batterOvr(b) - batterOvr(a)).forEach(p => { if (base.length < 9) base.push(p); });
+    if (base.length) {
+      const usedPos = new Set();
+      target.lineups[activeBatterSplit] = Array.from({ length: 9 }, (_, i) => {
+        const p = base[i];
+        if (!p) return { playerId: "", pos: LINEUP_DEFENSE_SLOTS.find(x => !usedPos.has(x)) || "DH" };
+        const pos = !usedPos.has(p.pos) && LINEUP_DEFENSE_SLOTS.includes(p.pos) ? p.pos : (LINEUP_DEFENSE_SLOTS.find(x => !usedPos.has(x) && (p.posRatings || {})[x] >= 50) || LINEUP_DEFENSE_SLOTS.find(x => !usedPos.has(x)) || "DH");
+        usedPos.add(pos);
+        return { playerId: p.id, pos };
+      });
+    }
+  }
   const slots = target.lineups[activeBatterSplit];
-  const batterItems = batters.map(b => [b.id, `#${b.number} ${b.name} (${b.bats}타 · 컨${toScale20To80(b.contact)}/파${toScale20To80(b.power)})`]);
+  const batterItems = batters.map(b => [b.id, `#${b.number} ${b.name}`]);
   const posItems = LINEUP_DEFENSE_SLOTS.map(pos => [pos, pos]);
-  setHtml("batterLineupList", slots.map((slot, idx) => `
-      <div class="filter-row lineup-row">
-        <span class="slot-label slot-label-sm">${idx + 1}번</span>
-        <select class="flex-2" aria-label="${idx + 1}번 타자" onchange="updateBatterSlot(${idx}, this.value, null)">
-          <option value="">-- 선수 선택 --</option>${optionsHtml(batterItems, slot.playerId)}
-        </select>
-        <select class="pos-select" aria-label="${idx + 1}번 수비 위치" onchange="updateBatterSlot(${idx}, null, this.value)">${optionsHtml(posItems, slot.pos)}</select>
-      </div>
-    `).join(""));
+  renderBatterLineupTables(firstTeam, batters, slots, batterItems, posItems);
 
   // 1군 등록 → 출장 휴식 선택 (2군 라인업에서는 숨김)
   const restCard = byId("restOverrideCard");

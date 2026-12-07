@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=5.12.8" />
+  <link rel="stylesheet" href="style.css?v=5.13.0" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -332,6 +332,10 @@
       <!-- 야수진 패널 (대 우완 / 대 좌완 2원화 라인업 + 복사/붙여넣기 + 1~9번 타순·중복 불가 포지션) -->
       <div id="lineupBatterPanel" style="display:none;">
         <div class="card">
+          <div class="section-title">야수 기록</div>
+          <div id="batterStatsTable"></div>
+        </div>
+        <div class="card">
           <div class="filter-row row-between">
             <div class="hstack" data-subtab-group="batterSplit">
               <button class="btn-sm" id="btnVsRhpLineup" data-subtab="RHP" onclick="switchBatterSplit('RHP')">대 우완(RHP)</button>
@@ -345,7 +349,10 @@
           <div class="sub-info my-6" id="batterLineupSplitHint">
             1~9번 타순 기준 · 동일 선수 및 수비 위치(C/1B/2B/3B/SS/LF/CF/RF/DH) 중복 불가
           </div>
-          <div id="batterLineupList"></div>
+          <div class="lu-pitch-grid">
+            <div><div id="batterLineupList"></div></div>
+            <div><div class="lu-settings-title">벤치 (선발 라인업 외 야수)</div><div id="batterBenchList"></div></div>
+          </div>
         </div>
 
         <div class="card" id="restOverrideCard">
@@ -1001,6 +1008,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=5.12.8" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=5.13.0" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>
