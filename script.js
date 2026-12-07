@@ -2402,7 +2402,7 @@ function applyGameResult(ctx, scoreHome, scoreAway, box = null) {
 
     const dateLbl = formatGameDateLabel(state.seasonYear, state.gamesPlayed).replace(/^\d{4}[-.\s]*/, "");
     const resLbl = `${won ? "승" : lost ? "패" : "무"} ${runs}-${oppRuns}`;
-    const oppLbl = `${home ? "" : "@"}${(opp.name.split(" ")[1] || opp.name)}`;
+    const oppLbl = `${home ? "" : "@"}${opp.name.split(" ")[0]}`;
     participants.forEach(p => {
       const b0 = before.get(p.id) || {};
       const d = k => (p.stats[k] || 0) - (b0[k] || 0);
@@ -3938,10 +3938,12 @@ function gameLogHtml(p, pitcher) {
   const row = g => pitcher
     ? [g.y && g.y !== state.seasonYear ? `${g.y}.${g.date}` : g.date, g.opp, g.res, `${Math.floor(g.ipOuts / 3)}${g.ipOuts % 3 ? "." + (g.ipOuts % 3) : ""}`, g.er, g.k, g.dec || "-"]
     : [g.y && g.y !== state.seasonYear ? `${g.y}.${g.date}` : g.date, g.opp, g.res, g.ab, g.h, g.hr, g.rbi, g.bb, g.sb];
+  const short = o => { const at = o.startsWith("@") ? "@" : ""; const n = o.replace(/^@/, ""); const t = state.teams.find(x => x.name.split(" ")[1] === n); return at + (t ? t.name.split(" ")[0] : n); };
+  log.forEach(g => { g.opp = short(g.opp); });
   return `<div class="table-wrap"><table><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${log.map(g => `<tr>${row(g).map(c => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
 function seasonHistoryRows(p) {
-  const rows = (p.seasonLog || []).map(x => [`${x.year} ${x.team ? x.team.split(" ")[1] || x.team : ""}`, x.stats]);
+  const rows = (p.seasonLog || []).map(x => [`${x.year} ${x.team ? x.team.split(" ")[0] : ""}`, x.stats]);
   rows.push([`${state.seasonYear} (진행 중)`, p.stats]);
   rows.push([`통산 ${(p.careerSeasons || 0) + 1}시즌`, careerTotals(p, true)]);
   return rows;
