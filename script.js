@@ -705,11 +705,18 @@ function migratePlayerRosterFields(player, idx = 0) {
   player.isForeign = Boolean(player.isForeign) || (player.nationality && player.nationality !== "대한민국");
   player.recallDate = player.recallDate ? String(player.recallDate) : "";
 
-  if (!["미필", "복무중", "군필", "면제"].includes(player.military)) {
-    if (player.isForeign) player.military = "면제";
+  // 외국인은 병역 "해당 없음", 국내 선수 일부(약 4%)는 신체 사유·국제대회 성적 등으로 면제
+  if (!["미필", "복무중", "군필", "면제", "해당 없음"].includes(player.military)) {
+    if (player.isForeign) player.military = "해당 없음";
     else player.military = (player.age || 25) >= 28 ? "군필" : "미필";
   }
-  if (player.isForeign) player.military = "면제";
+  if (player.isForeign) player.military = "해당 없음";
+  else if (player.military === "해당 없음") player.military = (player.age || 25) >= 28 ? "군필" : "미필";
+  // 예전 세이브: 국내 선수가 한 명도 면제가 아니었으므로 한 번만 일부를 면제로
+  if (!player.isForeign && !player.milExemptRolled) {
+    player.milExemptRolled = true;
+    if (player.military !== "면제" && player.military !== "복무중" && Math.random() < 0.04) player.military = "면제";
+  }
 
   if (!player.form) player.form = "보통";
   if (!player.role) player.role = player.pos === "SP" ? "선발" : player.pos === "CP" ? "마무리" : "추격조";
@@ -823,7 +830,7 @@ function generatePlayer(pos, usedNames, idx, team = null) {
     level: squad === "FIRST" ? "1군" : "2군",
     isDevelopmental: false,
     isForeign,
-    military: isForeign ? "면제" : (age >= 28 ? "군필" : "미필"),
+    military: isForeign ? "해당 없음" : (age >= 28 ? "군필" : "미필"),
     recallDate: "",
     form: "보통",
     role: normPos === "SP" ? "선발" : normPos === "CP" ? "마무리" : "추격조",
@@ -959,7 +966,7 @@ function ensureTeamRosterRulesState(team) {
 
   // 외국인 규정 정리 (예전 세이브: 구단당 외국인 7명 생성 + 정리 후에도 국적 때문에 다시 외국인으로 돌아가던 문제)
   if (typeof team.asiaSwapsLeft !== "number") team.asiaSwapsLeft = FOREIGN_RULES.asiaSwaps;
-  const naturalize = p => { p.isForeign = false; p.asiaQuota = false; p.nationality = "대한민국"; if (p.military === "면제") p.military = (p.age || 25) >= 28 ? "군필" : "미필"; };
+  const naturalize = p => { p.isForeign = false; p.asiaQuota = false; p.nationality = "대한민국"; if (p.military === "면제" || p.military === "해당 없음") p.military = (p.age || 25) >= 28 ? "군필" : "미필"; };
   const asiaList = team.roster.filter(p => p.asiaQuota);
   asiaList.slice(FOREIGN_RULES.asiaMax).forEach(p => { p.asiaQuota = false; });
   let regs = team.roster.filter(isRegularForeign);
@@ -4044,7 +4051,7 @@ function savePlayerBasicEditor() {
   p.college = getVal("pBasicCollege", p.college || "") || null;
   p.nationality = getVal("pBasicOrigin", p.nationality) || p.nationality;
   p.isForeign = p.nationality !== "대한민국";
-  if (p.isForeign) p.military = "면제";
+  if (p.isForeign) p.military = "해당 없음";
   p.heightCm = clampInt(getVal("pBasicHeight"), 155, 220, p.heightCm);
   p.weightKg = clampInt(getVal("pBasicWeight"), 55, 145, p.weightKg);
   p.prefTask = getVal("pBasicPrefTask").trim() || p.prefTask;
@@ -4344,7 +4351,7 @@ function makeForeignPlayer(p, kind, usedNames) {
   p.nationality = nation;
   p.isForeign = true;
   p.asiaQuota = kind === "ASIA";
-  p.military = "면제";
+  p.military = "해당 없음";
   p.name = pickForeignName(nation, usedNames);
   p.highSchool = "해외";
   p.college = "";
@@ -8089,7 +8096,7 @@ function buildPlayerFromRosterRow(row, team, idx, usedNames, seasonYear) {
   if (nat) {
     p.nationality = /^(한국|대한민국|kor|korea)$/i.test(nat) ? "대한민국" : nat;
     p.isForeign = p.nationality !== "대한민국";
-    if (p.isForeign) p.military = "면제";
+    if (p.isForeign) p.military = "해당 없음";
   } else {
     p.nationality = "대한민국";
     p.isForeign = false;
