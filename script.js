@@ -4265,9 +4265,9 @@ function renderPlayerProfileHtml(p, team) {
   const header = `
     <div class="pd-hero">
       <div class="pd-hero-name"><span class="pd-num">#${p.number}</span> ${esc(p.name)}${p.nickname ? ` <span class="pd-nick">"${esc(p.nickname)}"</span>` : ""}</div>
-      <div class="pd-hero-sub">${p.pos} | ${esc(team.name)} | ${handText(p)} | ${p.age}세 | ${p.heightCm || "-"}cm · ${p.weightKg || "-"}kg | 연봉 ${salaryText(p)}</div>
+      <div class="pd-hero-sub">${posKorean(p)} | ${esc(team.name)} | ${handText(p)} | ${p.age}세 | ${p.heightCm || "-"}cm · ${p.weightKg || "-"}kg | 연봉 ${salaryText(p)}</div>
     </div>
-    <div class="pd-tabs">${[["PROFILE", "프로필"], ["RATINGS", "능력치"], ["STATS", "기록"], ["EDITOR", "에디터"]].map(([k, l]) => `<button class="${pdTab === k ? "is-on" : ""}" onclick="setPdTab('${k}')">${l}</button>`).join("")}</div>`;
+    <div class="pd-tabs">${[["PROFILE", "프로필"], ["RATINGS", "능력치"], ["STATS", "기록"], ["CONTRACT", "계약"], ["EDITOR", "에디터"]].map(([k, l]) => `<button class="${pdTab === k ? "is-on" : ""}" onclick="setPdTab('${k}')">${l}</button>`).join("")}</div>`;
   if (pdTab === "EDITOR") return { header, body: "" };
   const personal = pdKv([
     ["나이", `${p.age}세${p.birthDate ? ` (${esc(p.birthDate)})` : ""}`],
@@ -4315,10 +4315,92 @@ function renderPlayerProfileHtml(p, team) {
       ${pitcher ? "" : pdPanel("포지션별 수비", posR)}
       ${pdPanel("평가", other + ratingBarHtml("내구성", p.durability || 50))}
     </div>`;
+  } else if (pdTab === "CONTRACT") {
+    body = contractTabHtml(p, team, personal, status);
   } else {
     body = `${pdPanel("시즌별 기록", statsTableHtml(seasonHistoryRows(p, team), pitcher))}${pdPanel("최근 5경기", gameLogHtml(p, pitcher), "mt-10")}`;
   }
   return { header, body };
+}
+
+// 선수 상세 > 계약 탭: 계약 정보 · 잔여 연봉 · 옵션 · 로스터 상태 + 연봉 협상 바로가기
+function contractTabHtml(p, team, personal, status) {
+  const c = p.contract || {};
+  const yrs = Math.max(1, c.years || 1);
+  const endYear = state.seasonYear + yrs - 1;
+  const kind = p.level === "육성" || p.isDevelopmental ? "육성선수 계약" : c.isFA ? "FA 계약" : p.isForeign ? "외국인 선수 계약" : yrs > 1 ? "다년 계약" : "1년 계약 (보류선수)";
+  const remain = Array.from({ length: yrs }, (_, i) => [`${state.seasonYear + i} 시즌`, salaryText(p)]);
+  if (c.optYears) for (let i = 0; i < c.optYears; i++) remain.push([`${endYear + i + 1} 시즌 <span class="sub-info">(연장 옵션)</span>`, salaryText(p)]);
+  const totalLeft = (p.salaryWon || 0) * yrs;
+  const clauses = [];
+  (c.incentives || []).forEach(x => clauses.push([esc(incentiveTargetText(x)), `${negMoney(x.amountWon, p)} / 시즌`]));
+  if (c.optYears) clauses.push(["연장 옵션", `+${c.optYears}년 (마지막 해 ${esc(contractConditionText(p))} 달성 시)`]);
+  if (c.optOutAfter) clauses.push(["선수 옵트아웃", `${c.optOutAfter}년 후 FA 선언 가능`]);
+  if (c.option && !clauses.length) clauses.push(["옵션", esc(c.option)]);
+  if (c.incentiveWon) clauses.push(["인센티브", `${negMoney(c.incentiveWon, p)} / 시즌`]);
+  const svc = p.serviceDays || 0;
+  const yrsSvc = Math.floor(svc / 145), daysSvc = svc % 145;
+  const proYears = Math.max(1, state.seasonYear - (p.startYear || state.seasonYear) + 1);
+  const tagTxt = p.tradeTag === "NFS" ? "트레이드 불가 (NFS)" : p.tradeTag === "OTB" ? "트레이드 블록 (OTB)" : "가능";
+  const faLeft = Math.max(0, 145 * 8 - svc);
+  const roster = pdKv([
+    ["등록", `${p.level}${p.level === "1군" ? "" : ""}`],
+    ["트레이드", tagTxt],
+    ["1군 등록 일수", `${yrsSvc}시즌 ${daysSvc}일 (총 ${svc}일)`],
+    ["프로 경력", `${proYears}년차 (${p.startYear || "-"} 입단)`],
+    ["FA 자격", p.isForeign ? "해당 없음 (외국인)" : faLeft === 0 ? "충족" : `약 ${Math.ceil(faLeft / 145)}시즌 남음 (${faLeft}일)`],
+    ["연봉조정 신청", p.isForeign ? "해당 없음" : svc >= ARB_MIN_SERVICE ? "가능" : `등록 ${ARB_MIN_SERVICE}일 이상부터`]
+  ]);
+  const info = pdKv([
+    ["계약 형태", kind],
+    ["계약 만료", `${endYear} 시즌 후`],
+    ["계약 시작", c.signedYear ? `${c.signedYear} 시즌` : "-"],
+    ["계약금", c.bonus ? negMoney(c.bonus, p) : "없음"],
+    ["현재 연봉", salaryText(p)],
+    ["잔여 보장 연봉", `${salaryText(p, totalLeft)} (${yrs}년)`]
+  ]);
+  const act = contractActionInfo(p, team);
+  const actHtml = team.isUser
+    ? `<div class="pd-contract-act"><div>${act.text}</div>${act.fn ? `<button class="btn-main" onclick="${act.fn}">${act.label}</button>` : ""}</div>`
+    : `<div class="sub-info">다른 구단 소속 선수입니다.</div>`;
+  return `<div class="pd-panels">
+    ${pdPanel("계약 정보", info)}
+    ${pdPanel("잔여 연봉", pdKv(remain))}
+    ${pdPanel("옵션 조항", clauses.length ? pdKv(clauses) : `<div class="sub-info">없음</div>`)}
+  </div>
+  <div class="pd-panels mt-10">
+    ${pdPanel("로스터 상태", roster)}
+    ${pdPanel("연봉 협상", actHtml)}
+  </div>`;
+}
+// 계약 탭의 [협상하기] 버튼이 어디로 연결될지
+function contractActionInfo(p, team) {
+  if (!team.isUser) return { text: "" };
+  const talk = getSalaryTalk(p.id);
+  if (talk && isSalActive(talk)) return { text: "올해 연봉 협상 대상입니다.", label: "연봉 협상하기", fn: `openSalaryTalk('${p.id}')` };
+  relinkExtensionRequests();
+  const ei = (state.extensionRequests || []).findIndex(r => r.player && r.player.id === p.id);
+  if (ei >= 0) return { text: "선수가 먼저 재계약을 요청했습니다 (홈 디스카운트).", label: "재계약 협상하기", fn: `openNegotiation('EXT', ${ei})` };
+  if (p.pendingContract) return { text: "이미 다음 시즌 계약에 합의했습니다." };
+  if (isOffseason()) return { text: "연봉 협상 대상이 아니거나 이미 계약을 마쳤습니다." };
+  if (isWalkYear(p)) return { text: "계약 마지막 해입니다. 시즌 중 다년 재계약을 제안할 수 있어요.", label: "다년 재계약 제안", fn: `startContractExtension('${p.id}')` };
+  const c = p.contract || {};
+  return { text: (c.years || 1) > 1 ? `계약이 ${state.seasonYear + (c.years || 1) - 1} 시즌까지 남아 있어 지금은 협상할 수 없습니다.` : "시즌이 끝나면 오프시즌 연봉 협상에서 다시 계약합니다." };
+}
+// 구단이 먼저 다년 재계약을 제안 (홈 디스카운트 없음)
+function startContractExtension(pid) {
+  const team = getUserTeam();
+  const p = team.roster.find(x => x.id === pid);
+  if (!p || !isWalkYear(p)) return;
+  if (!Array.isArray(state.extensionRequests)) state.extensionRequests = [];
+  p.extAskedYear = state.seasonYear;
+  const ask = extAskFor(p, team);
+  state.extensionRequests.push({
+    player: p, ...ask, source: "EXT", expiresDay: calDay() + EXT_REQUEST_DAYS, userInitiated: true,
+    personality: 1.0, mood: 0, negLog: [{ who: "them", text: "구단에서 먼저 재계약 얘기를 꺼내 주셨네요. 조건을 들어보겠습니다." }]
+  });
+  saveToStorage();
+  openNegotiation("EXT", state.extensionRequests.length - 1);
 }
 
 // 선수 상세: 기본은 정보 박스 + 시즌 성적, [에디터 ON]을 누르면 아래에 편집 화면이 펼쳐짐

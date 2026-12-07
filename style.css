@@ -1286,3 +1286,5 @@ body.start-open { overflow: hidden; }
 .fin-total td { border-top: 2px solid rgba(255,255,255,0.15); }
 .fin-table th { word-break: keep-all; }
 .front-grid .card { overflow: hidden; }
+.pd-contract-act { display: flex; flex-direction: column; gap: 10px; padding: 4px 2px; }
+.pd-contract-act .btn-main { width: 100%; }
