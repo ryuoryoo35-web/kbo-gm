@@ -3951,7 +3951,7 @@ function renderPlayerProfileHtml(p, team) {
   const foreign = p.isForeign || (p.nationality && p.nationality !== "대한민국");
   const c = p.contract || {};
   const yrs = Math.max(1, (state.seasonYear || 2026) - (p.startYear || state.seasonYear) + 1);
-  const recent = (p.recentPitchLog3d || []).filter(l => { const d = (state.gamesPlayed || 0) - l.day; return d >= 0 && d <= 5; }).map(l => `${(state.gamesPlayed || 0) - l.day === 0 ? "오늘" : `${(state.gamesPlayed || 0) - l.day}일 전`} ${l.pitches}구`).join(" · ");
+  const recent = (p.recentPitchLog3d || []).filter(l => { const d = (state.gamesPlayed || 0) - l.day; return d >= 0 && d <= 5; }).map(l => `${(state.gamesPlayed || 0) - l.day === 0 ? "오늘" : `${(state.gamesPlayed || 0) - l.day}일 전`} ${l.pitches}구`).join("<br>");
   const loyalty = getLoyalty(p);
   const mood = p.unhappy ? `<span class="res-loss">😠 불만 (트레이드 요청)</span>` : loyalty >= 70 ? "😊 좋음" : loyalty >= 40 ? "🙂 보통" : "😐 서먹함";
   const header = `
