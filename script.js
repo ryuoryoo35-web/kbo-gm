@@ -3166,8 +3166,74 @@ function updateSetupPitcher(pid) {
 function updateBullpenRole(pid, role) {
   const { target } = getActiveLineupTargetTeam();
   if (!target.rpRoles) target.rpRoles = {};
-  target.rpRoles[pid] = role;
+  if (role === "마무리") { if (target.setupId === pid) target.setupId = ""; target.closerId = pid; }
+  else if (role === "셋업") { if (target.closerId === pid) target.closerId = ""; target.setupId = pid; }
+  else {
+    if (target.closerId === pid) target.closerId = "";
+    if (target.setupId === pid) target.setupId = "";
+    target.rpRoles[pid] = role;
+  }
   saveToStorage();
+  renderLineup();
+}
+function setNextStarter(idx) {
+  const { target } = getActiveLineupTargetTeam();
+  target.rotationIdx = Math.max(0, parseInt(idx, 10) || 0);
+  saveToStorage();
+  renderLineup();
+}
+
+// 라인업 > 투수진: 상단 투수 기록표 + 선발 로테이션 + 불펜 보직
+function renderPitchingStaff(firstTeam, target, pitchers, rotSize) {
+  const inRotation = new Set(target.rotation.slice(0, rotSize).filter(Boolean));
+  const roleOf = p => p.id === target.closerId ? "CL" : p.id === target.setupId ? "SU" : inRotation.has(p.id) ? "SP" : "MR";
+  const order = { SP: 0, SU: 2, MR: 1, CL: 3 };
+  const rotIdx = id => target.rotation.indexOf(id);
+  const sorted = [...pitchers].sort((a, b) => order[roleOf(a)] - order[roleOf(b)] || (roleOf(a) === "SP" ? rotIdx(a.id) - rotIdx(b.id) : (b.stats.ipOuts || 0) - (a.stats.ipOuts || 0)));
+  const lg = leagueConsts();
+  const nameLink = p => `<span class="clickable-name" onclick="openPlayerDetailPage(${firstTeam.id}, ${firstTeam.roster.indexOf(p)}, 'lineup')">${esc(p.name)}</span>`;
+  const head = ["보직", "#", "이름", "투", "경기", "선발", "승", "패", "세", "홀", "이닝", "피안타", "피홈런", "자책", "볼넷", "삼진", "ERA", "WHIP", "HR/9", "BB/9", "K/9", "FIP", "WAR"];
+  const rows = sorted.map(p => {
+    const s = { ...createEmptyStats(), ...(p.stats || {}) };
+    const o = s.ipOuts;
+    const fip = calcFip(s, lg);
+    return [roleOf(p), p.number, nameLink(p), p.throws, s.g, s.gs || 0, s.w, s.l, s.sv, s.hld, ipText(o), s.ha || 0, s.hra || 0, s.er, s.bba || 0, s.k,
+      per9(s.er, o), o ? ((s.ha + s.bba) * 3 / o).toFixed(2) : "-", per9(s.hra, o), per9(s.bba, o), per9(s.k, o), fip == null ? "-" : fip.toFixed(2), warText(calcWar(s, true, p.pos, lg))];
+  });
+  setHtml("pitcherStatsTable", `<div class="table-wrap stats-wide lu-stats"><table><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((c, i) => `<td${i === 2 ? ' class="ta-left"' : ""}>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);
+
+  // 선발 로테이션
+  const nextIdx = (target.rotationIdx || 0) % Math.max(1, rotSize);
+  const spItems = pitchers.map(p => [p.id, `${p.name} (${p.pos})`]);
+  const lastPitch = p => { const l = (p.recentPitchLog3d || [])[0]; if (!l) return "-"; const d = (state.gamesPlayed || 0) - l.day; return d < 0 || d > 7 ? "-" : `${d === 0 ? "오늘" : `${d}일 전`} ${l.pitches}구`; };
+  setHtml("rotationList", `<div class="table-wrap"><table class="lu-rot"><thead><tr><th>#</th><th>투</th><th>선발 투수</th><th>선발</th><th>승</th><th>패</th><th>이닝</th><th>ERA</th><th>최근 투구</th></tr></thead><tbody>${Array.from({ length: 6 }, (_, idx) => {
+    const p = pitchers.find(x => x.id === target.rotation[idx]);
+    const s = p ? { ...createEmptyStats(), ...p.stats } : null;
+    const off = idx >= rotSize;
+    return `<tr class="${off ? "lu-off" : ""}">
+      <td><span class="lu-slot ${idx === nextIdx && !off ? "is-next" : ""}">${idx + 1}</span></td>
+      <td>${p ? p.throws : ""}</td>
+      <td class="ta-left"><select aria-label="${idx + 1}선발" onchange="setRotationSlot(${idx}, this.value)"><option value="">${off ? "-- 대기 --" : "-- 미지정 --"}</option>${optionsHtml(spItems, target.rotation[idx] || "")}</select></td>
+      <td>${s ? s.gs || 0 : ""}</td><td>${s ? s.w : ""}</td><td>${s ? s.l : ""}</td><td>${s ? ipText(s.ipOuts) : ""}</td><td>${s ? per9(s.er, s.ipOuts) : ""}</td><td>${p ? lastPitch(p) : ""}</td>
+    </tr>`;
+  }).join("")}</tbody></table></div>`);
+  setHtml("nextStarterSelect", Array.from({ length: rotSize }, (_, i) => {
+    const p = pitchers.find(x => x.id === target.rotation[i]);
+    return `<option value="${i}" ${i === nextIdx ? "selected" : ""}>${i + 1} - ${p ? esc(p.name) : "미지정"}</option>`;
+  }).join(""));
+
+  // 불펜: 보직(마무리/셋업/필승조/추격조/원포인트/스윙맨)
+  const pen = pitchers.filter(p => !inRotation.has(p.id)).sort((a, b) => (b.id === target.closerId) - (a.id === target.closerId) || (b.id === target.setupId) - (a.id === target.setupId) || (b.stats.ipOuts || 0) - (a.stats.ipOuts || 0));
+  const roleOpts = ["마무리", "셋업", ...BULLPEN_ROLES];
+  setHtml("bullpenRoleList", pen.length ? `<div class="table-wrap"><table class="lu-pen"><thead><tr><th>투</th><th>불펜</th><th>보직</th><th>이닝</th><th>K/9</th><th>ERA</th><th>세</th><th>홀</th><th>최근 투구</th></tr></thead><tbody>${pen.map(p => {
+    const s = { ...createEmptyStats(), ...p.stats };
+    const role = p.id === target.closerId ? "마무리" : p.id === target.setupId ? "셋업" : (target.rpRoles[p.id] || "추격조");
+    return `<tr><td>${p.throws}</td><td class="ta-left">${nameLink(p)}</td>
+      <td><select class="role-select" aria-label="${esc(p.name)} 보직" onchange="updateBullpenRole('${p.id}', this.value)">${optionsHtml(roleOpts.map(r => [r, r]), role)}</select></td>
+      <td>${ipText(s.ipOuts)}</td><td>${per9(s.k, s.ipOuts)}</td><td>${per9(s.er, s.ipOuts)}</td><td>${s.sv}</td><td>${s.hld}</td><td>${lastPitch(p)}</td></tr>`;
+  }).join("")}</tbody></table></div>` : `<div class="sub-info">불펜 투수가 없습니다.</div>`);
+  setHtml("closerSelect", `<option value="">-- 선택 --</option>${optionsHtml(pitchers.map(p => [p.id, p.name]), target.closerId)}`);
+  setHtml("setupSelect", `<option value="">-- 선택 --</option>${optionsHtml(pitchers.map(p => [p.id, p.name]), target.setupId)}`);
 }
 
 // AI 자동 추천: 수비 위치별로 그 포지션 숙련도까지 반영해 가장 적합한 타자를 배치하고,
@@ -3238,43 +3304,7 @@ function renderLineup() {
   const pitcherLabel = p => `#${p.number} ${p.name} (${p.throws}투 · 구위 ${toScale20To80(p.stuff)})`;
   const pitcherItems = pitchers.map(p => [p.id, pitcherLabel(p)]);
 
-  // 선발 로테이션(최대 6선발 중 rotSize 표기)
-  setHtml("rotationList", Array.from({ length: 6 }, (_, idx) => {
-    const activeBadge = idx < rotSize ? `<span class="tag-1st">운용</span>` : `<span class="tag-2nd">대기</span>`;
-    const curId = target.rotation[idx] || "";
-    const items = pitchers.map(p => [p.id, `${pitcherLabel(p)} · 체력 ${toScale20To80(p.stamina)}`]);
-    return `
-      <div class="filter-row lineup-row">
-        <span class="slot-label">${idx + 1}선발</span>
-        ${activeBadge}
-        <select class="flex-1" aria-label="${idx + 1}선발" onchange="setRotationSlot(${idx}, this.value)">
-          <option value="">-- 미지정 --</option>${optionsHtml(items, curId)}
-        </select>
-      </div>
-    `;
-  }).join(""));
-
-  // 마무리 / 셋업
-  setHtml("closerSelect", `<option value="">-- 선택 --</option>${optionsHtml(pitcherItems, target.closerId)}`);
-  setHtml("setupSelect", `<option value="">-- 선택 --</option>${optionsHtml(pitcherItems, target.setupId)}`);
-
-  // 중간계투 역할 & 최근 3일 등판/투구수
-  const inRotation = new Set(target.rotation.slice(0, rotSize).filter(Boolean));
-  const relievers = pitchers.filter(p => p.id !== target.closerId && p.id !== target.setupId && !inRotation.has(p.id));
-  const roleItems = BULLPEN_ROLES.map(r => [r, r]);
-  setHtml("bullpenRoleList", relievers.length > 0 ? relievers.map(p => {
-    const roleVal = target.rpRoles[p.id] || "추격조";
-    const log3d = (p.recentPitchLog3d || []).map(x => `${x.day}일차:${x.pitches}구`).join(", ") || "최근 3일 등판 없음";
-    return `
-      <div class="tx-item">
-        <div class="hstack row-between">
-          <div><strong>#${p.number} ${esc(p.name)}</strong> <span class="sub-info">(${p.throws}투 · 구위 ${toScale20To80(p.stuff)})</span></div>
-          <select class="role-select" aria-label="${esc(p.name)} 역할" onchange="updateBullpenRole('${p.id}', this.value)">${optionsHtml(roleItems, roleVal)}</select>
-        </div>
-        <div class="tx-meta">최근 3일 투구: ${log3d}</div>
-      </div>
-    `;
-  }).join("") : `<div class="sub-info">중간계투 대상 선수가 없습니다.</div>`);
+  renderPitchingStaff(firstTeam, target, pitchers, rotSize);
 
   // 야수 1~9번 타순 & 중복 불가 포지션
   const slots = target.lineups[activeBatterSplit];
@@ -4116,6 +4146,7 @@ function togglePlayerEditor() {
   playerEditorOpen = !playerEditorOpen;
   renderPlayerDetailPage();
 }
+function warText(w) { const v = Math.round((w || 0) * 10) / 10; return (v === 0 ? 0 : v).toFixed(1); }
 function ipText(outs) { outs = outs || 0; return `${Math.floor(outs / 3)}${outs % 3 ? "." + (outs % 3) : ""}`; }
 function per9(v, outs) { return outs ? (v * 27 / outs).toFixed(2) : "-"; }
 function rate3(v) { return v.toFixed(3).replace(/^0/, ""); }
@@ -4128,11 +4159,10 @@ function statsTableHtml(rows, pitcher) {
     const o = s.ipOuts;
     const pa = s.ab + (s.bb || 0);
     return pitcher
-      ? [r.label, r.team, r.league, s.w, s.l, s.sv, s.hld, per9(s.er, o), `${s.g}(${s.gs || 0})`, ipText(o), s.ha || 0, s.er, s.hra || 0, s.bba || 0, s.k, o ? ((s.ha + s.bba) * 3 / o).toFixed(2) : "-", per9(s.hra, o), per9(s.bba, o), per9(s.k, o), (s.war || 0).toFixed(1)]
-      : [r.label, r.team, r.league, s.g, pa, s.ab, s.h, s.hr, s.rbi, s.bb || 0, s.so, s.sb || 0, s.ab ? rate3(s.h / s.ab) : "-", pa ? rate3((s.h + s.bb) / pa) : "-", (s.war || 0).toFixed(1)];
+      ? [r.label, r.team, r.league, s.w, s.l, s.sv, s.hld, per9(s.er, o), `${s.g}(${s.gs || 0})`, ipText(o), s.ha || 0, s.er, s.hra || 0, s.bba || 0, s.k, o ? ((s.ha + s.bba) * 3 / o).toFixed(2) : "-", per9(s.hra, o), per9(s.bba, o), per9(s.k, o), warText(s.war)]
+      : [r.label, r.team, r.league, s.g, pa, s.ab, s.h, s.hr, s.rbi, s.bb || 0, s.so, s.sb || 0, s.ab ? rate3(s.h / s.ab) : "-", pa ? rate3((s.h + s.bb) / pa) : "-", warText(s.war)];
   };
-  return `<div class="table-wrap stats-wide"><table><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${cells(r).map(c => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
-    <div class="sub-info mt-6">* 진행 중 시즌 · WAR은 ${pitcher ? "FIP(피홈런·볼넷·삼진)" : "타격·도루·수비 위치"} 기반 간이 계산 · 2군 기록은 집계하지 않음</div>`;
+  return `<div class="table-wrap stats-wide"><table><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${cells(r).map(c => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
 function openPlayerDetailPage(teamId, playerIdx, returnTab = "roster") {
   playerEditorOpen = false;

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=5.12.0" />
+  <link rel="stylesheet" href="style.css?v=5.12.1" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -279,39 +279,42 @@
       <!-- 투수진 패널 (선발 3~6선발 / 마무리·셋업 분리 / 중간계투 역할 / 최근 3일 등판·투구수) -->
       <div id="lineupPitcherPanel">
         <div class="card">
-          <div class="filter-row row-between">
-            <div class="section-title m-0">선발 로테이션 (최대 6선발)</div>
-            <div class="hstack">
-              <label for="rotationSizeSelect" class="sub-info">운용 선발 수:</label>
-              <select id="rotationSizeSelect" onchange="updateRotationSize(this.value)">
-                <option value="3">3선발</option>
-                <option value="4">4선발</option>
-                <option value="5" selected>5선발</option>
-                <option value="6">6선발</option>
-              </select>
-            </div>
-          </div>
-          <div id="rotationList"></div>
+          <div class="section-title">투수 기록</div>
+          <div id="pitcherStatsTable"></div>
         </div>
 
-        <div class="card">
-          <div class="section-title">필승 불펜 (마무리 · 셋업)</div>
-          <div class="grid-2">
-            <div class="field">
-              <label for="closerSelect">마무리 투수 (CP)</label>
-              <select id="closerSelect" onchange="updateCloser(this.value)"></select>
+        <div class="lu-pitch-grid">
+          <div class="card">
+            <div class="section-title">선발 로테이션</div>
+            <div id="rotationList"></div>
+            <div class="lu-settings">
+              <div class="lu-settings-title">로테이션 설정</div>
+              <div class="lu-set-row">
+                <label for="rotationSizeSelect">운용 선발 수</label>
+                <select id="rotationSizeSelect" onchange="updateRotationSize(this.value)">
+                  <option value="3">3선발</option>
+                  <option value="4">4선발</option>
+                  <option value="5" selected>5선발</option>
+                  <option value="6">6선발</option>
+                </select>
+              </div>
+              <div class="lu-set-row">
+                <label for="nextStarterSelect">다음 선발</label>
+                <select id="nextStarterSelect" onchange="setNextStarter(this.value)"></select>
+              </div>
             </div>
-            <div class="field">
-              <label for="setupSelect">셋업 투수 (SU)</label>
+          </div>
+
+          <div class="card">
+            <div class="section-title">불펜</div>
+            <div class="sub-info mb-6">3일 연속 등판 금지 · 2연투 후 휴식 권장(위반 시 피로 2배)</div>
+            <div id="bullpenRoleList"></div>
+            <!-- 마무리/셋업은 불펜 표의 보직 칸에서 지정 (기존 선택 칸은 숨김 유지) -->
+            <div style="display:none;">
+              <select id="closerSelect" onchange="updateCloser(this.value)"></select>
               <select id="setupSelect" onchange="updateSetupPitcher(this.value)"></select>
             </div>
           </div>
-        </div>
-
-        <div class="card">
-          <div class="section-title">중간계투진 역할 & 최근 3일 등판/투구수</div>
-          <div class="sub-info mb-6">3일 연속 등판 금지 · 2연투 후 휴식 권장(위반 시 피로 2배)</div>
-          <div id="bullpenRoleList"></div>
         </div>
       </div>
 
@@ -985,6 +988,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=5.12.0" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=5.12.1" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>

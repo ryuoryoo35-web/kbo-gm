@@ -1252,3 +1252,17 @@ body.start-open { overflow: hidden; }
 .stats-wide table { white-space: nowrap; }
 .stats-wide th, .stats-wide td { padding-left: 7px; padding-right: 7px; }
 .stats-wide td:first-child, .stats-wide th:first-child { position: sticky; left: 0; background: var(--panel, #151c2c); z-index: 1; }
+/* 라인업 > 투수진 */
+.lu-pitch-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+@media (min-width: 1000px) { .lu-pitch-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+.lu-pitch-grid > .card { margin: 0; min-width: 0; }
+.lu-stats td.ta-left, .lu-rot td.ta-left, .lu-pen td.ta-left { text-align: left; }
+.lu-rot, .lu-pen { white-space: nowrap; }
+.lu-rot select, .lu-pen select { min-width: 120px; padding: 4px 6px; }
+.lu-off { opacity: 0.45; }
+.lu-slot { display: inline-block; min-width: 22px; padding: 2px 6px; border-radius: 4px; }
+.lu-slot.is-next { background: #b3261e; color: #fff; font-weight: 700; }
+.lu-settings { margin-top: 10px; border-top: 1px solid rgba(255,255,255,0.08); padding-top: 8px; }
+.lu-settings-title { font-size: 12px; font-weight: 700; opacity: 0.8; margin-bottom: 6px; }
+.lu-set-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px 0; }
+.lu-set-row select { flex: 0 1 220px; }
