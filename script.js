@@ -3945,7 +3945,7 @@ function pdKv(rows) { return `<table class="pd-kv">${rows.filter(Boolean).map(([
 function gameLogHtml(p, pitcher) {
   const log = p.gameLog || [];
   if (!log.length) return `<div class="sub-info">아직 출전 기록이 없습니다.</div>`;
-  const head = pitcher ? ["날짜", "상대", "결과", "이닝", "자책", "탈삼진", "결정"] : ["날짜", "상대", "결과", "타수", "안타", "홈런", "타점", "볼넷", "도루"];
+  const head = pitcher ? ["날짜", "상대", "스코어", "이닝", "자책", "탈삼진", "결과"] : ["날짜", "상대", "스코어", "타수", "안타", "홈런", "타점", "볼넷", "도루"];
   const row = g => pitcher
     ? [g.y && g.y !== state.seasonYear ? `${g.y}.${g.date}` : g.date, g.opp, g.res, `${Math.floor(g.ipOuts / 3)}${g.ipOuts % 3 ? "." + (g.ipOuts % 3) : ""}`, g.er, g.k, g.dec || "-"]
     : [g.y && g.y !== state.seasonYear ? `${g.y}.${g.date}` : g.date, g.opp, g.res, g.ab, g.h, g.hr, g.rbi, g.bb, g.sb];
