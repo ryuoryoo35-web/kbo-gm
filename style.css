@@ -1220,3 +1220,29 @@ body.start-open { overflow: hidden; }
 .pd-name { font-size: 1.1rem; }
 .pd-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px 14px; }
 .pd-grid > div { padding: 6px 8px; border: 1px solid var(--border-color); border-radius: 8px; }
+/* 선수 정보 페이지 */
+.pd-hero { padding: 14px 16px; border-radius: 12px; background: linear-gradient(120deg, var(--team-1, #1e3a8a) 0%, rgba(15, 23, 42, 0.9) 75%); border: 1px solid var(--border-color); }
+.pd-hero-name { font-size: 1.45rem; font-weight: 800; letter-spacing: 0.5px; color: #fff; }
+.pd-hero-name .pd-num { color: rgba(255,255,255,0.7); margin-right: 4px; }
+.pd-nick { font-size: 0.9rem; font-weight: 600; color: rgba(255,255,255,0.7); }
+.pd-hero-sub { margin-top: 4px; font-size: 0.82rem; color: rgba(255,255,255,0.85); }
+.pd-tabs { display: flex; gap: 4px; margin-top: 10px; border-bottom: 2px solid var(--border-color); }
+.pd-tabs button { padding: 7px 14px; background: transparent; border: none; border-bottom: 3px solid transparent; margin-bottom: -2px; color: var(--text-sub); font-weight: 700; font-size: 0.85rem; cursor: pointer; }
+.pd-tabs button.is-on { color: var(--text-main, #fff); border-bottom-color: var(--team-2, #38bdf8); }
+.pd-panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+.pd-panel { border: 1px solid var(--border-color); border-radius: 10px; padding: 10px 12px; background: var(--bg-card, rgba(15, 23, 42, 0.6)); }
+.pd-panel-title { font-size: 0.82rem; font-weight: 800; color: var(--team-2, #38bdf8); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--border-color); }
+.pd-sub-title { margin: 10px 0 6px; font-size: 0.78rem; font-weight: 700; color: var(--text-sub); }
+.pd-kv { width: 100%; font-size: 0.8rem; }
+.pd-kv th { background: transparent; text-align: left; color: var(--text-sub); font-weight: 600; width: 34%; padding: 5px 4px; }
+.pd-kv td { text-align: left; white-space: normal; padding: 5px 4px; }
+.pd-kv tr:nth-child(odd) { background: rgba(255,255,255,0.03); }
+.rbar { display: grid; grid-template-columns: 72px 1fr; align-items: center; gap: 8px; margin: 5px 0; font-size: 0.78rem; }
+.rbar-label { color: var(--text-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rbar-track { height: 16px; background: rgba(255,255,255,0.07); border-radius: 3px; overflow: hidden; }
+.rbar-fill { height: 100%; display: flex; align-items: center; border-radius: 3px; }
+.rbar-fill span { font-size: 0.68rem; font-weight: 800; color: #0b1120; padding-left: 5px; }
+.r-elite { background: #22d3ee; } .r-good { background: #4ade80; } .r-avg { background: #facc15; } .r-low { background: #fb923c; } .r-bad { background: #f87171; }
+.pd-stars { display: flex; flex-direction: column; gap: 6px; }
+.stars.big { font-size: 1.25rem; letter-spacing: 1px; }
+.stars.dim { color: #94a3b8; }
