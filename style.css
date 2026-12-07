@@ -1378,7 +1378,9 @@ body.start-open { overflow: hidden; }
 .lvg-m { order: -1; }
 @media (min-width: 900px) { .lvg-m { order: 0; } }
 @media (max-width: 899px) { .lv-field { aspect-ratio: 1 / 0.72; } }
-.lv-result { max-height: 168px; overflow-y: auto; margin-bottom: 4px; }
+.lv-result { max-height: 76px; overflow-y: auto; margin-bottom: 4px; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding-right: 2px; }
+.lv-result::-webkit-scrollbar { width: 4px; }
+.lv-result::-webkit-scrollbar-thumb { background: var(--line-soft, #334); border-radius: 2px; }
 .lv-log-item.is-pitch { border-left: 3px solid #60a5fa; color: var(--text-main); }
 .lv-ctl-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .lv-deleg { font-size: 0.78rem; padding: 4px 6px; max-width: 55%; }

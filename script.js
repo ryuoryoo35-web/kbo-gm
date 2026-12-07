@@ -9549,7 +9549,7 @@ function liveRenderPlay(g) {
     <div class="lvg-top">${liveScoreboard(g)}</div>
     <div class="lvg-grid">
       <div class="lvg-l">${livePlayerCards(g)}${liveOffenseTable(g)}</div>
-      <div class="lvg-m">${liveFieldHtml(g)}<div class="lv-box-title">시뮬레이션 결과</div><div class="lv-log lv-result">${liveLastPitchLine(g)}${g.log.slice(0, 30).map(x => `<div class="lv-log-item ${x.cls}">${x.text}</div>`).join("")}</div>${g.notice ? `<div class="lv-notice">⚡ ${esc(g.notice)}</div>` : ""}${picker ? `<div class="lv-picker">${picker}</div>` : ""}${liveControls(g)}</div>
+      <div class="lvg-m">${liveFieldHtml(g)}<div class="lv-box-title">시뮬레이션 결과${g.log.length > 2 ? ` <span class="sub-info">· 드래그해서 이전 기록 보기</span>` : ""}</div><div class="lv-log lv-result">${liveLastPitchLine(g)}${g.log.slice(0, 30).map(x => `<div class="lv-log-item ${x.cls}">${x.text}</div>`).join("")}</div>${g.notice ? `<div class="lv-notice">⚡ ${esc(g.notice)}</div>` : ""}${picker ? `<div class="lv-picker">${picker}</div>` : ""}${liveControls(g)}</div>
       <div class="lvg-r">${livePitchSeq(g)}${liveQuickBox(g, g.away)}${liveQuickBox(g, g.home)}</div>
     </div>`;
 }
@@ -9596,6 +9596,17 @@ function renderLiveGame() {
   const scr = byId("liveGameScreen");
   if (scr) scr.dataset.phase = g.phase || "play";
   setHtml("liveGameBody", g.phase === "pre" ? liveRenderPre(g) : g.phase === "post" ? liveRenderPost(g) : liveRenderPlay(g));
+  fitLiveResultBox();
+}
+// 시뮬레이션 결과: 최근 2줄만 보이게 높이를 맞추고 나머지는 드래그(스크롤)로
+function fitLiveResultBox() {
+  const box = document.querySelector("#liveGameBody .lv-result");
+  if (!box) return;
+  const items = box.children;
+  if (items.length <= 2) { box.style.maxHeight = ""; return; }
+  const top = box.getBoundingClientRect().top;
+  box.style.maxHeight = `${Math.ceil(items[1].getBoundingClientRect().bottom - top) + 2}px`;
+  box.scrollTop = 0;
 }
 
 
