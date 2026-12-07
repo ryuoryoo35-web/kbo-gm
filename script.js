@@ -4109,6 +4109,9 @@ function renderTeamDetailPage() {
   `);
   setVal("tBasicName", team.name);
   setVal("tBasicShort", team.shortName || teamShort(team));
+  const st2 = getSecondTeamForFirstTeam(team);
+  setVal("tBasic2Name", st2 ? st2.name : "");
+  setVal("tBasic2City", st2 ? (st2.city || "") : "");
   setVal("tBasicCity", team.city || "");
   setVal("tBasicHomeRegion", team.homeRegion || "서울");
   setVal("tBasicStadiumCap", team.stadiumCap || 20000);
@@ -4200,6 +4203,12 @@ function saveTeamBasicEditor() {
   if (REGIONS.includes(region)) team.homeRegion = region;
   team.stadiumCap = clampInt(getVal("tBasicStadiumCap"), 5000, 50000, team.stadiumCap || 20000);
   team.colors = [1, 2, 3].map(i => normalizeHex(getVal(`tBasicColor${i}`)) || team.colors[i - 1]);
+  const st2 = getSecondTeamForFirstTeam(team);
+  if (st2) {
+    const n2 = getVal("tBasic2Name").trim();
+    if (n2) st2.name = n2;
+    st2.city = getVal("tBasic2City").trim();
+  }
   saveToStorage();
   populateAllSelects(); // 구단명이 바뀌면 셀렉트 목록도 갱신
   renderAll();          // 상세 페이지가 열려 있으면 renderAll이 상세 페이지까지 다시 그림

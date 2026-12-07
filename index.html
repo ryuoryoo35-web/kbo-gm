@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=5.14.1" />
+  <link rel="stylesheet" href="style.css?v=5.14.2" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -657,7 +657,18 @@
           <div id="tBasicRetiredChips" class="chip-wrap"></div>
           <div class="inline-add-row">
             <input type="number" inputmode="numeric" id="tBasicAddRetiredInput" aria-label="추가할 영구결번" min="0" max="200" placeholder="추가할 영구결번" />
-            <button class="btn-xs" onclick="addTeamRetiredNumber()">결번 추가</button>
+            <button class="btn-xs btn-nowrap" onclick="addTeamRetiredNumber()">결번 추가</button>
+          </div>
+          <div class="sub-sec-label">2군 (퓨처스) 정보</div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="tBasic2Name">2군 구단명</label>
+              <input type="text" id="tBasic2Name" maxlength="24" placeholder="예: 대구 라이온즈 2군" />
+            </div>
+            <div class="field">
+              <label for="tBasic2City">2군 연고지 / 홈구장</label>
+              <input type="text" id="tBasic2City" maxlength="24" placeholder="예: 경산 볼파크" />
+            </div>
           </div>
           <button class="btn-main btn-block mt-10" onclick="saveTeamBasicEditor()">구단 기본 정보 저장</button>
         </div>
@@ -1026,6 +1037,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=5.14.1" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=5.14.2" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>
