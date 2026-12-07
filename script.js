@@ -303,6 +303,17 @@ function scale20To80ToStars(display20To80) {
   return Math.max(0.5, Math.min(5.0, stars));
 }
 
+// 우투우타 / 우언좌타 / 좌투양타 …
+function handText(p) {
+  const arm = `${p.throws === "L" ? "좌" : "우"}${p.armSlot === "UNDER" ? "언" : "투"}`;
+  const bat = p.bats === "L" ? "좌타" : p.bats === "S" ? "양타" : "우타";
+  return arm + bat;
+}
+// 별점 그림: ★★★½ (0.5 단위)
+function starGlyphs(stars) {
+  const s = Math.max(0.5, Math.min(5, Math.round((Number(stars) || 0.5) * 2) / 2));
+  return "★".repeat(Math.floor(s)) + (s % 1 ? "½" : "");
+}
 function formatStarsText(stars) {
   const s = Math.max(0.5, Math.min(5.0, Number(stars) || 0.5));
   const full = Math.floor(s);
@@ -637,6 +648,8 @@ function migratePlayerAttributes(player, idx = 0) {
   fillInt(player, "gbfb", -50, 50, () => rand(-25, 25));
   fillInt(player, "hold", 20, 99, sn);
   if (!["L", "R"].includes(player.throws)) player.throws = idx % 4 === 0 ? "L" : "R";
+  // 투구 폼: 언더/사이드암 투수는 드묾 (약 7%)
+  if (!["OVER", "UNDER"].includes(player.armSlot)) player.armSlot = isPitcherPos(player.pos) && Math.random() < 0.07 ? "UNDER" : "OVER";
   player.pitches = normalizePitches(player.pitches, player.stuff, pitcher);
 
   // 야수 능력치 (구버전 값에서 파생은 "값이 없을 때만")
@@ -2945,8 +2958,10 @@ function renderRoster() {
 
   setHtml("rosterBody", pageRows.map(({ p, idx }) => {
     const ovr = getPlayerOvrMetrics(p);
-    const formArrow = p.form === "절정" ? "▲▲" : p.form === "좋음" ? "▲" : p.form === "부진" ? "▼" : p.form === "슬럼프" ? "▼▼" : "─";
-    const schoolText = esc(`${p.birthRegion}/${p.highSchool}${p.college ? `(${p.college})` : ""}`);
+    const bodyText = `${p.heightCm || "-"}cm · ${p.weightKg || "-"}kg`;
+    const originText = p.isForeign || (p.nationality && p.nationality !== "대한민국")
+      ? esc(p.nationality || "외국")
+      : esc(`대한민국 · ${p.birthRegion}/${p.highSchool}${p.college ? `(${p.college})` : ""}`);
     const coreText = isPitcherPos(p.pos)
       ? `구${toScale20To80(p.stuff)}/무${toScale20To80(p.movement)}/제${toScale20To80(p.control)}`
       : `컨${toScale20To80(p.contact)}/파${toScale20To80(p.power)}/선${toScale20To80(p.eye)}`;
@@ -2959,13 +2974,12 @@ function renderRoster() {
       <tr>
         <td>#${p.number}</td>
         <td>
-          <span class="clickable-name" onclick="openPlayerDetailPage(${team.id}, ${idx}, 'roster')">${esc(p.name)}</span>
-          <div class="sub-info">${p.age}세 · 현 ${ovr.current2080}(${ovr.currentStars.toFixed(1)}★) / 잠 ${ovr.potential2080}(${ovr.potentialStars.toFixed(1)}★)</div>
+          <span class="clickable-name" onclick="openPlayerDetailPage(${team.id}, ${idx}, 'roster')">${esc(p.name)}</span> <span class="sub-info">/ ${handText(p)}</span>
+          <div class="sub-info">${p.age}세 · 현 ${ovr.current2080} <span class="stars">${starGlyphs(ovr.currentStars)}</span> · 잠 ${ovr.potential2080} <span class="stars">${starGlyphs(ovr.potentialStars)}</span></div>
         </td>
         <td><span class="${p.level === "1군" ? "tag-1st" : "tag-2nd"}">${p.level}</span></td>
         <td>${p.pos}</td>
-        <td>${formArrow}</td>
-        <td><span class="sub-info">${schoolText}</span></td>
+        <td><div>${bodyText}</div><div class="sub-info">${originText}</div></td>
         <td>${formatWon(p.salaryWon)}</td>
         <td>${coreText}</td>
         <td>
