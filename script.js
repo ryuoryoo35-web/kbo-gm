@@ -4813,9 +4813,7 @@ function prestigePriceFactor(team) {
 
 function prestigeBadgeHtml(team) {
   const pr = getTeamPrestige(team);
-  const f = prestigePriceFactor(team);
-  const pct = Math.round((f - 1) * 100);
-  return `<span class="prestige-badge g-${pr.grade}">명성 ${pr.grade} · ${pr.score}</span> <span class="sub-info">${pct === 0 ? "선수 요구 그대로" : pct < 0 ? `선수들이 ${-pct}% 덜 받고도 옴` : `선수들이 ${pct}% 더 요구`}</span>`;
+  return `<span class="prestige-badge g-${pr.grade}">명성 ${pr.grade} · ${pr.score}</span>`;
 }
 
 /* ==================== FA 협상 ==================== */
