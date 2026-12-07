@@ -2958,8 +2958,8 @@ function renderFront() {
       <tr class="fin-total"><td class="ta-left"><b>합계 (보장)</b></td><td></td><td></td>${totals.map(t => `<td><b>${t ? formatWon(t) : "-"}</b></td>`).join("")}</tr></tbody></table></div>`);
   } else if (activeFrontSubTab === "STAFF") {
     const ageOf = s => s.birthDate ? state.seasonYear - parseInt(s.birthDate.slice(0, 4), 10) : "-";
-    const tbl = (title, list, is2nd) => `<div class="section-title">${title}</div><div class="table-wrap"><table class="lu-pen"><thead><tr><th>보직</th><th>이름</th><th>나이</th><th>국적</th><th>역량</th><th>연봉</th><th>계약</th></tr></thead><tbody>${list.map((s, i) => `
-      <tr><td>${esc(s.role)}</td><td class="ta-left"><span class="clickable-name" onclick="detailCtx.staffReturn='front';openStaffDetailPage(${team.id}, ${i}, ${is2nd})">${esc(s.name)}</span></td><td>${ageOf(s)}</td><td>${esc(s.nationality || "대한민국")}</td><td>${toScale20To80(s.skill)}</td><td>${formatWon(s.salaryWon)}</td><td>${s.contractYears ? `${state.seasonYear + s.contractYears - 1}년까지` : "-"}</td></tr>`).join("")}</tbody></table></div>`;
+    const tbl = (title, list, is2nd) => `<div class="section-title">${title}</div><div class="table-wrap"><table class="staff-tbl"><colgroup><col style="width:18%"><col style="width:18%"><col style="width:10%"><col style="width:16%"><col style="width:10%"><col style="width:14%"><col style="width:14%"></colgroup><thead><tr><th>보직</th><th>이름</th><th>나이</th><th>국적</th><th>역량</th><th>연봉</th><th>계약만료</th></tr></thead><tbody>${list.map((s, i) => `
+      <tr><td>${esc(s.role)}</td><td><span class="clickable-name" onclick="detailCtx.staffReturn='front';openStaffDetailPage(${team.id}, ${i}, ${is2nd})">${esc(s.name)}</span></td><td>${ageOf(s)}</td><td>${esc(s.nationality || "대한민국")}</td><td>${toScale20To80(s.skill)}</td><td>${formatWon(s.salaryWon)}</td><td>${s.contractYears ? state.seasonYear + s.contractYears - 1 : "-"}</td></tr>`).join("")}</tbody></table></div>`;
     setHtml("frontStaffBox", tbl(`${esc(team.name)} (1군)`, team.staffList || [], false) + `<div class="mt-10"></div>` + tbl(`${esc((st && st.name) || "2군")}`, (st && st.staffList) || [], true));
   }
 }
