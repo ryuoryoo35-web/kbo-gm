@@ -290,6 +290,8 @@ function isPitcherPos(pos) {
   return p === "SP" || p === "RP" || p === "CP";
 }
 
+const POS_KO = { SP: "선발투수", RP: "중간계투", CP: "마무리투수", C: "포수", "1B": "1루수", "2B": "2루수", "3B": "3루수", SS: "유격수", LF: "좌익수", CF: "중견수", RF: "우익수", DH: "지명타자" };
+function posKorean(p) { return POS_KO[p.pos] || p.pos; }
 // 투수 선호 보직: 선발투수 / 중간계투 / 마무리투수
 const PREF_TASKS = ["선발투수", "중간계투", "마무리투수"];
 function normalizePrefTask(p) {
@@ -664,7 +666,10 @@ function migratePlayerAttributes(player, idx = 0) {
   fillInt(player, "hold", 20, 99, sn);
   if (!["L", "R"].includes(player.throws)) player.throws = idx % 4 === 0 ? "L" : "R";
   // 투구 폼: 언더/사이드암 투수는 드묾 (약 7%)
-  if (!["OVER", "UNDER"].includes(player.armSlot)) player.armSlot = isPitcherPos(player.pos) && Math.random() < 0.07 ? "UNDER" : "OVER";
+  if (!["OVER", "UNDER"].includes(player.armSlot)) {
+    player.armSlot = isPitcherPos(player.pos) && Math.random() < 0.07 ? "UNDER" : "OVER";
+    if (player.armSlot === "UNDER" && player.velocity) player.velocity = Math.max(125, player.velocity - rand(5, 9)); // 언더는 구속이 낮음
+  }
   player.pitches = normalizePitches(player.pitches, player.stuff, pitcher);
 
   // 야수 능력치 (구버전 값에서 파생은 "값이 없을 때만")
@@ -2302,7 +2307,7 @@ function addAllowedEst(p, o, e) {
   const st = p.stats;
   const ip = o / 3;
   st.ha = (st.ha || 0) + Math.max(0, Math.round(ip * 0.72 + e * 0.5 + (Math.random() * 2 - 1)));
-  st.hra = (st.hra || 0) + Math.max(0, Math.round(e * 0.22 + ip * 0.04 + (Math.random() - 0.6)));
+  st.hra = (st.hra || 0) + Math.max(0, Math.round((e * 0.22 + ip * 0.04) * (p.armSlot === "UNDER" ? 0.8 : 1) + (Math.random() - 0.6)));
   st.bba = (st.bba || 0) + Math.max(0, Math.round(ip * 0.36 * (1.3 - ((p.control || 50) - 50) * 0.012) + (Math.random() - 0.5)));
 }
 function applyGameResult(ctx, scoreHome, scoreAway, box = null) {
@@ -2401,13 +2406,15 @@ function applyGameResult(ctx, scoreHome, scoreAway, box = null) {
     }
 
     // 타석 단위로 결과 생성 (볼넷·삼진·안타·홈런·도루), 타점은 팀 득점에 맞춰 배분
+    const oppSp = (sides.find(x => x.t === opp) || {}).starter;
     const lines = batters.map((p, i) => {
       const pa = i < 3 ? rand(4, 5) : i < 6 ? rand(3, 5) : rand(3, 4);
       const L = { p, ab: 0, h: 0, hr: 0, bb: 0, so: 0, sb: 0, rbi: 0 };
-      const bbP = Math.max(0.03, Math.min(0.15, 0.08 + ((p.eye || 50) - 50) * 0.0018));
-      const soP = Math.max(0.08, Math.min(0.32, 0.19 - ((p.contact || 50) - 50) * 0.0025 + ((p.power || 50) - 50) * 0.001));
-      const hitP = Math.max(0.22, Math.min(0.375, 0.315 + ((p.contact || 50) - 50) * 0.0024)); // 인플레이 타구 안타 확률
-      const hrP = Math.max(0.01, Math.min(0.26, 0.075 + ((p.power || 50) - 50) * 0.0038));  // 안타 중 홈런 비율
+      const pm = oppSp ? platoonMods(p, oppSp) : { k: 1, hr: 1, bb: 1, babip: 0 };
+      const bbP = Math.max(0.03, Math.min(0.15, (0.08 + ((p.eye || 50) - 50) * 0.0018) * pm.bb));
+      const soP = Math.max(0.08, Math.min(0.32, (0.19 - ((p.contact || 50) - 50) * 0.0025 + ((p.power || 50) - 50) * 0.001) * pm.k));
+      const hitP = Math.max(0.22, Math.min(0.375, 0.315 + pm.babip + ((p.contact || 50) - 50) * 0.0024)); // 인플레이 타구 안타 확률
+      const hrP = Math.max(0.01, Math.min(0.26, (0.075 + ((p.power || 50) - 50) * 0.0038) * pm.hr));  // 안타 중 홈런 비율
       for (let k = 0; k < pa; k++) {
         const r = Math.random();
         if (r < bbP) { L.bb += 1; continue; }
@@ -4106,7 +4113,7 @@ function renderPlayerProfileHtml(p, team) {
     ["경력", `${yrs}년차 (${p.startYear || "-"} 입단) · 서비스 ${p.serviceDays || 0}일`],
     ["병역", esc(p.military || "-")],
     ["기분", mood],
-    ["포지션", `${p.pos}${p.prefTask ? ` · ${esc(p.prefTask)}` : ""}`]
+    ["포지션", posKorean(p)]
   ]);
   const status = pdKv([
     ["건강", p.injury ? `<span class="res-loss">부상 · ${esc(p.injury.part)} (${p.injury.daysLeft}일)</span>` : `<span class="money-pos">정상</span>`],
@@ -7566,17 +7573,26 @@ function livePitchLimit(rec) {
   return Math.round(Math.max(rec.isStarter ? 60 : 12, base - recent * 0.35));
 }
 
+// 좌우 상성 + 투구폼: 언더핸드(우언/좌언)는 같은 손 타자에 강하고 반대 손 타자에 약함, 땅볼 유도로 피홈런 감소
+function platoonMods(b, p) {
+  const batSide = b.bats === "S" ? (p.throws === "L" ? "R" : "L") : (b.bats || "R");
+  const same = batSide === (p.throws || "R");
+  const under = p.armSlot === "UNDER";
+  if (under) return same ? { k: 1.12, hr: 0.68, bb: 0.95, babip: -0.012 } : { k: 0.92, hr: 1.0, bb: 1.12, babip: 0.01 };
+  return same ? { k: 1.05, hr: 0.94, bb: 0.97, babip: -0.004 } : { k: 0.97, hr: 1.04, bb: 1.02, babip: 0.003 };
+}
 // 타석 결과 확률
 function liveOutcomeProbs(b, rec) {
   const p = rec.p;
   const pen = Math.max(0, rec.pitches - livePitchLimit(rec)) * 0.6;
   const st = p.stuff - pen, mv = p.movement - pen, ct = p.control - pen * 1.2;
-  const bb = clampNum(0.079 * Math.exp((b.eye - 55) / 45 - (ct - 55) / 40), 0.03, 0.2);
-  const k = clampNum(0.168 * Math.exp((st - 55) / 38 - (b.avoidK - 55) / 38), 0.06, 0.38);
-  const hr = clampNum(0.020 * Math.exp((b.power - 55) / 22 - (mv - 55) / 40), 0.004, 0.09);
+  const pm = platoonMods(b, p);
+  const bb = clampNum(0.079 * pm.bb * Math.exp((b.eye - 55) / 45 - (ct - 55) / 40), 0.03, 0.2);
+  const k = clampNum(0.168 * pm.k * Math.exp((st - 55) / 38 - (b.avoidK - 55) / 38), 0.06, 0.38);
+  const hr = clampNum(0.020 * pm.hr * Math.exp((b.power - 55) / 22 - (mv - 55) / 40), 0.004, 0.09);
   const hbp = 0.012;
   const bip = Math.max(0.2, 1 - bb - k - hr - hbp);
-  const babip = clampNum(0.315 + (b.contact - 55) * 0.0022 - (mv - 55) * 0.0015 + (b.speed - 55) * 0.0004, 0.22, 0.4);
+  const babip = clampNum(0.315 + pm.babip + (b.contact - 55) * 0.0022 - (mv - 55) * 0.0015 + (b.speed - 55) * 0.0004, 0.22, 0.4);
   const hits = bip * babip;
   const dShare = clampNum(0.2 + (b.gap - 55) * 0.003, 0.1, 0.35);
   const tShare = clampNum(0.02 + (b.speed - 55) * 0.0008, 0.003, 0.05);
