@@ -1271,3 +1271,18 @@ body.start-open { overflow: hidden; }
 .hex-swatch { width: 26px; height: 26px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.3); flex: 0 0 26px; }
 .hex-input { width: 100%; min-width: 0; font-family: monospace; text-transform: uppercase; }
 .hex-input.is-bad { border-color: #e5484d !important; }
+/* 프런트 > 재정 */
+.front-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-bottom: 12px; }
+@media (min-width: 1000px) { .front-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.front-grid .card { margin: 0 0 12px 0; min-width: 0; }
+.front-grid > .card { margin-bottom: 0; }
+.fin-table { width: 100%; border-collapse: collapse; }
+.fin-table th, .fin-table td { padding: 6px 8px; border-bottom: 1px solid rgba(255,255,255,0.06); font-size: 13px; }
+.fin-table th { text-align: left; font-weight: 500; }
+.fin-table td.fin-val { text-align: right; white-space: nowrap; }
+.fin-table td.fin-sign { text-align: center; width: 34px; opacity: 0.7; }
+.fin-table tr:nth-child(odd) { background: rgba(255,255,255,0.025); }
+.fin-table td.fin-head { text-align: left; font-weight: 700; color: #e5484d; padding-top: 10px; }
+.fin-total td { border-top: 2px solid rgba(255,255,255,0.15); }
+.fin-table th { word-break: keep-all; }
+.front-grid .card { overflow: hidden; }

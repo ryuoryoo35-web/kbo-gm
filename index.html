@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=5.13.0" />
+  <link rel="stylesheet" href="style.css?v=5.14.0" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -145,23 +145,41 @@
       <div id="officeWidgetsGrid" class="office-grid"></div>
     </section>
 
-    <!-- 프런트 탭: 재정 · 구단주 · 이사회 · 코칭스태프 · 병역 -->
+    <!-- 프런트 탭: 재정 · 연봉 현황 · 인사 · 병역 -->
     <section id="view-front" class="view">
-      <div class="card" id="frontFinanceBox"></div>
-      <!-- 구단주 신뢰도 & 시즌 목표 3개 -->
-      <div class="card" id="ownerSectionBox"></div>
-
-      <!-- 이사회 & 샐러리캡 제재 상태 -->
-      <div class="card" id="boardSectionBox"></div>
-
       <div class="card">
-        <div class="section-title">🧢 코칭스태프 (이름을 누르면 상세 정보)</div>
-        <div id="frontStaffBox" class="tx-list"></div>
+        <div class="filter-row" data-subtab-group="front">
+          <button class="btn-sm" data-subtab="FIN" onclick="switchFrontSubTab('FIN')">재정</button>
+          <button class="btn-sub" data-subtab="SAL" onclick="switchFrontSubTab('SAL')">연봉 현황</button>
+          <button class="btn-sub" data-subtab="STAFF" onclick="switchFrontSubTab('STAFF')">인사</button>
+          <button class="btn-sub" data-subtab="MIL" onclick="switchFrontSubTab('MIL')">병역</button>
+        </div>
       </div>
-
-      <!-- 병역 현황 (미필 / 입대 예정 / 상무·현역 복무 및 복귀 예정일) -->
-      <div class="card" id="militarySectionBox"></div>
-
+      <div id="frontPanel_FIN">
+        <div class="front-grid">
+          <div>
+            <div class="card" id="frontFinanceBox"></div>
+            <div class="card" id="frontOwnerInfoBox"></div>
+          </div>
+          <div class="card" id="frontBudgetBox"></div>
+          <div class="card" id="frontOverviewBox"></div>
+        </div>
+        <!-- 구단주 신뢰도 & 시즌 목표 -->
+        <div class="card" id="ownerSectionBox"></div>
+        <!-- 이사회 & 샐러리캡 제재 상태 -->
+        <div class="card" id="boardSectionBox"></div>
+      </div>
+      <div id="frontPanel_SAL" class="card" style="display:none;">
+        <div class="section-title">팀 연봉 현황 (계약 기간별 · 외국인은 달러)</div>
+        <div id="frontSalaryBox"></div>
+      </div>
+      <div id="frontPanel_STAFF" class="card" style="display:none;">
+        <div id="frontStaffBox"></div>
+      </div>
+      <div id="frontPanel_MIL" style="display:none;">
+        <!-- 병역 현황 (미필 / 입대 예정 / 상무·현역 복무 및 복귀 예정일) -->
+        <div class="card" id="militarySectionBox"></div>
+      </div>
     </section>
 
     <!-- 2. 순위표 탭 -->
@@ -1008,6 +1026,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=5.13.0" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=5.14.0" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>

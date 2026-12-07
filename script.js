@@ -2858,37 +2858,110 @@ function renderOffice() {
   renderOfficeWidgetsGrid(userTeam);
 }
 
-// 프런트 탭: 재정 현황 + 구단주/이사회(renderOffice가 채움) + 코칭스태프 + 병역
+// 프런트 탭: 재정 · 연봉 현황 · 인사 · 병역 (구단주/이사회/병역 박스는 renderOffice가 채움)
+let activeFrontSubTab = "FIN";
+function switchFrontSubTab(sub) {
+  activeFrontSubTab = sub;
+  showSubPanels("frontPanel_", ["FIN", "SAL", "STAFF", "MIL"], sub);
+  markSubTab("front", sub);
+  renderFront();
+}
+const OWNER_SURNAMES = ["이", "김", "박", "정", "최", "신", "구", "허", "조", "윤"];
+function ensureOwnerProfile(team) {
+  const o = team.owner || (team.owner = { type: "성적", trust: 60 });
+  if (!o.name) {
+    const n = generateUniqueName(new Set());
+    o.name = OWNER_SURNAMES[team.id % OWNER_SURNAMES.length] + n.slice(1);
+    o.birthYear = rand(1950, 1978);
+    o.birthRegion = team.homeRegion || "서울";
+  }
+  return o;
+}
+function finRow(label, val, cls = "", sign = "") {
+  return `<tr><th>${label}</th><td class="fin-sign">${sign}</td><td class="fin-val ${cls}">${val}</td></tr>`;
+}
+function finTable(title, rows) { return `<div class="section-title">${title}</div><table class="fin-table">${rows.join("")}</table>`; }
 function renderFront() {
   const team = getUserTeam();
   renderOffice();
-  const payroll = getTeamPayrollWon(team);
-  const room = getBudgetRoomWon(team);
-  const gate = ensureSeasonGate(team);
-  const staffPay = [...(team.staffList || []), ...((getSecondTeamForFirstTeam(team) || {}).staffList || [])].reduce((a, s) => a + (s.salaryWon || 0), 0);
-  const def = deficitStatusHtml(team);
-  setHtml("frontFinanceBox", `
-    <div class="section-title">💰 재정 현황</div>
-    <div class="board-grid">
-      <div class="board-stat"><div class="board-stat-lbl">운영 예산</div><div class="board-stat-val">${formatWon(team.budgetWon)}</div></div>
-      <div class="board-stat"><div class="board-stat-lbl">선수 연봉 총액</div><div class="board-stat-val">${formatWon(payroll)}</div></div>
-      <div class="board-stat"><div class="board-stat-lbl">예산 여유</div><div class="board-stat-val ${room < 0 ? "res-loss" : "money-pos"}">${formatWon(room)}</div></div>
-      <div class="board-stat"><div class="board-stat-lbl">코칭스태프 연봉</div><div class="board-stat-val">${formatWon(staffPay)}</div></div>
-      <div class="board-stat"><div class="board-stat-lbl">시즌 입장 수입</div><div class="board-stat-val">${formatWon(gate.revenueWon)}</div></div>
-      <div class="board-stat"><div class="board-stat-lbl">외국인 선수 환율</div><div class="board-stat-val">1달러 = ${USD_KRW.toLocaleString()}원</div></div>
-    </div>
-    ${def ? `<div class="cap-alert">${def}</div>` : ""}
-  `);
+  showSubPanels("frontPanel_", ["FIN", "SAL", "STAFF", "MIL"], activeFrontSubTab);
+  markSubTab("front", activeFrontSubTab);
   const st = getSecondTeamForFirstTeam(team);
-  const allStaff = [
-    ...(team.staffList || []).map((s, i) => ({ s, i, is2nd: false })),
-    ...((st && st.staffList) || []).map((s, i) => ({ s, i, is2nd: true }))
-  ];
-  setHtml("frontStaffBox", allStaff.length ? allStaff.map(({ s, i, is2nd }) => `
-    <div class="tx-item is-clickable" role="button" tabindex="0" onclick="detailCtx.staffReturn='front';openStaffDetailPage(${team.id}, ${i}, ${is2nd})">
-      <div><strong>[${is2nd ? "2군" : "1군"} ${esc(s.role)}]</strong> #${s.number} ${esc(s.name)}</div>
-      <div class="tx-meta">역량 ${toScale20To80(s.skill)} · 연봉 ${formatWon(s.salaryWon)}${s.contractYears ? ` · 계약 ${s.contractYears}년` : ""}</div>
-    </div>`).join("") : `<div class="sub-info">코칭스태프가 없습니다.</div>`);
+  const staffAll = [...(team.staffList || []), ...((st && st.staffList) || [])];
+  if (activeFrontSubTab === "FIN") {
+    const payroll = getTeamPayrollWon(team);
+    const room = getBudgetRoomWon(team);
+    const gate = ensureSeasonGate(team);
+    const staffPay = staffAll.reduce((a, s) => a + (s.salaryWon || 0), 0);
+    const rank = (fn) => 1 + state.teams.filter(t => fn(t) > fn(team)).length;
+    const pos = v => v >= 0 ? "money-pos" : "res-loss";
+    setHtml("frontFinanceBox", finTable("재정 요약", [
+      finRow(`운영 예산 <span class="sub-info">(리그 ${rank(t => t.budgetWon || 0)}위)</span>`, formatWon(team.budgetWon)),
+      finRow(`선수 연봉 총액 <span class="sub-info">(리그 ${rank(t => getTeamPayrollWon(t))}위)</span>`, formatWon(payroll)),
+      finRow("FA·영입 가용 금액", formatWon(room), pos(room)),
+      finRow("코칭스태프 연봉", formatWon(staffPay))
+    ]) + (deficitStatusHtml(team) ? `<div class="cap-alert mt-6">${deficitStatusHtml(team)}</div>` : ""));
+    const o = ensureOwnerProfile(team);
+    setHtml("frontOwnerInfoBox", finTable("구단주 정보", [
+      finRow("이름", esc(o.name)),
+      finRow("나이", `${state.seasonYear - o.birthYear}세 (${o.birthYear}년생)`),
+      finRow("출신", esc(o.birthRegion)),
+      finRow("시즌 목표", esc(ownerGoalLabel(team))),
+      finRow("소비 성향", esc((OWNER_SPEND[o.spend] || {}).label || "-")),
+      finRow("신뢰도", `${o.trust ?? 60} / 100 ${(o.trust ?? 60) >= 70 ? "😄" : (o.trust ?? 60) >= 40 ? "🙂" : "😠"}`, (o.trust ?? 60) >= 40 ? "money-pos" : "res-loss")
+    ]));
+    const sup = calcOwnerSupportWon(team);
+    const items = [
+      ["기본 예산", team.baseBudgetWon || 0, ""],
+      ["구단주 지원금", sup, "+/-"],
+      ["구단주 보너스", team.ownerBonusWon || 0, "+"],
+      ["샐러리캡 제재 차감", -(team.capPenaltyDeductedWon || 0), "-"],
+      ["방출 선수 잔여 연봉", -(team.releasePaidWon || 0), "-"],
+      ["계약금 지급", -(team.signingBonusWon || 0), "-"],
+      ["성적 옵션 지급", -(team.incentivePaidWon || 0), "-"],
+      ["트레이드 현금", -(team.tradeCashWon || 0), "+/-"],
+      ["전 시즌 적자 이월", -(team.deficitCarryWon || 0), "-"]
+    ].filter(([, v], i) => i < 2 || v);
+    setHtml("frontBudgetBox", finTable("예산 정보", [
+      ...items.map(([l, v, sg]) => finRow(l, formatWon(Math.abs(v)), v < 0 ? "res-loss" : "", sg || "")),
+      finRow("<b>운영 예산</b>", `<b>${formatWon(team.budgetWon)}</b>`, "", "="),
+      finRow("선수 연봉 총액", formatWon(payroll), "res-loss", "-"),
+      finRow("<b>예산 여유</b>", `<b>${formatWon(room)}</b>`, pos(room), "=")
+    ]) + `<div class="sub-info mt-6">외국인 선수 연봉 환율: 1달러 = ${USD_KRW.toLocaleString()}원</div>`);
+    const supportIn = sup;
+    setHtml("frontOverviewBox", finTable("올 시즌 수입·지출", [
+      `<tr><td colspan="3" class="fin-head">수입</td></tr>`,
+      finRow(`입장 수입 <span class="sub-info">(홈 ${gate.homeGames}경기)</span>`, formatWon(gate.revenueWon), "money-pos", "+"),
+      finRow("구단주 지원금", formatWon(Math.abs(supportIn)), pos(supportIn), "+/-"),
+      finRow("<b>수입 합계</b>", `<b>${formatWon(gate.revenueWon + supportIn)}</b>`, "money-pos", "="),
+      `<tr><td colspan="3" class="fin-head">지출</td></tr>`,
+      finRow("선수 연봉", formatWon(payroll), "res-loss", "-"),
+      finRow("코칭스태프 연봉", formatWon(staffPay), "res-loss", "-"),
+      finRow("<b>지출 합계</b>", `<b>${formatWon(payroll + staffPay)}</b>`, "res-loss", "=")
+    ]) + `<div class="sub-info mt-6">입장 수입은 시즌이 끝나면 다음 시즌 예산에 최대 ±5% 반영돼요.</div>`);
+  } else if (activeFrontSubTab === "SAL") {
+    const y0 = state.seasonYear;
+    const years = Array.from({ length: 6 }, (_, i) => y0 + i);
+    const rows = [...team.roster].filter(p => p.level !== "군보류").sort((a, b) => (b.salaryWon || 0) - (a.salaryWon || 0));
+    const totals = years.map(() => 0);
+    const body = rows.map(p => {
+      const c = p.contract || {};
+      const yrs = Math.max(1, c.years || 1), opt = c.optYears || 0;
+      const cells = years.map((y, i) => {
+        if (i < yrs) { totals[i] += p.salaryWon || 0; return salaryText(p); }
+        if (i < yrs + opt) return `<span class="sub-info">${salaryText(p)}(옵션)</span>`;
+        return "";
+      });
+      return `<tr><td class="ta-left"><span class="clickable-name" onclick="openPlayerDetailPage(${team.id}, ${team.roster.indexOf(p)}, 'front')">${esc(p.name)}</span></td><td>${posKorean(p)}</td><td>${p.age}</td>${cells.map(c => `<td>${c}</td>`).join("")}</tr>`;
+    }).join("");
+    setHtml("frontSalaryBox", `<div class="table-wrap stats-wide"><table><thead><tr><th>이름</th><th>포지션</th><th>나이</th>${years.map(y => `<th>${y}</th>`).join("")}</tr></thead><tbody>${body}
+      <tr class="fin-total"><td class="ta-left"><b>합계 (보장)</b></td><td></td><td></td>${totals.map(t => `<td><b>${t ? formatWon(t) : "-"}</b></td>`).join("")}</tr></tbody></table></div>`);
+  } else if (activeFrontSubTab === "STAFF") {
+    const ageOf = s => s.birthDate ? state.seasonYear - parseInt(s.birthDate.slice(0, 4), 10) : "-";
+    const tbl = (title, list, is2nd) => `<div class="section-title">${title}</div><div class="table-wrap"><table class="lu-pen"><thead><tr><th>보직</th><th>이름</th><th>나이</th><th>국적</th><th>역량</th><th>연봉</th><th>계약</th></tr></thead><tbody>${list.map((s, i) => `
+      <tr><td>${esc(s.role)}</td><td class="ta-left"><span class="clickable-name" onclick="detailCtx.staffReturn='front';openStaffDetailPage(${team.id}, ${i}, ${is2nd})">${esc(s.name)}</span></td><td>${ageOf(s)}</td><td>${esc(s.nationality || "대한민국")}</td><td>${toScale20To80(s.skill)}</td><td>${formatWon(s.salaryWon)}</td><td>${s.contractYears ? `${state.seasonYear + s.contractYears - 1}년까지` : "-"}</td></tr>`).join("")}</tbody></table></div>`;
+    setHtml("frontStaffBox", tbl(`${esc(team.name)} (1군)`, team.staffList || [], false) + `<div class="mt-10"></div>` + tbl(`${esc((st && st.name) || "2군")}`, (st && st.staffList) || [], true));
+  }
 }
 
 function renderBoardSection(team) {
