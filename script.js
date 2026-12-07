@@ -9600,8 +9600,8 @@ function statToRating(value, [mean, sd], reliability, invert = false, base = 55)
 function parseHands(raw) {
   const s = String(raw || "").replace(/\s/g, "");
   const out = {};
-  const t = /([좌우])투/.exec(s);
-  if (t) out.throws = t[1] === "좌" ? "L" : "R";
+  const t = /([좌우])(투|언)/.exec(s);
+  if (t) { out.throws = t[1] === "좌" ? "L" : "R"; out.under = t[2] === "언"; }
   if (/양타/.test(s)) out.bats = "S";
   else {
     const b = /([좌우])타/.exec(s);
@@ -9644,7 +9644,7 @@ function buildPlayerFromRosterRow(row, team, idx, usedNames, seasonYear) {
   }
 
   const hands = parseHands(row["투타"]);
-  if (hands.throws) p.throws = hands.throws;
+  if (hands.throws) { p.throws = hands.throws; p.armSlot = hands.under ? "UNDER" : "OVER"; }
   if (hands.bats) p.bats = hands.bats;
 
   const nat = String(row["국적"] || "").trim();
@@ -9668,48 +9668,25 @@ function buildPlayerFromRosterRow(row, team, idx, usedNames, seasonYear) {
   }
 
   if (pitcher) {
-    const ip = parseInnings(row["이닝"]);
-    if (ip && ip > 0) {
-      const rel = ip / (ip + 40);
-      const bf = ip * 4.3;
-      const k = numOrNull(row["탈삼진"]), bb = numOrNull(row["볼넷허용"]), hr = numOrNull(row["피홈런"]), era = numOrNull(row["평균자책"]);
-      const stuff = statToRating(k === null ? null : k / bf, STAT_BASELINE.pK, rel);
-      const control = statToRating(bb === null ? null : bb * 9 / ip, STAT_BASELINE.pBB9, rel, true);
-      const mvHr = statToRating(hr === null ? null : hr * 9 / ip, STAT_BASELINE.pHR9, rel, true);
-      const mvEra = statToRating(era, STAT_BASELINE.era, rel, true);
-      if (stuff !== null) p.stuff = stuff;
-      if (control !== null) p.control = control;
-      if (mvHr !== null || mvEra !== null) p.movement = Math.round(((mvHr ?? mvEra) + (mvEra ?? mvHr)) / 2);
-      const gs = numOrNull(row["선발"]);
-      if (pos === "SP" && gs) p.stamina = statToRating(ip / gs, STAT_BASELINE.ipPerGs, Math.min(1, gs / 10)) ?? p.stamina;
-      else if (pos !== "SP") p.stamina = clampInt(Math.min(p.stamina, 48), 20, 99, 45);
-    } else {
+    if (!applyPitchingStats(p, row, pos)) {
       // 1군 기록 없음(신인·2군): 조금 낮게
       ["stuff", "movement", "control"].forEach(k => { p[k] = clampInt(p[k] - 6, 20, 99, 45); });
     }
     const velo = numOrNull(row["구속"]);
     p.velocity = velo !== null ? clampInt(Math.round(velo), 125, 165, 145) : clampInt(Math.round(145 + (p.stuff - 55) / 11 * 2.5), 135, 160, 145);
     p.pitches = normalizePitches(null, p.stuff, true);
+    if (pos === "RP" && (numOrNull(row["세이브"]) || 0) >= 10) p.pos = "CP";
   } else {
-    const pa = numOrNull(row["타석"]);
-    if (pa && pa > 0) {
-      const rel = pa / (pa + 150);
-      const avg = numOrNull(row["타율"]), slg = numOrNull(row["장타율"]);
-      const so = numOrNull(row["삼진"]), bb = numOrNull(row["볼넷"]), sb = numOrNull(row["도루"]);
-      const set = (key, val) => { if (val !== null) p[key] = val; };
-      set("contact", statToRating(avg, STAT_BASELINE.avg, rel));
-      set("power", statToRating(avg !== null && slg !== null ? slg - avg : null, STAT_BASELINE.iso, rel));
-      set("avoidK", statToRating(so === null ? null : so / pa, STAT_BASELINE.kPct, rel, true));
-      set("eye", statToRating(bb === null ? null : bb / pa, STAT_BASELINE.bbPct, rel));
-      set("speed", statToRating(sb === null ? null : sb / pa, STAT_BASELINE.sbRate, rel));
-      p.gap = Math.round((p.contact + p.power) / 2);
-      p.steal = clampInt(p.speed + rand(-3, 3), 20, 99, 55);
-      p.baserun = Math.round(p.speed * 0.6 + p.eye * 0.4);
-    } else {
+    if (!applyBattingStats(p, row, pos)) {
       ["contact", "power", "eye", "avoidK"].forEach(k => { p[k] = clampInt(p[k] - 6, 20, 99, 45); });
       p.gap = Math.round((p.contact + p.power) / 2);
     }
   }
+  const reg = String(row["출신지역"] || "").trim();
+  if (REGIONS.includes(reg) || reg === "-") p.birthRegion = reg;
+  if (row["출신고교"]) p.highSchool = String(row["출신고교"]).trim();
+  if (row["출신대학"] !== undefined && row["출신대학"] !== "") p.college = String(row["출신대학"]).trim();
+  const cy = numOrNull(row["계약기간"]);
 
   // 능력치 직접 지정 칸(영문 키: contact, power, stuff, potential ...)이 있으면 공식보다 우선
   Object.keys(row).forEach(key => {
@@ -9723,10 +9700,10 @@ function buildPlayerFromRosterRow(row, team, idx, usedNames, seasonYear) {
   if (numOrNull(row.potential) === null) {
     p.potential = clampInt(Math.round(cur + Math.max(0, 27 - p.age) * 2.5 + rand(0, 5)), 20, 99, 55);
   }
-  p.posRatings = pitcher ? p.posRatings : createDefaultPosRatings(pos, false, 55);
+  if (!pitcher && !(numOrNull(row["실책"]) !== null && numOrNull(row["경기"]))) p.posRatings = createDefaultPosRatings(pos, false, 55);
   p.eyeSpeed = Math.round((p.eye + p.speed) / 2);
   p.pitching = Math.round((p.stuff + p.movement + p.control) / 3);
-  p.role = pos === "SP" ? "선발" : pos === "CP" ? "마무리" : "추격조";
+  p.role = !pitcher ? "" : p.pos === "SP" ? "선발" : p.pos === "CP" ? "마무리" : "추격조";
   p.prefTask = pitcher ? normalizePrefTask(p) : `${pos} 주전 출전`;
 
   const salMan = numOrNull(row["연봉"]);
@@ -9738,89 +9715,458 @@ function buildPlayerFromRosterRow(row, team, idx, usedNames, seasonYear) {
   p.startYear = sy !== null && sy > 1980 ? Math.round(sy) : deriveCareerStart(p);
   p.serviceDays = Math.max(0, seasonYear - p.startYear) * rand(60, 130);
   enforceThrowRule(p);
-  p.contract = { years: 1, salary: p.salaryWon, option: null };
+  p.contract = { years: cy ? clampInt(cy, 1, 6, 1) : 1, salary: p.salaryWon, option: null };
   return p;
 }
 
-// CSV 텍스트 → 새 리그 + 결과 요약
+
+
+/* ==================== 로스터 엑셀(.xlsx) 양식: 팀별 탭 + 자유계약 탭, 선수·코치 함께 ==================== */
+const ROSTER_GRADE_TEAM = ["1군", "2군", "육성선수", "군보류", "1군 코치", "2군 코치"];
+const ROSTER_GRADE_FA = ["자유계약 선수", "자유계약 코치"];
+const ROSTER_POS_LIST = ["SP", "RP", "CP", "C", "1B", "2B", "3B", "SS", "LF", "CF", "RF", "DH"];
+const ROSTER_HAND_LIST = ["우투우타", "우투좌타", "우투양타", "좌투좌타", "좌투우타", "좌투양타", "우언우타", "우언좌타", "좌언좌타", "좌언우타"];
+// [제목, 너비, 메모]
+const ROSTER_XLSX_COLS = [
+  ["구분", 11], ["이름", 10], ["등번호", 7], ["포지션", 8], ["보직(코치)", 12], ["생년월일", 12], ["투타", 10], ["국적", 12],
+  ["출신지역", 9], ["출신고교", 12], ["출신대학", 12], ["입단연도", 9], ["연봉(만원·외국인 달러)", 14], ["계약기간", 8], ["코치역량(20~80)", 10],
+  // 타격 (지난 시즌 1군)
+  ["경기", 6], ["타석", 6], ["타수", 6], ["안타", 6], ["2루타", 6], ["3루타", 6], ["홈런", 6], ["타점", 6], ["득점", 6],
+  ["볼넷", 6], ["몸에맞는공", 8], ["삼진", 6], ["도루", 6], ["도루실패", 7], ["병살타", 7], ["희생플라이", 8], ["실책", 6],
+  // 투구 (지난 시즌 1군)
+  ["등판", 6], ["선발", 6], ["이닝", 7], ["승", 5], ["패", 5], ["세이브", 7], ["홀드", 6], ["상대타자", 8], ["피안타", 7], ["피홈런", 7],
+  ["볼넷허용", 8], ["사구허용", 8], ["탈삼진", 7], ["실점", 6], ["자책점", 7], ["땅볼", 6], ["뜬공", 6], ["구속", 6]
+];
+const xmlEsc = s => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+function xlsxColName(i) { let s = ""; i += 1; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; }
+const CRC_TABLE = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(buf) { let c = 0xFFFFFFFF; for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+// 압축 없는(store) ZIP
+function zipStore(files) {
+  const enc = new TextEncoder();
+  const parts = [], central = [];
+  let offset = 0;
+  files.forEach(f => {
+    const name = enc.encode(f.name), data = typeof f.data === "string" ? enc.encode(f.data) : f.data;
+    const crc = crc32(data);
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(8, 0, true);
+    lh.setUint32(14, crc, true); lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true); lh.setUint16(26, name.length, true);
+    parts.push(new Uint8Array(lh.buffer), name, data);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true);
+    ch.setUint32(16, crc, true); ch.setUint32(20, data.length, true); ch.setUint32(24, data.length, true); ch.setUint16(28, name.length, true);
+    ch.setUint32(42, offset, true);
+    central.push(new Uint8Array(ch.buffer), name);
+    offset += 30 + name.length + data.length;
+  });
+  const cdSize = central.reduce((a, b) => a + b.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, new Uint8Array(end.buffer)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+}
+function xlsxSheetXml(rows, opts = {}) {
+  const cols = opts.widths ? `<cols>${opts.widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"${opts.textCols && opts.textCols.includes(i) ? ' style="2"' : ""}/>`).join("")}</cols>` : "";
+  const data = rows.map((r, ri) => `<row r="${ri + 1}">${r.map((v, ci) => {
+    if (v === "" || v === null || v === undefined) return "";
+    const ref = `${xlsxColName(ci)}${ri + 1}`;
+    const st = ri === 0 && opts.header ? ' s="1"' : "";
+    return typeof v === "number" ? `<c r="${ref}"${st}><v>${v}</v></c>` : `<c r="${ref}" t="inlineStr"${st}><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`;
+  }).join("")}</row>`).join("");
+  const freeze = opts.header ? `<sheetViews><sheetView workbookViewId="0"><pane xSplit="2" ySplit="1" topLeftCell="C2" activePane="bottomRight" state="frozen"/></sheetView></sheetViews>` : "";
+  const dv = (opts.lists || []).length ? `<dataValidations count="${opts.lists.length}">${opts.lists.map(([col, list]) => `<dataValidation type="list" allowBlank="1" showErrorMessage="1" errorTitle="목록에서 고르세요" error="드롭다운 목록에 있는 값만 넣을 수 있습니다." sqref="${xlsxColName(col)}2:${xlsxColName(col)}400"><formula1>"${xmlEsc(list.join(","))}"</formula1></dataValidation>`).join("")}</dataValidations>` : "";
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">${freeze}${cols}<sheetData>${data}</sheetData>${dv}</worksheet>`;
+}
+function buildXlsx(sheets) {
+  const files = [];
+  files.push({ name: "[Content_Types].xml", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}</Types>` });
+  files.push({ name: "_rels/.rels", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>` });
+  files.push({ name: "xl/workbook.xml", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map((s, i) => `<sheet name="${xmlEsc(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets></workbook>` });
+  files.push({ name: "xl/_rels/workbook.xml.rels", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>` });
+  files.push({ name: "xl/styles.xml", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="맑은 고딕"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="맑은 고딕"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F4E9C"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>` });
+  sheets.forEach((s, i) => files.push({ name: `xl/worksheets/sheet${i + 1}.xml`, data: s.xml }));
+  return zipStore(files);
+}
+function rosterSheetName(i) {
+  const alias = ROSTER_TEAM_ALIASES[i] ? ROSTER_TEAM_ALIASES[i][1] : "";
+  return `${DEFAULT_TEAM_PRESETS[i].name}${alias ? ` (${/^[a-z]+$/.test(alias) ? alias.toUpperCase() : alias})` : ""}`;
+}
+function downloadRosterTemplate() {
+  const head = ROSTER_XLSX_COLS.map(c => c[0]);
+  const widths = ROSTER_XLSX_COLS.map(c => c[1]);
+  const ci = name => head.indexOf(name);
+  const textCols = ["생년월일", "이름", "출신고교", "출신대학"].map(ci);
+  const regionList = ["-", ...REGIONS];
+  const listsFor = grades => [[ci("구분"), grades], [ci("포지션"), ROSTER_POS_LIST], [ci("보직(코치)"), [...ALL_STAFF_ROLES]], [ci("투타"), ROSTER_HAND_LIST], [ci("국적"), NATIONALITIES], [ci("출신지역"), regionList]];
+  const guide = [
+    ["KBO GM 로스터 양식 안내"],
+    [""],
+    ["1. 팀마다 탭이 하나씩 있습니다. 선수와 코치를 같은 탭에 적고, 맨 앞 '구분' 칸의 드롭다운에서 소속을 고릅니다."],
+    ["   선수: 1군 / 2군 / 육성선수 / 군보류   ·   코치: 1군 코치 / 2군 코치"],
+    ["2. '자유계약선수' 탭에는 소속 없는 선수·코치를 적습니다. 구분: 자유계약 선수 / 자유계약 코치"],
+    ["3. 선수는 '포지션'(SP 선발 · RP 불펜 · CP 마무리 · C · 1B · 2B · 3B · SS · LF · CF · RF · DH), 코치는 '보직(코치)'을 고릅니다."],
+    ["4. 생년월일은 2000-05-12 처럼 적습니다. 연봉은 국내 선수·코치는 만원(예: 15000 = 1.5억), 외국인 선수는 달러(예: 1000000)."],
+    ["5. 능력치는 지난 시즌 1군 성적으로 계산합니다. 많이 적을수록 정확하고, 비워 두면 평균 근처에서 정합니다."],
+    ["   타자: 경기·타석·타수·안타·2루타·3루타·홈런·타점·득점·볼넷·몸에맞는공·삼진·도루·도루실패·병살타·희생플라이·실책"],
+    ["   투수: 등판·선발·이닝(160.1 = 160⅓)·승·패·세이브·홀드·상대타자·피안타·피홈런·볼넷허용·사구허용·탈삼진·실점·자책점·땅볼·뜬공·구속"],
+    ["6. 코치는 이름·보직·생년월일·출신·연봉·계약기간과 '코치역량'(20~80, 비우면 자동)만 적으면 됩니다. 지도·운영 세부 능력은 역량과 보직에 맞춰 정해집니다."],
+    ["7. 선수가 모자란 팀은 가상 선수로 채우고, 코치를 적지 않은 보직은 자동으로 채웁니다. 아무것도 적지 않은 탭은 기본 로스터를 씁니다."],
+    ["8. 실제 선수 이름이 들어간 파일은 공개 저장소(GitHub 등)에 올리지 마세요."],
+    [""],
+    ["예시 (아래 줄은 불러오지 않습니다)"],
+    head
+  ];
+  // 예시 줄은 열 위치를 맞춰 다시 구성
+  const ex = (obj) => head.map(h => obj[h] ?? "");
+  guide.push(
+    ex({ "구분": "1군", "이름": "홍길동", "등번호": 15, "포지션": "SS", "생년월일": "2000-05-12", "투타": "우투좌타", "국적": "대한민국", "출신지역": "서울", "출신고교": "서울고", "입단연도": 2019, "연봉(만원·외국인 달러)": 15000, "계약기간": 1, "경기": 130, "타석": 520, "타수": 455, "안타": 132, "2루타": 24, "3루타": 3, "홈런": 8, "타점": 55, "득점": 70, "볼넷": 50, "몸에맞는공": 5, "삼진": 80, "도루": 15, "도루실패": 5, "병살타": 9, "희생플라이": 4, "실책": 12 }),
+    ex({ "구분": "1군", "이름": "김투수", "등번호": 11, "포지션": "SP", "생년월일": "1996-03-02", "투타": "우투우타", "국적": "대한민국", "출신지역": "부산", "출신고교": "부산고", "입단연도": 2015, "연봉(만원·외국인 달러)": 30000, "계약기간": 1, "등판": 28, "선발": 28, "이닝": "160.1", "승": 11, "패": 8, "상대타자": 680, "피안타": 150, "피홈런": 12, "볼넷허용": 45, "사구허용": 6, "탈삼진": 150, "실점": 70, "자책점": 62, "땅볼": 210, "뜬공": 160, "구속": 148 }),
+    ex({ "구분": "1군 코치", "이름": "이코치", "등번호": 77, "보직(코치)": "타격코치", "생년월일": "1975-07-01", "국적": "대한민국", "출신지역": "대구", "출신고교": "대구고", "입단연도": 1998, "연봉(만원·외국인 달러)": 12000, "계약기간": 2, "코치역량(20~80)": 60 })
+  );
+  const sheets = [{ name: "안내", xml: xlsxSheetXml(guide, { widths: [14, 10, 7, 8, 12, 12, 10, 12, 9, 12, 12, 9, 14] }) }];
+  DEFAULT_TEAM_PRESETS.forEach((_, i) => sheets.push({ name: rosterSheetName(i), xml: xlsxSheetXml([head], { header: true, widths, textCols, lists: listsFor(ROSTER_GRADE_TEAM) }) }));
+  sheets.push({ name: "자유계약선수", xml: xlsxSheetXml([head], { header: true, widths, textCols, lists: listsFor(ROSTER_GRADE_FA) }) });
+  const blob = buildXlsx(sheets);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = "kbo-gm_roster_template.xlsx";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+/* ---------- .xlsx 읽기 (브라우저 내장 압축 해제) ---------- */
+async function unzipEntries(buf) {
+  const u8 = new Uint8Array(buf), dv = new DataView(buf);
+  let eocd = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 66000); i--) { if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; } }
+  if (eocd < 0) throw new Error("엑셀 파일 형식이 아닙니다.");
+  const count = dv.getUint16(eocd + 10, true);
+  let p = dv.getUint32(eocd + 16, true);
+  const out = {};
+  const dec = new TextDecoder();
+  for (let n = 0; n < count; n++) {
+    const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true);
+    const nlen = dv.getUint16(p + 28, true), elen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true);
+    const lho = dv.getUint32(p + 42, true);
+    const name = dec.decode(u8.subarray(p + 46, p + 46 + nlen));
+    p += 46 + nlen + elen + clen;
+    if (!/\.xml$|\.rels$/.test(name)) continue;
+    const start = lho + 30 + dv.getUint16(lho + 26, true) + dv.getUint16(lho + 28, true);
+    const raw = u8.subarray(start, start + csize);
+    let data;
+    if (method === 0) data = raw;
+    else if (method === 8) {
+      if (typeof DecompressionStream === "undefined") throw new Error("이 브라우저는 .xlsx를 읽을 수 없습니다. CSV로 저장해서 올려 주세요.");
+      const ds = new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+      data = new Uint8Array(await new Response(ds).arrayBuffer());
+    } else continue;
+    out[name] = dec.decode(data);
+  }
+  return out;
+}
+function excelSerialToDate(n) {
+  const d = new Date(Date.UTC(1899, 11, 30) + Math.round(n) * 86400000);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+}
+async function readXlsxSheets(buf) {
+  const files = await unzipEntries(buf);
+  const P = s => new DOMParser().parseFromString(s, "application/xml");
+  const shared = files["xl/sharedStrings.xml"] ? [...P(files["xl/sharedStrings.xml"]).getElementsByTagName("si")].map(si => [...si.getElementsByTagName("t")].map(t => t.textContent).join("")) : [];
+  const wb = P(files["xl/workbook.xml"] || "");
+  const rels = P(files["xl/_rels/workbook.xml.rels"] || "");
+  const relMap = {};
+  [...rels.getElementsByTagName("Relationship")].forEach(r => { relMap[r.getAttribute("Id")] = r.getAttribute("Target"); });
+  const sheets = [];
+  [...wb.getElementsByTagName("sheet")].forEach(sh => {
+    const rid = sh.getAttribute("r:id") || sh.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id");
+    let target = relMap[rid] || "";
+    target = target.replace(/^\//, "");
+    const path = target.startsWith("xl/") ? target : `xl/${target}`;
+    const xml = files[path];
+    if (!xml) return;
+    const doc = P(xml);
+    const rows = [];
+    [...doc.getElementsByTagName("row")].forEach(rEl => {
+      const ri = parseInt(rEl.getAttribute("r"), 10) - 1;
+      const row = [];
+      [...rEl.getElementsByTagName("c")].forEach(c => {
+        const ref = c.getAttribute("r") || "";
+        const colLetters = (/^[A-Z]+/.exec(ref) || ["A"])[0];
+        let col = 0; for (const ch of colLetters) col = col * 26 + (ch.charCodeAt(0) - 64); col -= 1;
+        const t = c.getAttribute("t");
+        const v = c.getElementsByTagName("v")[0];
+        let val = "";
+        if (t === "s") val = shared[parseInt(v ? v.textContent : "0", 10)] ?? "";
+        else if (t === "inlineStr") val = [...c.getElementsByTagName("t")].map(x => x.textContent).join("");
+        else val = v ? v.textContent : "";
+        row[col] = val;
+      });
+      rows[ri] = row;
+    });
+    sheets.push({ name: sh.getAttribute("name") || "", rows: rows.filter(Boolean).map(r => Array.from(r, x => x ?? "")) });
+  });
+  return sheets;
+}
+
+/* ---------- 성적 → 능력치 (세분화) ---------- */
+const STAT_BASELINE2 = {
+  babip: [0.310, 0.035], xbh: [0.050, 0.015], hrPa: [0.022, 0.014], att: [0.08, 0.07], tripleAb: [0.004, 0.004], gdpPa: [0.022, 0.010],
+  sbPct: [0.70, 0.12], runScore: [0.33, 0.07], pBbPct: [0.085, 0.025], pHrPct: [0.024, 0.009], pBabip: [0.305, 0.025], ipPerG: [1.0, 0.25]
+};
+const ERR_PER_G = { SS: [0.12, 0.06], "3B": [0.10, 0.05], "2B": [0.08, 0.05], C: [0.06, 0.04], "1B": [0.05, 0.04], LF: [0.03, 0.03], CF: [0.03, 0.03], RF: [0.03, 0.03], DH: [0.02, 0.03] };
+const avgOf = (...xs) => { const v = xs.filter(x => x !== null && x !== undefined && Number.isFinite(x)); return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : null; };
+function applyBattingStats(p, row, pos) {
+  const n = k => numOrNull(row[k]);
+  const bb = n("볼넷"), hbp = n("몸에맞는공") ?? n("사구"), sf = n("희생플라이"), so = n("삼진");
+  const d2 = n("2루타"), d3 = n("3루타"), hr = n("홈런"), sb = n("도루"), cs = n("도루실패"), gdp = n("병살타"), runs = n("득점"), err = n("실책"), g = n("경기");
+  let ab = n("타수"), pa = n("타석"), h = n("안타");
+  if (pa === null && ab !== null) pa = ab + (bb || 0) + (hbp || 0) + (sf || 0);
+  if (ab === null && pa !== null) ab = Math.max(1, pa - (bb || 0) - (hbp || 0) - (sf || 0));
+  const avgIn = n("타율"), slgIn = n("장타율");
+  if (h === null && avgIn !== null && ab) h = Math.round(avgIn * ab);
+  if (!pa || pa <= 0) return false;
+  const rel = pa / (pa + 150);
+  const set = (key, val) => { if (val !== null && val !== undefined) p[key] = clampInt(val, 20, 99, 55); };
+  const avg = h !== null && ab ? h / ab : avgIn;
+  const slg = h !== null && ab && d2 !== null && d3 !== null && hr !== null ? (h + d2 + 2 * d3 + 3 * hr) / ab : slgIn;
+  const babip = h !== null && hr !== null && so !== null && ab ? (h - hr) / Math.max(1, ab - so - hr + (sf || 0)) : null;
+  set("contact", avgOf(statToRating(avg, STAT_BASELINE.avg, rel), statToRating(avg, STAT_BASELINE.avg, rel), statToRating(babip, STAT_BASELINE2.babip, rel)));
+  set("power", avgOf(statToRating(avg !== null && slg !== null ? slg - avg : null, STAT_BASELINE.iso, rel), statToRating(hr === null ? null : hr / pa, STAT_BASELINE2.hrPa, rel)));
+  set("gap", d2 !== null && ab ? statToRating(((d2 || 0) + (d3 || 0)) / ab, STAT_BASELINE2.xbh, rel) : Math.round((p.contact + p.power) / 2));
+  set("avoidK", statToRating(so === null ? null : so / pa, STAT_BASELINE.kPct, rel, true));
+  set("eye", statToRating(bb === null ? null : bb / pa, STAT_BASELINE.bbPct, rel));
+  const singles = h !== null ? h - (d2 || 0) - (d3 || 0) - (hr || 0) : null;
+  const onFirst = singles !== null ? Math.max(1, singles + (bb || 0) + (hbp || 0)) : null;
+  const attempts = sb !== null ? sb + (cs || 0) : null;
+  set("speed", avgOf(
+    attempts !== null && onFirst ? statToRating(attempts / onFirst, STAT_BASELINE2.att, rel) : statToRating(sb === null ? null : sb / pa, STAT_BASELINE.sbRate, rel),
+    d3 !== null && ab ? statToRating(d3 / ab, STAT_BASELINE2.tripleAb, rel) : null,
+    gdp !== null ? statToRating(gdp / pa, STAT_BASELINE2.gdpPa, rel, true) : null));
+  const sbRel = attempts ? attempts / (attempts + 10) : 0;
+  p.steal = clampInt(attempts ? Math.round(avgOf(p.speed, statToRating(sb / attempts, STAT_BASELINE2.sbPct, sbRel))) : p.speed + rand(-3, 3), 20, 99, 55);
+  const reached = h !== null ? Math.max(1, h + (bb || 0) + (hbp || 0) - (hr || 0)) : null;
+  p.baserun = clampInt(avgOf(Math.round(p.speed * 0.6 + p.eye * 0.4), runs !== null && reached ? statToRating((runs - (hr || 0)) / reached, STAT_BASELINE2.runScore, rel) : null), 20, 99, 55);
+  if (err !== null && g) {
+    const glove = statToRating(err / g, ERR_PER_G[pos] || [0.05, 0.04], g / (g + 60), true);
+    if (glove !== null) { p.glove = glove; p.posRatings = createDefaultPosRatings(pos, false, glove); }
+  }
+  return true;
+}
+function applyPitchingStats(p, row, pos) {
+  const n = k => numOrNull(row[k]);
+  const ip = parseInnings(row["이닝"]);
+  if (!ip || ip <= 0) return false;
+  const so = n("탈삼진"), bb = n("볼넷허용"), hbp = n("사구허용"), hr = n("피홈런"), h = n("피안타"), er = n("자책점"), gs = n("선발"), g = n("등판") ?? n("경기");
+  const go = n("땅볼"), fo = n("뜬공");
+  const bf = n("상대타자") ?? Math.round(ip * 4.3);
+  const era = n("평균자책") ?? (er !== null ? er * 9 / ip : null);
+  const rel = ip / (ip + 40);
+  const set = (key, val) => { if (val !== null && val !== undefined) p[key] = clampInt(val, 20, 99, 55); };
+  set("stuff", statToRating(so === null ? null : so / bf, STAT_BASELINE.pK, rel));
+  set("control", avgOf(statToRating(bb === null ? null : bb / bf, STAT_BASELINE2.pBbPct, rel, true), hbp !== null && bb !== null ? statToRating((bb + hbp) / bf, [0.095, 0.027], rel, true) : null));
+  const babip = h !== null && hr !== null && so !== null ? (h - hr) / Math.max(1, bf - so - (bb || 0) - (hbp || 0) - hr) : null;
+  set("movement", avgOf(statToRating(hr === null ? null : hr / bf, STAT_BASELINE2.pHrPct, rel, true), statToRating(babip, STAT_BASELINE2.pBabip, rel * 0.7, true), statToRating(era, STAT_BASELINE.era, rel, true)));
+  if (go !== null && fo !== null && go + fo > 20) p.gbfb = clampInt(Math.round((go / (go + fo) - 0.5) * 200), -50, 50, 0);
+  if (pos === "SP" && gs) set("stamina", statToRating(ip / gs, STAT_BASELINE.ipPerGs, Math.min(1, gs / 10)));
+  else if (pos !== "SP") p.stamina = clampInt(Math.min(p.stamina, avgOf(48, g ? statToRating(ip / g, STAT_BASELINE2.ipPerG, Math.min(1, g / 20)) : null) || 45), 20, 99, 45);
+  return true;
+}
+
+/* ---------- 코치 줄 ---------- */
+function buildCoachFromRosterRow(row, team, idx, usedNames, seasonYear) {
+  const roleRaw = String(row["보직"] || row["포지션"] || "").trim();
+  const role = ALL_STAFF_ROLES.includes(roleRaw) || roleRaw === GM_ROLE ? roleRaw : (/감독/.test(roleRaw) ? "감독" : "타격코치");
+  const s = createCoachRecord(role, usedNames, team, 40 + idx);
+  const name = String(row["이름"] || "").trim();
+  if (name) s.name = name;
+  const num = numOrNull(row["등번호"]);
+  if (num !== null && num >= 0 && num <= 200) s.number = Math.round(num);
+  const bd = /^(\d{4})[-./]?(\d{1,2})?[-./]?(\d{1,2})?/.exec(String(row["생년월일"] || "").trim());
+  if (bd) s.birthDate = `${bd[1]}-${String(bd[2] || 1).padStart(2, "0")}-${String(bd[3] || 1).padStart(2, "0")}`;
+  const nat = String(row["국적"] || "").trim();
+  if (nat) s.nationality = /^(한국|대한민국|kor|korea)$/i.test(nat) ? "대한민국" : nat;
+  const reg = String(row["출신지역"] || "").trim();
+  if (REGIONS.includes(reg) || reg === "-") s.birthRegion = reg;
+  if (row["출신고교"]) s.highSchool = String(row["출신고교"]).trim();
+  if (row["출신대학"] !== undefined) s.college = String(row["출신대학"] || "").trim() || null;
+  const sy = numOrNull(row["입단연도"]);
+  if (sy && sy > 1970) { s.startYear = Math.round(sy); s.coachYears = Math.max(0, seasonYear - s.startYear); }
+  const sal = numOrNull(row["연봉"]);
+  if (sal && sal > 0) s.salaryWon = Math.max(1000000, Math.round(sal / 100) * 1000000);
+  const yrs = numOrNull(row["계약기간"]);
+  if (yrs) s.contractYears = clampInt(yrs, 1, 5, 1);
+  const sk = numOrNull(row["코치역량"]);
+  if (sk !== null) s.skill = clampInt(Math.round(20 + (clampInt(sk, 20, 80, 50) - 20) * 79 / 60), 20, 99, 60);
+  s.ratings = null;
+  ensureCoachRatings(s);
+  return s;
+}
+const isCoachGrade = g => /코치|감독|스태프/.test(String(g || ""));
+const isFaSheetName = s => /자유계약|FA|free/i.test(String(s || ""));
+
+// 표(행 배열) 묶음 → 새 리그
+function buildLeagueFromRosterGroups(byTeam, faRows) {
+  const league = createFreshLeague(2026);
+  const report = [];
+  const prevState = state;
+  state = league;
+  try {
+    byTeam.forEach((teamRows, ti) => {
+      const team = league.teams[ti];
+      const st = (league.secondTeams || [])[ti];
+      const usedNames = new Set();
+      const playerRows = teamRows.filter(r => !isCoachGrade(r["구분"]));
+      const coachRows = teamRows.filter(r => isCoachGrade(r["구분"]));
+      let added = 0;
+      if (playerRows.length) {
+        team.roster = [];
+        team.retiredNumbers = team.retiredNumbers || [];
+        playerRows.forEach((row, idx) => team.roster.push(buildPlayerFromRosterRow(row, team, idx, usedNames, league.seasonYear)));
+        const need = (cond, min, pos) => {
+          while (team.roster.filter(cond).length < min) {
+            const p = generatePlayer(pos, usedNames, team.roster.length, team);
+            p.level = "2군"; p.squad = "SECOND";
+            team.roster.push(p); added++;
+          }
+        };
+        need(p => isPitcherPos(p.pos), 13, "RP");
+        need(p => p.pos === "SP", 5, "SP");
+        need(p => p.pos === "C", 2, "C");
+        need(p => !isPitcherPos(p.pos), 14, "2B");
+        const autos = team.roster.filter(p => p._autoLevel);
+        if (autos.length) {
+          const fixedFirst = team.roster.filter(p => !p._autoLevel && p.level === "1군").length;
+          const room = Math.max(0, FIRST_SQUAD_LIMIT - fixedFirst);
+          autos.sort((a, b) => getPlayerOvrMetrics(b).rawCurrentOvr - getPlayerOvrMetrics(a).rawCurrentOvr)
+            .forEach((p, i) => { p.level = i < room ? "1군" : "2군"; p.squad = p.level === "1군" ? "FIRST" : "SECOND"; });
+        }
+        team.roster.forEach((p, i) => { delete p._autoLevel; ensurePlayerShape(p, i, team); });
+        team.lineup = []; team.rotation = []; team.closerId = ""; team.setupId = ""; team.lineups = null; team.rpRoles = {};
+        ensureTeamLineup(team);
+        team.rating = calcTeamRating(team);
+        team.baseBudgetWon = calcInitialBudgetWon(team, DEFAULT_TEAM_PRESETS[ti].wealthTier);
+        ensureTeamBoardAndBudget(team);
+        team.ownerGoals = generateSeasonOwnerGoals(team);
+      }
+      // 코치: 1군 코치 → 1군 스태프, 2군 코치 → 2군 스태프 (적지 않은 보직은 자동)
+      const c1 = coachRows.filter(r => !/2군/.test(r["구분"])), c2 = coachRows.filter(r => /2군/.test(r["구분"]));
+      const placeCoaches = (owner, rows) => {
+        if (!rows.length || !owner) return;
+        const list = rows.map((r, i) => buildCoachFromRosterRow(r, team, i, usedNames, league.seasonYear));
+        let hasMgr = false;
+        list.forEach(s => { if (s.role === "감독") { if (hasMgr) s.role = "수석코치"; hasMgr = true; } });
+        owner.staffList = list;
+        owner.vacantRoles = [];
+      };
+      placeCoaches(team, c1);
+      placeCoaches(st, c2);
+      ensureTeamStaff(team, usedNames);
+      if (st) ensureSecondTeamStaff(st, team, usedNames);
+      fixTeamNumberConflicts(team);
+      report.push(`${team.name} 선수 ${playerRows.length}명${added ? ` (+가상 ${added}명)` : ""}${coachRows.length ? ` · 코치 ${coachRows.length}명` : ""}`);
+    });
+    // 자유계약선수 탭
+    if (faRows.length) {
+      const used = new Set(league.teams.flatMap(t => t.roster.map(p => p.name)));
+      const fakeTeam = { id: 99, roster: [], staffList: [], retiredNumbers: [] };
+      let fp = 0, fc = 0;
+      const faPlayers = [];
+      faRows.forEach((row, i) => {
+        if (isCoachGrade(row["구분"])) {
+          const s = buildCoachFromRosterRow(row, fakeTeam, i, used, league.seasonYear);
+          if (!Array.isArray(league.coachFA)) league.coachFA = [];
+          league.coachFA.push({ staff: s, askWon: s.salaryWon, fromTeam: "무소속", since: league.seasonYear, reason: "자유계약" });
+          fc++;
+        } else {
+          const p = buildPlayerFromRosterRow(row, null, i, used, league.seasonYear);
+          delete p._autoLevel;
+          p.level = "2군"; p.squad = "SECOND";
+          ensurePlayerShape(p, i, null);
+          faPlayers.push({ player: p, askWon: p.salaryWon, since: formatGameDateLabel(league.seasonYear, 0) });
+          fp++;
+        }
+      });
+      league.freeAgentPool = [...faPlayers, ...(league.freeAgentPool || [])].slice(0, Math.max(FREE_AGENT_POOL_MAX, faPlayers.length));
+      report.push(`자유계약 선수 ${fp}명 · 코치 ${fc}명`);
+    }
+  } finally {
+    state = prevState;
+  }
+  return { league, report };
+}
+function rowsToObjects(rows) {
+  const headers = rows[0].map(normHeader);
+  return rows.slice(1).map(cells => {
+    const row = {};
+    headers.forEach((h, c) => { if (h) row[h] = cells[c] !== undefined ? String(cells[c]).trim() : ""; });
+    const bdv = row["생년월일"];
+    if (bdv && /^\d{4,6}(\.\d+)?$/.test(bdv) && Number(bdv) > 3000) row["생년월일"] = excelSerialToDate(Number(bdv));
+    return row;
+  }).filter(r => r["이름"]);
+}
+// CSV(예전 양식: 구단 칸) → 새 리그
 function buildLeagueFromRosterCsv(text) {
   const rows = parseCsv(text);
   if (rows.length < 2) throw new Error("내용이 없습니다. 첫 줄은 제목(구단, 이름, 포지션 …)이어야 합니다.");
   const headers = rows[0].map(normHeader);
-  if (!headers.includes("구단") || !headers.includes("이름") || !headers.includes("포지션")) {
-    throw new Error("첫 줄에 '구단', '이름', '포지션' 칸이 있어야 합니다. [로스터 양식 받기]로 받은 파일을 사용해 주세요.");
+  if (!headers.includes("구단") || !headers.includes("이름")) {
+    throw new Error("첫 줄에 '구단', '이름' 칸이 있어야 합니다. [로스터 양식 받기]로 받은 엑셀 파일을 쓰면 팀별 탭으로 입력할 수 있습니다.");
   }
-  const league = createFreshLeague(2026);
-  const byTeam = new Map();
-  const skipped = [];
-  rows.slice(1).forEach((cells, i) => {
-    const row = {};
-    headers.forEach((h, c) => { row[h] = cells[c] !== undefined ? String(cells[c]).trim() : ""; });
-    if (!row["이름"]) return;
+  const byTeam = new Map(), faRows = [], skipped = [];
+  rowsToObjects(rows).forEach((row, i) => {
+    if (isFaSheetName(row["구단"])) { faRows.push(row); return; }
     const ti = rosterTeamIndex(row["구단"]);
     if (ti < 0) { skipped.push(`${i + 2}번째 줄(${row["구단"] || "구단 없음"})`); return; }
     if (!byTeam.has(ti)) byTeam.set(ti, []);
     byTeam.get(ti).push(row);
   });
-  if (!byTeam.size) throw new Error("구단 이름을 알아볼 수 있는 줄이 없습니다. 예: 키움, LG, 두산 또는 서울 히어로즈");
-
-  const report = [];
-  byTeam.forEach((teamRows, ti) => {
-    const team = league.teams[ti];
-    const usedNames = new Set();
-    team.roster = [];
-    team.retiredNumbers = team.retiredNumbers || [];
-    teamRows.forEach((row, idx) => team.roster.push(buildPlayerFromRosterRow(row, team, idx, usedNames, league.seasonYear)));
-
-    // 인원이 모자라면 가상 선수로 채움 (투수 13명, 야수 14명 이상, 포수 2명 이상)
-    let added = 0;
-    const need = (cond, min, pos) => {
-      while (team.roster.filter(cond).length < min) {
-        const p = generatePlayer(pos, usedNames, team.roster.length, team);
-        p.level = "2군"; p.squad = "SECOND";
-        team.roster.push(p); added++;
-      }
-    };
-    need(p => isPitcherPos(p.pos), 13, "RP");
-    need(p => p.pos === "SP", 5, "SP");
-    need(p => p.pos === "C", 2, "C");
-    need(p => !isPitcherPos(p.pos), 14, "2B");
-
-    // 구분 칸이 비어 있던 선수는 능력치 순으로 1군 28명 자동 배정
-    const autos = team.roster.filter(p => p._autoLevel);
-    if (autos.length) {
-      const fixedFirst = team.roster.filter(p => !p._autoLevel && p.level === "1군").length;
-      const room = Math.max(0, FIRST_SQUAD_LIMIT - fixedFirst);
-      autos.sort((a, b) => getPlayerOvrMetrics(b).rawCurrentOvr - getPlayerOvrMetrics(a).rawCurrentOvr)
-        .forEach((p, i) => { p.level = i < room ? "1군" : "2군"; p.squad = p.level === "1군" ? "FIRST" : "SECOND"; });
-    }
-    team.roster.forEach((p, i) => { delete p._autoLevel; ensurePlayerShape(p, i, team); });
-
-    team.lineup = []; team.rotation = []; team.closerId = ""; team.setupId = ""; team.lineups = null; team.rpRoles = {};
-    ensureTeamLineup(team);
-    team.rating = calcTeamRating(team);
-    const tier = DEFAULT_TEAM_PRESETS[ti].wealthTier;
-    team.baseBudgetWon = calcInitialBudgetWon(team, tier);
-    ensureTeamBoardAndBudget(team);
-    team.ownerGoals = generateSeasonOwnerGoals(team);
-    report.push(`${team.name} ${teamRows.length}명${added ? ` (+가상 ${added}명)` : ""}`);
-  });
-  return { league, report, skipped };
+  if (!byTeam.size && !faRows.length) throw new Error("구단 이름을 알아볼 수 있는 줄이 없습니다. 예: 키움, LG, 두산 또는 서울 히어로즈");
+  return { ...buildLeagueFromRosterGroups(byTeam, faRows), skipped };
 }
-
-function downloadRosterTemplate() {
-  const sample = [
-    ["키움", "홍길동", "1", "SS", "2000-05-12", "우투좌타", "한국", "15000", "1군", "520", "0.291", "0.365", "0.420", "8", "70", "50", "15", "", "", "", "", "", "", ""],
-    ["키움", "김투수", "11", "SP", "1996-03-02", "우투우타", "한국", "30000", "1군", "", "", "", "", "", "", "", "", "160.1", "3.45", "28", "150", "45", "12", "148"],
-    ["LG", "박불펜", "47", "RP", "2002-08-21", "좌투좌타", "한국", "4500", "2군", "", "", "", "", "", "", "", "", "22.2", "5.10", "0", "18", "12", "3", "144"]
-  ];
-  const lines = [ROSTER_CSV_HEADERS, ...sample].map(r => r.map(c => /[",\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c).join(","));
-  const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url; a.download = "kbo-gm_roster_template.csv";
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
+async function buildLeagueFromRosterXlsx(buf) {
+  const sheets = await readXlsxSheets(buf);
+  const byTeam = new Map(), faRows = [], skipped = [];
+  sheets.forEach(sh => {
+    if (!sh.rows.length || /안내/.test(sh.name)) return;
+    const objs = rowsToObjects(sh.rows);
+    if (!objs.length) return;
+    if (isFaSheetName(sh.name)) { faRows.push(...objs); return; }
+    let ti = rosterTeamIndex(sh.name);
+    if (ti < 0) {
+      // 탭 이름이 팀이 아니면 '구단' 칸으로 (예전 양식을 엑셀로 저장한 경우)
+      objs.forEach(r => {
+        if (isFaSheetName(r["구단"])) { faRows.push(r); return; }
+        const t2 = rosterTeamIndex(r["구단"]);
+        if (t2 < 0) { skipped.push(`${sh.name}: ${r["이름"]}`); return; }
+        if (!byTeam.has(t2)) byTeam.set(t2, []);
+        byTeam.get(t2).push(r);
+      });
+      return;
+    }
+    if (!byTeam.has(ti)) byTeam.set(ti, []);
+    byTeam.get(ti).push(...objs);
+  });
+  if (!byTeam.size && !faRows.length) throw new Error("입력된 선수·코치가 없습니다. 팀 탭에 한 명 이상 적어 주세요.");
+  return { ...buildLeagueFromRosterGroups(byTeam, faRows), skipped };
+}
+function onRosterFileSelected(input) {
+  const file = input.files && input.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = async () => {
+    try {
+      const isXlsx = /\.xlsx$/i.test(file.name) || new Uint8Array(reader.result.slice(0, 2))[0] === 0x50;
+      const { league, report, skipped } = isXlsx ? await buildLeagueFromRosterXlsx(reader.result) : buildLeagueFromRosterCsv(decodeCsvBuffer(reader.result));
+      showStartScreen();
+      openTeamPicker(league);
+      notify(`로스터를 불러왔습니다. 맡을 구단을 고르세요.\n\n${report.join("\n")}${skipped.length ? `\n\n알 수 없어 건너뜀: ${skipped.slice(0, 5).join(", ")}${skipped.length > 5 ? ` 외 ${skipped.length - 5}줄` : ""}` : ""}`, "로스터 불러오기");
+    } catch (e) {
+      notify("로스터 파일을 읽지 못했습니다: " + e.message);
+    }
+  };
+  reader.onerror = () => notify("파일을 읽지 못했습니다.");
+  reader.readAsArrayBuffer(file);
 }
 
 function pickRosterFile() {
@@ -9836,23 +10182,6 @@ function decodeCsvBuffer(buf) {
   catch (_) { return new TextDecoder("euc-kr").decode(buf); }
 }
 
-function onRosterFileSelected(input) {
-  const file = input.files && input.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = () => {
-    try {
-      const { league, report, skipped } = buildLeagueFromRosterCsv(decodeCsvBuffer(reader.result));
-      showStartScreen();
-      openTeamPicker(league);
-      notify(`로스터를 불러왔습니다. 맡을 구단을 고르세요.\n\n${report.join("\n")}${skipped.length ? `\n\n구단을 알 수 없어 건너뜀: ${skipped.slice(0, 5).join(", ")}${skipped.length > 5 ? ` 외 ${skipped.length - 5}줄` : ""}` : ""}`, "로스터 불러오기");
-    } catch (e) {
-      notify("로스터 파일을 읽지 못했습니다: " + e.message);
-    }
-  };
-  reader.onerror = () => notify("파일을 읽지 못했습니다.");
-  reader.readAsArrayBuffer(file);
-}
 
 /* ==================== 시작 화면 (타이틀 · 구단 선택) ==================== */
 let hasSaveData = false;   // 저장된 게임이 있는지 (없으면 '이어하기' 숨김)

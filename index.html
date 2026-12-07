@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=5.16.0" />
+  <link rel="stylesheet" href="style.css?v=5.17.0" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -71,7 +71,7 @@
   <div id="liveGameScreen" class="live-screen" style="display:none;">
     <div class="live-inner" id="liveGameBody"></div>
   </div>
-  <input type="file" id="rosterFileInput" accept=".csv,text/csv,.txt,.tsv" style="display:none;" onchange="onRosterFileSelected(this)" />
+  <input type="file" id="rosterFileInput" accept=".xlsx,.csv,text/csv,.txt,.tsv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none;" onchange="onRosterFileSelected(this)" />
   <input type="file" id="saveFileInput" accept=".json,application/json" style="display:none;" onchange="onSaveFileSelected(this)" />
   <div id="swUpdateBar" class="sw-update-bar" style="display:none;">
     새 버전이 있습니다. <button class="btn-sm" onclick="location.reload()">새로고침</button>
@@ -607,7 +607,7 @@
           <button class="btn-main" onclick="downloadSaveFile()">세이브 파일로 저장 (.json)</button>
           <button class="btn-main" onclick="pickSaveFile()">세이브 파일 열기 (.json)</button>
           <button class="btn-sub" onclick="showStartScreen()">타이틀 화면으로</button>
-          <button class="btn-sub" onclick="downloadRosterTemplate()">로스터 양식 받기 (.csv)</button>
+          <button class="btn-sub" onclick="downloadRosterTemplate()">로스터 양식 받기 (엑셀)</button>
           <button class="btn-sub" onclick="pickRosterFile()">로스터 파일로 새 게임</button>
         </div>
         <textarea id="jsonBox" spellcheck="false" aria-label="게임 데이터" class="json-box" placeholder="내보낸 게임 데이터를 복사하거나, 복원할 데이터를 붙여넣은 뒤 [게임 데이터 불러오기]를 누르세요."></textarea>
@@ -1063,6 +1063,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=5.16.0" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=5.17.0" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>
