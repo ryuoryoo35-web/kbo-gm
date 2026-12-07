@@ -2402,11 +2402,11 @@ function applyGameResult(ctx, scoreHome, scoreAway, box = null) {
 
     const dateLbl = formatGameDateLabel(state.seasonYear, state.gamesPlayed).replace(/^\d{4}[-.\s]*/, "");
     const resLbl = `${won ? "승" : lost ? "패" : "무"} ${runs}-${oppRuns}`;
-    const oppLbl = `${home ? "" : "@"}${opp.name.split(" ")[0]}`;
+    const oppLbl = `${home ? "" : "@"}${teamShort(opp)}`;
     participants.forEach(p => {
       const b0 = before.get(p.id) || {};
       const d = k => (p.stats[k] || 0) - (b0[k] || 0);
-      const entry = { y: state.seasonYear, date: dateLbl, opp: oppLbl, res: resLbl, ab: d("ab"), h: d("h"), hr: d("hr"), rbi: d("rbi"), bb: d("bb"), sb: d("sb"), ipOuts: d("ipOuts"), er: d("er"), k: d("k"), dec: d("w") ? "승" : d("l") ? "패" : d("sv") ? "세" : d("hld") ? "홀" : "" };
+      const entry = { y: state.seasonYear, date: dateLbl, opp: oppLbl, oppId: opp.id, away: !home, res: resLbl, ab: d("ab"), h: d("h"), hr: d("hr"), rbi: d("rbi"), bb: d("bb"), sb: d("sb"), ipOuts: d("ipOuts"), er: d("er"), k: d("k"), dec: d("w") ? "승" : d("l") ? "패" : d("sv") ? "세" : d("hld") ? "홀" : "" };
       p.gameLog = [entry, ...(p.gameLog || [])].slice(0, 5);
       p.stats.g += 1;
       p.serviceDays = (p.serviceDays || 0) + 1;
@@ -3822,6 +3822,7 @@ function renderTeamDetailPage() {
     <div class="sub-info">선수 총연봉: ${formatWon(getTeamPayrollWon(team))} · 예산: ${formatWon(team.budgetWon)} · 팬 관심도: ${team.fanInterest ?? 50}</div>
   `);
   setVal("tBasicName", team.name);
+  setVal("tBasicShort", team.shortName || teamShort(team));
   setVal("tBasicCity", team.city || "");
   setVal("tBasicHomeRegion", team.homeRegion || "서울");
   setVal("tBasicStadiumCap", team.stadiumCap || 20000);
@@ -3894,11 +3895,21 @@ function removeTeamRetiredNumber(num) {
   saveToStorage();
 }
 
+// 구단 약칭(이니셜): 경기 기록 등 좁은 곳에 표시. 기본값은 별칭(라이온즈 등)으로 정해 두고 에디터에서 바꿀 수 있음
+const TEAM_SHORT_DEFAULTS = { 히어로즈: "키움", 트윈스: "LG", 베어스: "두산", 위즈: "KT", 랜더스: "SSG", 이글스: "한화", 라이온즈: "삼성", 타이거즈: "KIA", 자이언츠: "롯데", 다이노스: "NC" };
+function teamShort(t) {
+  if (!t) return "";
+  if (t.shortName) return t.shortName;
+  const nick = t.name.split(" ").slice(-1)[0];
+  return TEAM_SHORT_DEFAULTS[nick] || t.name.split(" ")[0];
+}
 function saveTeamBasicEditor() {
   const team = getTeamById(detailCtx.teamId);
   const nameVal = getVal("tBasicName").trim();
   if (nameVal) team.name = nameVal;
   team.city = getVal("tBasicCity").trim() || team.city;
+  const shortVal = getVal("tBasicShort").trim().slice(0, 4);
+  team.shortName = shortVal || null;
   const region = getVal("tBasicHomeRegion", team.homeRegion);
   if (REGIONS.includes(region)) team.homeRegion = region;
   team.stadiumCap = clampInt(getVal("tBasicStadiumCap"), 5000, 50000, team.stadiumCap || 20000);
@@ -3938,12 +3949,13 @@ function gameLogHtml(p, pitcher) {
   const row = g => pitcher
     ? [g.y && g.y !== state.seasonYear ? `${g.y}.${g.date}` : g.date, g.opp, g.res, `${Math.floor(g.ipOuts / 3)}${g.ipOuts % 3 ? "." + (g.ipOuts % 3) : ""}`, g.er, g.k, g.dec || "-"]
     : [g.y && g.y !== state.seasonYear ? `${g.y}.${g.date}` : g.date, g.opp, g.res, g.ab, g.h, g.hr, g.rbi, g.bb, g.sb];
-  const short = o => { const at = o.startsWith("@") ? "@" : ""; const n = o.replace(/^@/, ""); const t = state.teams.find(x => x.name.split(" ")[1] === n); return at + (t ? t.name.split(" ")[0] : n); };
-  log.forEach(g => { g.opp = short(g.opp); });
+  // 예전 기록(별칭/지역으로 저장됨)도 약칭으로 표시
+  const short = o => { const at = o.startsWith("@") ? "@" : ""; const n = o.replace(/^@/, ""); const t = state.teams.find(x => x.name.split(" ").includes(n)); return at + (t ? teamShort(t) : n); };
+  log.forEach(g => { g.opp = g.oppId != null && getTeamById(g.oppId) ? `${g.away ? "@" : ""}${teamShort(getTeamById(g.oppId))}` : short(g.opp); });
   return `<div class="table-wrap"><table><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${log.map(g => `<tr>${row(g).map(c => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
 function seasonHistoryRows(p) {
-  const rows = (p.seasonLog || []).map(x => [`${x.year} ${x.team ? x.team.split(" ")[0] : ""}`, x.stats]);
+  const rows = (p.seasonLog || []).map(x => [`${x.year} ${x.team ? teamShort(state.teams.find(t => t.name === x.team)) || x.team.split(" ")[0] : ""}`, x.stats]);
   rows.push([`${state.seasonYear} (진행 중)`, p.stats]);
   rows.push([`통산 ${(p.careerSeasons || 0) + 1}시즌`, careerTotals(p, true)]);
   return rows;
