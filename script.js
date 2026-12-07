@@ -8580,7 +8580,9 @@ function platoonMods(b, p) {
 // 타석 결과 확률
 function liveOutcomeProbs(b, rec) {
   const p = rec.p;
-  const pen = Math.max(0, rec.pitches - livePitchLimit(rec)) * 0.6;
+  // 교체 권유를 무시하고 계속 던지면: 압도 중이면 아주 조금씩, 아니면 빠르게 무너짐
+  const over = rec.overAt != null ? Math.max(0, rec.pitches - rec.overAt) * (rec.overDom ? 0.06 : 0.7) : 0;
+  const pen = Math.max(0, rec.pitches - livePitchLimit(rec)) * 0.6 + over;
   const st = p.stuff - pen, mv = p.movement - pen, ct = p.control - pen * 1.2;
   const pm = platoonMods(b, p);
   const bb = clampNum(0.079 * pm.bb * Math.exp((b.eye - 55) / 45 - (ct - 55) / 40), 0.03, 0.2);
@@ -8782,6 +8784,55 @@ function liveBunt(g) {
 }
 
 // 도루 (타석 전 이벤트)
+/* ---------- 마운드 방문 ---------- */
+// 같은 투수에게 한 이닝 한 번. 코치가 상태를 보고 '교체 필요' / '계속 던지기'를 알려줌
+function liveCanVisit(g) {
+  const user = liveUserSide(g);
+  if (liveFieldSide(g) !== user || (g.visit && !g.visit.decided)) return false;
+  const rec = liveCurRec(user);
+  return rec.visitKey !== `${g.inning}${g.top ? "T" : "B"}`;
+}
+function liveIsDominating(g, rec) {
+  const ip = rec.outs / 3;
+  return rec.er === 0 && rec.outs >= 9 && (rec.h + rec.bb) <= Math.max(2, ip * 0.9);
+}
+function liveMoundVisit(g) {
+  const user = liveUserSide(g);
+  const rec = liveCurRec(user);
+  rec.visitKey = `${g.inning}${g.top ? "T" : "B"}`;
+  const limit = livePitchLimit(rec);
+  const fatigue = rec.pitches / Math.max(1, limit);
+  const dom = liveIsDominating(g, rec);
+  const why = liveShouldPull(g, user, false);
+  const shaky = g.halfRuns >= 2 || (g.bases.filter(Boolean).length >= 2 && fatigue > 0.7) || !!rec.overAt;
+  const pull = !!why || fatigue >= 0.92 || shaky;
+  const pct = Math.round(fatigue * 100);
+  const reason = why || (fatigue >= 0.92 ? "투구 수 한계에 가까움" : shaky ? "제구가 흔들리고 주자가 쌓임" : "");
+  g.visit = { recId: rec.p.id, verdict: pull ? "pull" : "keep", dom, decided: false,
+    text: pull
+      ? `투수코치: "${reason}. 공 끝이 무뎌졌습니다. 교체가 필요해 보입니다."${dom ? " (다만 오늘 경기를 압도하고 있음)" : ""}`
+      : `투수코치: "아직 힘이 남아 있습니다. 본인도 계속 던지겠다고 합니다."`,
+    stat: `투구 ${rec.pitches}구 (한계 약 ${limit}구 · ${pct}%) · 오늘 ${ipText(rec.outs)}이닝 ${rec.h}피안타 ${rec.bb}볼넷 ${rec.er}실점` };
+  livePush(g, `${esc(user.team.name)} 마운드 방문 · ${g.visit.verdict === "pull" ? "교체 필요" : "계속 던지기"}`, "is-sub");
+}
+function liveVisitPanelHtml(g) {
+  const v = g.visit;
+  if (!v || v.decided) return "";
+  const pull = v.verdict === "pull";
+  return `<div class="lv-visit ${pull ? "is-pull" : "is-keep"}">
+    <div class="lv-visit-head">마운드 방문 · <b>${pull ? "교체 필요" : "계속 던지기"}</b></div>
+    <div>${esc(v.text)}</div>
+    <div class="sub-info">${esc(v.stat)}</div>
+    <div class="sub-info">${pull
+      ? (v.dom ? "계속 던지면 출루 허용이 아주 조금씩 늘어납니다." : "계속 던지면 출루·실점 확률이 빠르게 올라갑니다.")
+      : "지금 바꾸면 선수 기분이 상합니다 (쌓이면 언해피)."}</div>
+    <div class="lv-ctls mt-6">
+      <button class="lv-ctl ${pull ? "is-main" : ""}" onclick="liveTactic('VISIT_PULL')">교체</button>
+      <button class="lv-ctl ${pull ? "" : "is-main"}" onclick="liveTactic('VISIT_KEEP')">계속 던지기</button>
+    </div>
+  </div>`;
+}
+
 // 견제: 홈에 가장 가까운 주자에게 자동으로. 견제사 · 세이프 · 송구 실책(주자 전원 한 베이스 진루)
 function livePickoff(g) {
   const bat = liveBatSide(g), fld = liveFieldSide(g);
@@ -8872,6 +8923,14 @@ function liveShouldPull(g, side, atHalfStart) {
 
 function liveChangePitcher(g, side, p, reasonText = "") {
   const old = liveCurRec(side);
+  // 마운드 방문에서 '계속 던지기'였는데 바꾸면 기분 상함 → 누적되면 언해피
+  if (g.visit && old && g.visit.recId === old.p.id && g.visit.verdict === "keep" && side.team.isUser && old.p.id !== p.id) {
+    old.p.visitPulls = (old.p.visitPulls || 0) + 1;
+    old.p.loyalty = Math.max(0, getLoyalty(old.p) - 2);
+    bumpUnhappy(old.p, side.team, 8 + Math.min(12, old.p.visitPulls * 2), "더 던질 수 있는데 강판당한 데 대한 불만");
+    livePush(g, `${esc(old.p.name)}: 더 던지고 싶었는데… 강판에 불만 (불만 지수 ${old.p.unhappyMeter})${old.p.unhappy ? " · 언해피!" : ""}`, "is-bad");
+  }
+  if (g.visit) g.visit = null;
   liveNewPitcherRec(side, p, false, g);
   // 이미 나가 있는 주자의 실점 책임은 이전 투수에게 그대로
   if (old && old.p.id !== p.id) {
@@ -9000,6 +9059,13 @@ function livePAEnd(g) {
 // 반환: 타석이 끝났으면 true
 function livePitch(g, intent = "normal") {
   if (g.over) return true;
+  if (g.visit && g.visit.decided) g.visit = null;
+  if (g.visit && !g.visit.decided) { // 결정 없이 진행하면 계속 던지기로 간주
+    g.visit.decided = true;
+    const vr = liveCurRec(liveFieldSide(g));
+    if (g.visit.verdict === "pull" && vr.p.id === g.visit.recId) { vr.overAt = vr.pitches; vr.overDom = g.visit.dom; }
+    g.visit = null;
+  }
   if (!g.paOn) {
     livePAStart(g);
     if (g.outs >= 3 || g.over) { g.paOn = false; liveAfterPlay(g); return true; }
@@ -9371,6 +9437,21 @@ function liveTactic(kind) {
     rec.pitches += 4 - g.count.b;
     liveResolvePA(g, "ibb");
     livePAEnd(g);
+  } else if (kind === "VISIT") {
+    if (liveFieldSide(g) !== user || !liveCanVisit(g)) return;
+    liveMoundVisit(g);
+  } else if (kind === "VISIT_KEEP" || kind === "VISIT_PULL") {
+    if (!g.visit || g.visit.decided) return;
+    g.visit.decided = true;
+    const rec = liveCurRec(user);
+    if (kind === "VISIT_PULL") { livePicker = "PITCH"; renderLiveGame(); return; }
+    if (g.visit.verdict === "pull") {
+      rec.overAt = rec.pitches;
+      rec.overDom = g.visit.dom;
+      livePush(g, `${esc(rec.p.name)}: 교체 권유에도 계속 던짐${g.visit.dom ? " (압도 중 · 체력 소모 조금씩)" : " (구위 급격히 하락 위험)"}`, "is-bad");
+    } else {
+      livePush(g, `${esc(rec.p.name)}: 마운드 방문 후 계속 던짐`, "is-sub");
+    }
   } else if (kind === "PICK") {
     if (liveFieldSide(g) !== user) return;
     livePickoff(g);
@@ -9535,11 +9616,13 @@ function liveControls(g) {
       btn("liveUserPitch('around')", "피해가기 (1구)", true, "is-main"),
       btn("liveTactic('IBB')", "고의4구", !(b1 && b2 && b3)),
       btn("liveTactic('PICK')", b3 ? "견제 (3루)" : b2 ? "견제 (2루)" : b1 ? "견제 (1루)" : "견제", !!(b1 || b2 || b3)),
+      btn("liveTactic('VISIT')", "마운드 방문", liveCanVisit(g)),
       btn("liveOpenPicker('PITCH')", "투수 교체", true, livePicker === "PITCH" ? "is-on" : ""),
       g.notice.startsWith("투수 교체") ? btn("liveTactic('KEEP')", "그대로 간다") : ""
     ];
   }
   return `<div class="lv-box-title lv-ctl-head"><span>작전 (${atk ? "공격" : "수비"}) · 공 하나마다 지시</span>${delegSel}</div>
+    ${!atk ? liveVisitPanelHtml(g) : ""}
     <div class="lv-ctls">${tactics.join("")}</div>
     <div class="lv-box-title">시뮬레이션</div>
     <div class="lv-sims">
