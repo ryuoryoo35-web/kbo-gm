@@ -297,9 +297,30 @@ function enforceThrowRule(p) { if (RIGHT_THROW_ONLY_POS.includes(p.pos) && p.thr
 // 입단 연도·서비스 일수: 나이에 맞게 (고졸 19세 · 대졸 23세 입단 기준)
 function deriveCareerStart(p) {
   const sy = curSeasonYear();
-  if (p.isForeign) return sy - rand(0, 2);
+  if (p.isForeign) return p.kboStartYear || sy;
   const debut = (p.college ? 23 : 19) + rand(0, 1);
   return Math.min(sy, Math.max(sy - 25, sy - Math.max(0, (p.age || 20) - debut)));
+}
+// 외국인: KBO 구단과 처음 계약한 시즌부터 서비스타임 0일에서 시작
+function markForeignKboDebut(p) {
+  if (!p || !p.isForeign || p.kboStartYear) return;
+  const sy = curSeasonYear();
+  p.kboStartYear = sy;
+  p.startYear = sy;
+  p.serviceDays = 0;
+}
+// 생성 나이: 일반 외국인은 20대 후반부터, 아시아쿼터는 다양하게
+function foreignGenAge(kind) {
+  if (kind === "ASIA") {
+    const r = Math.random();
+    return r < 0.25 ? rand(19, 23) : r < 0.7 ? rand(24, 30) : rand(31, 37);
+  }
+  return 27 + Math.round((Math.random() + Math.random()) / 2 * 8); // 27~35, 30~31세 중심
+}
+function setAgeWithBirth(p, age) {
+  p.age = age;
+  const by = curSeasonYear() - age;
+  p.birthDate = `${by}-${String(rand(1, 12)).padStart(2, "0")}-${String(rand(1, 28)).padStart(2, "0")}`;
 }
 function fixCareerService(p, trustStartYear = false) {
   const sy = curSeasonYear();
@@ -826,6 +847,9 @@ function migratePlayerRosterFields(player, idx = 0) {
   if (!Array.isArray(player.recentPitchLog3d)) player.recentPitchLog3d = [];
   if (!Array.isArray(player.awards)) player.awards = [];
   if (typeof player.serviceDays !== "number") player.serviceDays = 0;
+  // 외국인 KBO 첫 계약 시즌 (예전 세이브: 입단 연도를 첫 시즌으로 봄 · 0 = 아직 KBO 계약 전)
+  if (player.isForeign && player.kboStartYear === undefined) player.kboStartYear = player.startYear && player.startYear <= curSeasonYear() ? player.startYear : 0;
+  if (player.isForeign && player.kboStartYear === 0) { player.startYear = curSeasonYear(); player.serviceDays = 0; }
   fixCareerService(player);
   if (typeof player.fatigue !== "number") player.fatigue = 0;
   if (typeof player.recent2ndGames7d !== "number") player.recent2ndGames7d = 0;
@@ -5539,7 +5563,8 @@ function makeForeignPlayer(p, kind, usedNames) {
   const keys = isPitcherPos(p.pos) ? ["stuff", "movement", "control"] : ["contact", "power", "eye", "gap"];
   keys.forEach(k => { p[k] = clampInt(p[k] + boost, 20, 99, 60); });
   if (isPitcherPos(p.pos)) p.velocity = clampInt(p.velocity + rand(1, 4), 135, 160, 148);
-  p.age = clampInt(rand(25, 32), 18, 46, 28);
+  setAgeWithBirth(p, foreignGenAge(kind));
+  p.kboStartYear = 0; p.startYear = curSeasonYear(); p.serviceDays = 0; // KBO 계약 전
   p.salaryWon = kind === "ASIA" ? rand(8, 29) * 10000000 : rand(70, 140) * 10000000;
   p.contract = { years: 1, salary: p.salaryWon, option: null };
   p.eyeSpeed = Math.round((p.eye + p.speed) / 2);
@@ -5558,6 +5583,7 @@ function assignInitialForeigners(team, usedNames) {
   if (bat) makeForeignPlayer(bat, "REG", usedNames);
   const rp = take(p => p.pos === "RP");
   if (rp) makeForeignPlayer(rp, "ASIA", usedNames);
+  [sp1, sp2, bat, rp].forEach(p => markForeignKboDebut(p));
 }
 
 // FA 다년 계약: 구단마다 29세 이상 상위 국내 선수 4명 (방출 시 잔여 총액 일시불 대상)
@@ -5682,7 +5708,7 @@ function buildReplacementCandidates(team, released, roomWon) {
   return tiers.map(t => {
     const p = generatePlayer(posPool[rand(0, posPool.length - 1)], used, 0, team);
     makeForeignPlayer(p, kind, used);
-    p.age = rand(t.age[0], t.age[1]);
+    setAgeWithBirth(p, kind === "ASIA" ? foreignGenAge("ASIA") : rand(Math.max(27, t.age[0]), Math.max(29, t.age[1])));
     setPlayerOverallTarget(p, t.target);
     p.salaryWon = Math.min(cap, t.ask);
     ensurePlayerShape(p, 0, null);
@@ -5819,6 +5845,7 @@ function canSignPlayer(team, p, { viaWaiver = false } = {}) {
 }
 
 function addPlayerToTeam(team, p, salaryWon) {
+  markForeignKboDebut(p);
   p.salaryWon = Math.max(MIN_SALARY_WON, salaryWon);
   p.loyalty = rand(30, 50);
   if (p.unhappy && p.unhappyWithTeamId !== team.id) p.grudgeTeamId = p.unhappyWithTeamId;
