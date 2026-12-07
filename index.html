@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=5.14.5" />
+  <link rel="stylesheet" href="style.css?v=5.14.6" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -810,7 +810,27 @@
                 <option value="1군">1군</option>
                 <option value="2군">2군</option>
                 <option value="IL">IL (부상자명단)</option>
+                <option value="군보류" disabled>군보류 (병역 복무 · 병역 칸에서 지정)</option>
               </select>
+            </div>
+            <div class="field">
+              <label for="pAdvMilitary">병역</label>
+              <div class="hstack">
+                <select id="pAdvMilitary" class="flex-1" aria-label="병역 상태" onchange="onMilitaryEditChange()">
+                  <option value="미필">미필</option>
+                  <option value="군필">군필</option>
+                  <option value="면제">면제</option>
+                  <option value="복무중">복무중</option>
+                  <option value="해당 없음">해당 없음 (외국인)</option>
+                </select>
+                <select id="pAdvMilBranch" class="flex-1" aria-label="복무 형태">
+                  <option value="상무">상무</option>
+                  <option value="경찰">경찰</option>
+                  <option value="현역">현역</option>
+                  <option value="사회복무">사회복무</option>
+                </select>
+                <input type="number" inputmode="numeric" id="pAdvMilEndYear" class="flex-1" min="2000" max="2060" placeholder="전역 연도" aria-label="전역 예정 연도" />
+              </div>
             </div>
             <div class="field">
               <label for="pAdvSalaryMan">연봉 (만원 · 최소 3,300)</label>
@@ -1036,6 +1056,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=5.14.5" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=5.14.6" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>

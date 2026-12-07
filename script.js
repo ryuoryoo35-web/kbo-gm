@@ -1900,6 +1900,14 @@ function advanceNextSeasonYear() {
   state.teams.forEach(t => applyGateResultToBudget(t));
 
   state.seasonYear = prevYear + 1;
+  // 전역: 전역 예정 연도가 된 복무 선수는 군필로 2군 복귀
+  state.teams.forEach(t => t.roster.forEach(p => {
+    if (p.military === "복무중" && p.militaryEndYear && state.seasonYear >= p.militaryEndYear) {
+      p.military = "군필"; delete p.militaryEndYear;
+      if (p.level === "군보류") { p.level = "2군"; p.squad = "SECOND"; }
+      if (t.isUser) pushLeagueNews("영입", { 팀: t.name, 선수: `${p.name}(${p.pos}) 전역 · 2군 합류`, 금액: "" });
+    }
+  }));
   state.gamesPlayed = 0;
   state.postponedGames = []; // 지난 시즌 미편성 순연 경기 정리
   state.logs = [];
@@ -4329,7 +4337,7 @@ function renderPlayerProfileHtml(p, team) {
     ["연봉", `${salaryText(p)}`],
     ["계약", `${c.years > 1 ? `잔여 ${c.years}년` : "1년"}${c.isFA ? " · FA 계약" : ""}${c.option ? ` · ${esc(c.option)}` : ""}`],
     ["경력", `${yrs}년차 (${p.startYear || "-"} 입단) · 서비스 ${p.serviceDays || 0}일`],
-    ["병역", esc(p.military || "-")],
+    ["병역", esc(p.military === "복무중" ? `복무중 (${p.militaryBranch || "상무"}${p.militaryEndYear ? ` · ${p.militaryEndYear} 전역 예정` : ""})` : (p.military || "-"))],
     ["기분", mood],
     ["포지션", posKorean(p)]
   ]);
@@ -4570,8 +4578,12 @@ function renderPlayerDetailPage() {
   if (state.advancedEditorEnabled) {
     setVal("pAdvNumber", p.number);
     setVal("pAdvPos", normalizePos(p.pos));
-    setVal("pAdvSquad", p.level === "1군" ? "1군" : p.level === "IL" ? "IL" : "2군");
+    setVal("pAdvSquad", p.level === "1군" ? "1군" : p.level === "IL" ? "IL" : p.level === "군보류" ? "군보류" : "2군");
     setVal("pAdvSalaryMan", Math.max(3300, Math.round(p.salaryWon / 10000)));
+    setVal("pAdvMilitary", p.military || "미필");
+    setVal("pAdvMilBranch", p.militaryBranch || "상무");
+    setVal("pAdvMilEndYear", p.militaryEndYear || "");
+    onMilitaryEditChange();
     setVal("pAdvThrows", p.throws);
     setVal("pAdvBats", p.bats);
     PLAYER_ADV_FIELDS.forEach(([id, key]) => setVal(id, p[key]));
@@ -4614,6 +4626,10 @@ function savePlayerBasicEditor() {
   notify("선수 기본 정보가 저장되었습니다.");
 }
 
+function onMilitaryEditChange() {
+  const serving = getVal("pAdvMilitary") === "복무중";
+  ["pAdvMilBranch", "pAdvMilEndYear"].forEach(id => { const el = byId(id); if (el) el.style.display = serving ? "" : "none"; });
+}
 function savePlayerAdvancedEditor() {
   if (!state.advancedEditorEnabled) {
     notify("설정에서 심화 에디터를 먼저 켜 주세요.");
@@ -4623,7 +4639,9 @@ function savePlayerAdvancedEditor() {
   const p = team.roster[detailCtx.playerIdx];
   if (!p) return;
 
-  const targetLevel = getVal("pAdvSquad", p.level);
+  let targetLevel = getVal("pAdvSquad", p.level);
+  // 군보류 선수이거나 복무중으로 바꾸는 경우 로스터 이동은 병역 설정이 처리
+  if (p.level === "군보류" || getVal("pAdvMilitary", p.military) === "복무중") targetLevel = p.level;
   if (targetLevel !== p.level) {
     const moveCheck = validateRosterLevelMove(team, p, targetLevel, { allowRecallBypass: true });
     if (!moveCheck.ok) {
@@ -4649,6 +4667,22 @@ function savePlayerAdvancedEditor() {
   p.squad = targetLevel === "1군" ? "FIRST" : "SECOND";
   const salMan = parseInt(getVal("pAdvSalaryMan"), 10);
   p.salaryWon = Math.max(3300, Number.isNaN(salMan) ? 3300 : salMan) * 10000;
+
+  // 병역: 복무중이면 군보류(로스터 한도 제외), 복무가 끝나면 2군으로
+  const milVal = getVal("pAdvMilitary", p.military);
+  if (["미필", "군필", "면제", "복무중", "해당 없음"].includes(milVal)) {
+    const wasServing = p.military === "복무중";
+    p.military = p.isForeign ? "해당 없음" : (milVal === "해당 없음" ? (p.military === "해당 없음" ? "미필" : p.military) : milVal);
+    if (p.military === "복무중") {
+      p.militaryBranch = getVal("pAdvMilBranch", "상무") || "상무";
+      const ey = parseInt(getVal("pAdvMilEndYear"), 10);
+      p.militaryEndYear = Number.isNaN(ey) ? state.seasonYear + 1 : Math.max(state.seasonYear, ey);
+      p.level = "군보류"; p.squad = "MILITARY";
+    } else {
+      delete p.militaryEndYear;
+      if (wasServing && p.level === "군보류") { p.level = "2군"; p.squad = "SECOND"; }
+    }
+  }
 
   const throwsVal = getVal("pAdvThrows");
   const batsVal = getVal("pAdvBats");
