@@ -1893,6 +1893,7 @@ function advanceNextSeasonYear() {
     t.roster.forEach(p => {
       p.age = (p.age || 25) + 1;
       p.lastStats = { ...p.stats };
+      p.recentPitchLog3d = []; // 새 시즌엔 경기일 번호가 0부터 다시 시작하므로 지난 시즌 투구 기록 정리
       accumulateCareer(p, t);
       p.stats = createEmptyStats();
       if (p.pendingContract) {
@@ -2115,7 +2116,7 @@ function pickTodayStarter(team) {
   const rosterById = new Map(team.roster.map(p => [p.id, p]));
   const usable = p => p && p.level === "1군" && isPitcherPos(p.pos);
   // 최근 4경기일 안에 50구 이상 던진 투수는 선발 불가 (빈 자리 때문에 같은 투수가 연속 등판하던 문제 방지)
-  const rested = p => !(p.recentPitchLog3d || []).some(l => l.pitches >= 50 && (state.gamesPlayed || 0) - l.day < 4);
+  const rested = p => !(p.recentPitchLog3d || []).some(l => { const d = (state.gamesPlayed || 0) - l.day; return l.pitches >= 50 && d >= 0 && d < 4; });
   for (let i = 0; i < size; i++) {
     const cand = rosterById.get((team.rotation || [])[((team.rotationIdx || 0) + i) % size]);
     if (usable(cand) && rested(cand)) {
@@ -2124,7 +2125,7 @@ function pickTodayStarter(team) {
       return cand;
     }
   }
-  const lastDay = p => ((p.recentPitchLog3d || [])[0] || { day: -99 }).day;
+  const lastDay = p => { const d = ((p.recentPitchLog3d || [])[0] || { day: -99 }).day; return d > (state.gamesPlayed || 0) ? -99 : d; };
   return team.roster
     .filter(p => usable(p) && rested(p) && p.id !== team.closerId && p.id !== team.setupId)
     .sort((a, b) => (a.pos === "SP" ? 0 : 1) - (b.pos === "SP" ? 0 : 1) || lastDay(a) - lastDay(b))[0]
@@ -2385,7 +2386,7 @@ function applyGameResult(ctx, scoreHome, scoreAway, box = null) {
     let rbiLeft = Math.max(0, Math.round((runs || 0) * 0.9));
     lines.forEach(L => { const r = Math.min(rbiLeft, L.hr * (1 + (Math.random() < 0.45 ? rand(1, 2) : 0))); L.rbi += r; rbiLeft -= r; });
     let guard = 0;
-    while (rbiLeft > 0 && guard++ < 50) {
+    while (lines.length && rbiLeft > 0 && guard++ < 50) {
       const w = lines.map((L, i) => (L.h + L.bb * 0.3 + 0.2) * (i >= 2 && i <= 5 ? 1.6 : 1));
       let x = Math.random() * w.reduce((a, b) => a + b, 0);
       const L = lines.find((_, i) => (x -= w[i]) < 0) || lines[0];
@@ -3991,8 +3992,7 @@ function renderPlayerProfileHtml(p, team) {
     body = `<div class="pd-panels">
       ${pdPanel("개인 정보", personal)}
       ${pdPanel("상태", status)}
-      ${pdPanel(pitcher ? "투구 능력" : "타격 능력", core + (pitchesHtml ? `<div class="pd-sub-title">구종</div>${pitchesHtml}` : ""))}
-      ${pdPanel("평가", other)}
+      ${pdPanel("능력치", other + `<div class="pd-bars-scroll">${core}${pitchesHtml ? `<div class="pd-sub-title">구종</div>${pitchesHtml}` : ""}</div>`)}
     </div>
     ${pdPanel("최근 5경기", gameLogHtml(p, pitcher), "mt-10")}
     ${pdPanel("시즌별 기록", statsTableHtml(seasonHistoryRows(p), pitcher), "mt-10")}`;

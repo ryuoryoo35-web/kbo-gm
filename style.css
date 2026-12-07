@@ -1246,3 +1246,5 @@ body.start-open { overflow: hidden; }
 .pd-stars { display: flex; flex-direction: column; gap: 6px; }
 .stars.big { font-size: 1.25rem; letter-spacing: 1px; }
 .stars.dim { color: #94a3b8; }
+.pd-bars-scroll { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border-color); max-height: 210px; overflow-y: auto; padding-right: 4px; }
+.pd-stars { flex-direction: row; gap: 18px; flex-wrap: wrap; }
