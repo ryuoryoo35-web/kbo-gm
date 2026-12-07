@@ -5130,6 +5130,7 @@ function renderStaffDetailPage() {
   }
   setHtml("staffProfileBox", body);
   setVal("sBasicName", staff.name);
+  setVal("sBasicNumber", staff.number);
   setVal("sBasicNickname", staff.nickname || "");
   setVal("sBasicBirthDate", staff.birthDate || "1978-01-01");
   setVal("sBasicBirthRegion", staff.birthRegion || "서울");
@@ -5146,7 +5147,6 @@ function renderStaffDetailPage() {
   if (advBox) advBox.style.display = state.advancedEditorEnabled ? "block" : "none";
   if (state.advancedEditorEnabled) {
     setVal("sAdvRole", staff.role);
-    setVal("sAdvNumber", staff.number);
     setVal("sAdvSalaryMan", Math.max(3300, Math.round(staff.salaryWon / 10000)));
     setVal("sAdvYears", String(staff.contractYears || 1));
     setVal("sAdvAutoExtend", String(Boolean(staff.autoExtend)));
@@ -5165,8 +5165,15 @@ function saveCoachRatingsEditor() {
 }
 
 function saveStaffBasicEditor() {
-  const { staff } = getActiveStaffRecord();
+  const { staff, parentTeam } = getActiveStaffRecord();
   if (!staff) return;
+  const reqNum = clampJerseyNumber(getVal("sBasicNumber"), staff.number);
+  if (reqNum !== parseInt(staff.number, 10)) {
+    if (ensureTeamRetiredNumbers(parentTeam, parentTeam.id).includes(reqNum)) { notify(`#${reqNum}은(는) 영구결번입니다.`); return; }
+    const dup = teamNumberOwner(parentTeam, reqNum, staff);
+    if (dup) { notify(`#${reqNum}은(는) 이미 ${numberOwnerText(parentTeam, dup)}이(가) 사용 중입니다.`); return; }
+  }
+  staff.number = reqNum;
   const nameVal = getVal("sBasicName").trim();
   if (nameVal) staff.name = nameVal;
   staff.nickname = getVal("sBasicNickname").trim();
@@ -5199,13 +5206,6 @@ function saveStaffAdvancedEditor() {
     ownerObj.staffList.forEach(s => { if (s !== staff && s.role === "감독") s.role = "수석코치"; });
   }
   staff.role = nextRole;
-  const reqNum = clampJerseyNumber(getVal("sAdvNumber"), staff.number);
-  if (reqNum !== parseInt(staff.number, 10)) {
-    if (ensureTeamRetiredNumbers(parentTeam, parentTeam.id).includes(reqNum)) { notify(`#${reqNum}은(는) 영구결번입니다.`); return; }
-    const dup = teamNumberOwner(parentTeam, reqNum, staff);
-    if (dup) { notify(`#${reqNum}은(는) 이미 ${numberOwnerText(parentTeam, dup)}이(가) 사용 중입니다.`); return; }
-  }
-  staff.number = reqNum;
   const salMan = parseInt(getVal("sAdvSalaryMan"), 10);
   staff.salaryWon = Math.round(Math.max(3300, Number.isNaN(salMan) ? 3300 : salMan) / 100) * 1000000;
   staff.contractYears = clampInt(getVal("sAdvYears"), 1, 5, 1);

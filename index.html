@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=5.17.3" />
+  <link rel="stylesheet" href="style.css?v=5.17.4" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -921,6 +921,10 @@
               <input type="text" id="sBasicName" maxlength="16" />
             </div>
             <div class="field">
+              <label for="sBasicNumber">등번호 (0~200)</label>
+              <input type="number" inputmode="numeric" id="sBasicNumber" min="0" max="200" />
+            </div>
+            <div class="field">
               <label for="sBasicNickname">별명</label>
               <input type="text" id="sBasicNickname" maxlength="16" />
             </div>
@@ -986,10 +990,6 @@
                 <option value="스카우트">스카우트</option>
                 <option value="단장">단장 (AI 구단)</option>
               </select>
-            </div>
-            <div class="field">
-              <label for="sAdvNumber">등번호 (0~200)</label>
-              <input type="number" inputmode="numeric" id="sAdvNumber" min="0" max="200" />
             </div>
             <div class="field">
               <label for="sAdvSalaryMan">연봉 (만원 · 최소 3,300)</label>
@@ -1063,6 +1063,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=5.17.3" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=5.17.4" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>
