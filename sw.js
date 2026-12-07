@@ -1,5 +1,5 @@
 // KBO GM 서비스워커 — 파일을 수정해 배포할 때마다 CACHE_VERSION 숫자를 올려 주세요.
-const CACHE_VERSION = "kbo-gm-v5.10.8";
+const CACHE_VERSION = "kbo-gm-v5.10.9";
 const CORE = [
   "./",
   "./index.html",
@@ -45,8 +45,9 @@ self.addEventListener("fetch", event => {
   }
 
   // HTML/JS/CSS/manifest: 네트워크 우선 → 온라인이면 항상 최신, 오프라인이면 캐시
+  // cache: "no-cache" → GitHub Pages의 브라우저 캐시(10분)도 건너뛰고 항상 서버에 새 버전 확인
   event.respondWith(
-    fetch(req).then(res => {
+    fetch(req, { cache: "no-cache" }).then(res => {
       if (res.ok) { const copy = res.clone(); caches.open(CACHE_VERSION).then(c => c.put(req, copy)); }
       return res;
     }).catch(() =>
