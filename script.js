@@ -9502,7 +9502,7 @@ function liveControls(g) {
   } else {
     tactics = [
       btn("liveUserPitch('normal')", "정면 승부 (1구)", true, "is-main"),
-      btn("liveUserPitch('around')", "피해가기 (1구)"),
+      btn("liveUserPitch('around')", "피해가기 (1구)", true, "is-main"),
       btn("liveTactic('IBB')", "고의4구", !(b1 && b2 && b3)),
       btn("liveOpenPicker('PITCH')", "투수 교체", true, livePicker === "PITCH" ? "is-on" : ""),
       g.notice.startsWith("투수 교체") ? btn("liveTactic('KEEP')", "그대로 간다") : ""
