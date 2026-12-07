@@ -966,7 +966,9 @@ function ensureTeamRosterRulesState(team) {
 
   // 외국인 규정 정리 (예전 세이브: 구단당 외국인 7명 생성 + 정리 후에도 국적 때문에 다시 외국인으로 돌아가던 문제)
   if (typeof team.asiaSwapsLeft !== "number") team.asiaSwapsLeft = FOREIGN_RULES.asiaSwaps;
-  const naturalize = p => { p.isForeign = false; p.asiaQuota = false; p.nationality = "대한민국"; if (p.military === "면제" || p.military === "해당 없음") p.military = (p.age || 25) >= 28 ? "군필" : "미필"; };
+  // 귀화 기능 없음: 외국인 한도를 넘는 선수는 국내 선수로 바꾸지 않고 명단에서 내보냄
+  const dropForeign = new Set();
+  const naturalize = p => { dropForeign.add(p.id); };
   const asiaList = team.roster.filter(p => p.asiaQuota);
   asiaList.slice(FOREIGN_RULES.asiaMax).forEach(p => { p.asiaQuota = false; });
   let regs = team.roster.filter(isRegularForeign);
@@ -982,6 +984,7 @@ function ensureTeamRosterRulesState(team) {
       else naturalize(p);
     });
   }
+  if (dropForeign.size) team.roster = team.roster.filter(p => !dropForeign.has(p.id));
 }
 
 function validateForeignQuota(team, candidatePlayer, targetLevel) {
