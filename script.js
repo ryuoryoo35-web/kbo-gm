@@ -2975,7 +2975,7 @@ function renderRoster() {
         <td>#${p.number}</td>
         <td>
           <span class="clickable-name" onclick="openPlayerDetailPage(${team.id}, ${idx}, 'roster')">${esc(p.name)}</span> <span class="sub-info">/ ${handText(p)}</span>
-          <div class="sub-info">${p.age}세 · 현 ${ovr.current2080} <span class="stars">${starGlyphs(ovr.currentStars)}</span> · 잠 ${ovr.potential2080} <span class="stars">${starGlyphs(ovr.potentialStars)}</span></div>
+          <div class="sub-info">${p.age}세 · <span class="stars">${starGlyphs(ovr.currentStars)}</span></div>
         </td>
         <td><span class="${p.level === "1군" ? "tag-1st" : "tag-2nd"}">${p.level}</span></td>
         <td>${p.pos}</td>
