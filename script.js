@@ -3876,8 +3876,8 @@ function populateAllSelects() {
   const colOpts = `<option value="">없음 (고졸)</option>${optionsHtml(schools.colleges.map(c => [c, c]))}`;
   const natOpts = optionsHtml(NATIONALITIES.map(n => [n, n]));
   const regionOpts = optionsHtml(REGIONS.map(r => [r, r]));
-  ["pBasicCollege", "sBasicCollege"].forEach(id => setHtml(id, colOpts));
-  setHtml("pBasicCollege", colOpts + `<option value="해외대 졸">해외대 졸</option>`);
+  ["sBasicCollege"].forEach(id => setHtml(id, colOpts));
+  setHtml("pBasicCollegeList", optionsHtml(["해외대 졸", ...schools.colleges].map(c => [c, c])));
   ["pBasicOrigin", "sBasicOrigin"].forEach(id => setHtml(id, natOpts));
   ["pBasicBirthRegion", "sBasicBirthRegion", "tBasicHomeRegion"].forEach(id => setHtml(id, regionOpts));
   setHtml("pBasicBirthRegion", `<option value="-">- (해외)</option>` + regionOpts);
@@ -3888,6 +3888,14 @@ function syncSchoolSelectsByRegion(regionSelectId, hsSelectId, selectedSchool = 
   const hsEl = byId(hsSelectId);
   if (!regEl || !hsEl) return;
   const schools = ensureLeagueSchools();
+  if (hsEl.tagName === "INPUT") {
+    // 직접 입력 칸: 목록(datalist)만 지역에 맞게 바꾸고, 값은 선수 값 그대로
+    const dl = byId(hsEl.getAttribute("list"));
+    const list = regEl.value === "-" ? ["해외"] : (schools.highSchoolsByRegion[regEl.value] || []);
+    if (dl) dl.innerHTML = optionsHtml(list.map(x => [x, x]));
+    if (selectedSchool != null) hsEl.value = selectedSchool;
+    return;
+  }
   if (regEl.value === "-") { hsEl.innerHTML = optionsHtml([["해외", "해외"]], "해외"); return; }
   const list = schools.highSchoolsByRegion[regEl.value] || schools.highSchoolsByRegion["서울"];
   const options = new Set(list);
@@ -4237,7 +4245,7 @@ function renderPlayerDetailPage() {
   setVal("pBasicBirthDate", p.birthDate || "1998-01-01");
   setVal("pBasicNumber", p.number);
   setVal("pBasicBirthRegion", p.birthRegion || "서울");
-  syncSchoolSelectsByRegion("pBasicBirthRegion", "pBasicHighSchool", p.highSchool);
+  syncSchoolSelectsByRegion("pBasicBirthRegion", "pBasicHighSchool", p.highSchool || "");
   setVal("pBasicCollege", p.college || "");
   setVal("pBasicOrigin", p.nationality || "대한민국");
   setVal("pBasicHeight", p.heightCm || 182);
@@ -4280,8 +4288,8 @@ function savePlayerBasicEditor() {
   p.birthDate = getVal("pBasicBirthDate") || p.birthDate;
   const region = getVal("pBasicBirthRegion", p.birthRegion);
   if (REGIONS.includes(region) || region === "-") p.birthRegion = region;
-  p.highSchool = getVal("pBasicHighSchool") || p.highSchool;
-  p.college = getVal("pBasicCollege", p.college || "") || null;
+  p.highSchool = getVal("pBasicHighSchool").trim() || p.highSchool;
+  p.college = getVal("pBasicCollege", p.college || "").trim() || null;
   p.nationality = getVal("pBasicOrigin", p.nationality) || p.nationality;
   p.isForeign = p.nationality !== "대한민국";
   if (p.isForeign) p.military = "해당 없음";

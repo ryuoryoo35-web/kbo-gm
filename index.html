@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=5.12.1" />
+  <link rel="stylesheet" href="style.css?v=5.12.2" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -695,11 +695,11 @@
             </div>
             <div class="field">
               <label for="pBasicHighSchool">출신 고교</label>
-              <select id="pBasicHighSchool"></select>
+              <input type="text" id="pBasicHighSchool" list="pBasicHighSchoolList" maxlength="24" placeholder="직접 입력 또는 목록에서 선택" /><datalist id="pBasicHighSchoolList"></datalist>
             </div>
             <div class="field">
               <label for="pBasicCollege">출신 대학</label>
-              <select id="pBasicCollege"></select>
+              <input type="text" id="pBasicCollege" list="pBasicCollegeList" maxlength="24" placeholder="비우면 없음 (고졸)" /><datalist id="pBasicCollegeList"></datalist>
             </div>
             <div class="field">
               <label for="pBasicHeight">신장 (cm)</label>
@@ -988,6 +988,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=5.12.1" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=5.12.2" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>
