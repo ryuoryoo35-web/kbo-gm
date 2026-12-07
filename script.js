@@ -3121,10 +3121,14 @@ function renderRoster() {
       return p.level !== "군보류";
     })
     .filter(({ p }) => {
-      if (posFilter === "SP") return p.pos === "SP";
-      if (posFilter === "RP") return p.pos === "RP";
-      if (posFilter === "CP") return p.pos === "CP";
-      if (posFilter === "BATTER") return !isPitcherPos(p.pos);
+      const d = getVal("posDetailFilter", "ALL") || "ALL";
+      if (posFilter === "PITCHER") return isPitcherPos(p.pos) && (d === "ALL" || p.pos === d);
+      if (posFilter === "BATTER") {
+        if (isPitcherPos(p.pos)) return false;
+        if (d === "IF") return ["1B", "2B", "3B", "SS"].includes(p.pos);
+        if (d === "OF") return ["LF", "CF", "RF"].includes(p.pos);
+        return d === "ALL" || p.pos === d;
+      }
       return true;
     })
     .filter(({ p }) => {
@@ -4076,6 +4080,21 @@ function syncSchoolSelectsByRegion(regionSelectId, hsSelectId, selectedSchool = 
   hsEl.innerHTML = optionsHtml([...options].map(s => [s, s]), selectedSchool);
 }
 
+// 로스터 포지션 필터: 투수/야수 → 세부 포지션
+const POS_DETAIL_OPTS = {
+  PITCHER: [["ALL", "전체"], ["SP", "선발투수"], ["RP", "중간계투"], ["CP", "마무리투수"]],
+  BATTER: [["ALL", "전체"], ["C", "포수"], ["1B", "1루수"], ["2B", "2루수"], ["3B", "3루수"], ["SS", "유격수"], ["LF", "좌익수"], ["CF", "중견수"], ["RF", "우익수"], ["DH", "지명타자"], ["IF", "내야수 (1·2·3루·유격)"], ["OF", "외야수 (좌·중·우)"]]
+};
+function onPosGroupChange() {
+  const g = getVal("posFilter", "ALL");
+  const el = byId("posDetailFilter");
+  if (el) {
+    el.style.display = POS_DETAIL_OPTS[g] ? "" : "none";
+    el.innerHTML = POS_DETAIL_OPTS[g] ? optionsHtml(POS_DETAIL_OPTS[g], "ALL") : "";
+  }
+  rosterPage = 1;
+  renderRoster();
+}
 function onTeamSelectChange() {
   rosterPage = 1;
   renderRoster();
