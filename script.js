@@ -8782,13 +8782,39 @@ function liveBunt(g) {
 }
 
 // 도루 (타석 전 이벤트)
+// 견제: 홈에 가장 가까운 주자에게 자동으로. 견제사 · 세이프 · 송구 실책(주자 전원 한 베이스 진루)
+function livePickoff(g) {
+  const bat = liveBatSide(g), fld = liveFieldSide(g);
+  const rec = liveCurRec(fld);
+  const from = g.bases[2] ? 2 : g.bases[1] ? 1 : g.bases[0] ? 0 : -1;
+  if (from < 0) return false;
+  const runner = g.bases[from];
+  const hold = rec.p.hold || 55, spd = runner.p.steal || runner.p.speed || 55;
+  runner.held = (runner.held || 0) + 1; // 견제를 받을수록 리드 폭이 줄어 도루 성공률↓
+  const baseLbl = `${from + 1}루`;
+  const errChance = clampNum(0.03 + (55 - hold) * 0.0006 + (from === 2 ? 0.01 : 0), 0.01, 0.06);
+  const outChance = clampNum((from === 0 ? 0.025 : from === 1 ? 0.018 : 0.01) + (hold - 55) * 0.0012 + (spd - 55) * 0.0006, 0.005, 0.08);
+  const r = Math.random();
+  if (r < errChance) {
+    const [b1, b2, b3] = g.bases;
+    if (b3) liveScore(g, { ...b3, resp: null }, null, false); // 실책 득점은 비자책
+    g.bases = [null, b1, b2];
+    livePush(g, `${esc(rec.p.name)}: ${baseLbl} 견제 송구 실책! 주자 한 베이스씩 진루${b3 ? ` · ${esc(b3.p.name)} 득점` : ""} · ${g.outs}사 ${liveBaseText(g)}`, "is-bad");
+  } else if (r < errChance + outChance) {
+    g.bases[from] = null; g.outs += 1; rec.outs += 1;
+    livePush(g, `${esc(rec.p.name)}: ${baseLbl} 견제사! ${esc(runner.p.name)} 아웃 · ${g.outs}사 ${liveBaseText(g)}`, "is-big");
+  } else {
+    livePush(g, `${esc(rec.p.name)}: ${baseLbl} 견제 · ${esc(runner.p.name)} 세이프`, "is-sub");
+  }
+  return true;
+}
 function liveSteal(g, base, noPitch = false) {
   const bat = liveBatSide(g), fld = liveFieldSide(g);
   const rec = liveCurRec(fld);
   const from = base - 1;
   const runner = g.bases[from];
   if (!runner || g.bases[base]) return false;
-  const chance = clampNum(0.6 + ((runner.p.steal || 55) - 55) * 0.012 - ((rec.p.hold || 55) - 55) * 0.006 - (base === 2 ? 0.08 : 0), 0.25, 0.93);
+  const chance = clampNum(0.6 + ((runner.p.steal || 55) - 55) * 0.012 - ((rec.p.hold || 55) - 55) * 0.006 - (base === 2 ? 0.08 : 0) - Math.min(2, runner.held || 0) * 0.03, 0.25, 0.93);
   if (!noPitch) rec.pitches += 1;
   if (Math.random() < chance) {
     g.bases[base] = runner; g.bases[from] = null;
@@ -9345,6 +9371,10 @@ function liveTactic(kind) {
     rec.pitches += 4 - g.count.b;
     liveResolvePA(g, "ibb");
     livePAEnd(g);
+  } else if (kind === "PICK") {
+    if (liveFieldSide(g) !== user) return;
+    livePickoff(g);
+    if (g.outs >= 3) { if (g.paOn) livePAEnd(g); else liveAfterPlay(g); }
   } else if (kind === "KEEP") {
     const rec = liveCurRec(user);
     rec.declinedAt = rec.pitches;
@@ -9504,6 +9534,7 @@ function liveControls(g) {
       btn("liveUserPitch('normal')", "정면 승부 (1구)", true, "is-main"),
       btn("liveUserPitch('around')", "피해가기 (1구)", true, "is-main"),
       btn("liveTactic('IBB')", "고의4구", !(b1 && b2 && b3)),
+      btn("liveTactic('PICK')", b3 ? "견제 (3루)" : b2 ? "견제 (2루)" : b1 ? "견제 (1루)" : "견제", !!(b1 || b2 || b3)),
       btn("liveOpenPicker('PITCH')", "투수 교체", true, livePicker === "PITCH" ? "is-on" : ""),
       g.notice.startsWith("투수 교체") ? btn("liveTactic('KEEP')", "그대로 간다") : ""
     ];
