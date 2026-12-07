@@ -176,7 +176,20 @@ function getUserTeam() {
 }
 
 function getTeamById(teamId) {
+  if (Number(teamId) === -1 && detailCtx && detailCtx.faView) return detailCtx.faView.team;
   return state.teams.find(t => t.id === Number(teamId)) || state.teams[0];
+}
+// 자유계약·FA·웨이버 선수 조회: 무소속 임시 구단으로 선수 정보 페이지를 띄움 (에디터 없음)
+function faViewEntry(kind, idx) {
+  return kind === "FA" ? (state.freeAgents || [])[idx] : kind === "WAIVER" ? (state.waivers || [])[idx] : (state.freeAgentPool || [])[idx];
+}
+function openFaPlayerPage(kind, idx) {
+  const e = faViewEntry(kind, idx);
+  if (!e || !e.player) return;
+  const ut = getUserTeam();
+  const label = kind === "FA" ? "FA (무소속)" : kind === "WAIVER" ? `웨이버 공시 (원소속 ${getTeamById(e.fromTeamId).name})` : "자유계약 (무소속)";
+  detailCtx.faView = { kind, idx, team: { id: -1, name: label, isUser: false, roster: [e.player], staffList: [], retiredNumbers: [], colors: ut.colors } };
+  openPlayerDetailPage(-1, 0, "market");
 }
 
 // 2026년부터 연장 11회까지 → 무승부. 승률은 KBO 방식대로 무승부 제외 (승 ÷ (승+패))
@@ -4619,7 +4632,7 @@ function renderPlayerProfileHtml(p, team) {
       <div class="pd-hero-name"><span class="pd-num">#${p.number}</span> ${esc(p.name)}${p.nickname ? ` <span class="pd-nick">"${esc(p.nickname)}"</span>` : ""}</div>
       <div class="pd-hero-sub">${posKorean(p)} | ${esc(team.name)} | ${handText(p)} | ${p.age}세 | ${p.heightCm || "-"}cm · ${p.weightKg || "-"}kg | 연봉 ${salaryText(p)}</div>
     </div>
-    <div class="pd-tabs">${[["PROFILE", "프로필"], ["RATINGS", "능력치"], ["STATS", "기록"], ["CONTRACT", "계약"], ["EDITOR", "에디터"]].map(([k, l]) => `<button class="${pdTab === k ? "is-on" : ""}" onclick="setPdTab('${k}')">${l}</button>`).join("")}</div>`;
+    <div class="pd-tabs">${[["PROFILE", "프로필"], ["RATINGS", "능력치"], ["STATS", "기록"], ["CONTRACT", "계약"], ["EDITOR", "에디터"]].filter(([k]) => !(team.id === -1 && k === "EDITOR")).map(([k, l]) => `<button class="${pdTab === k ? "is-on" : ""}" onclick="setPdTab('${k}')">${l}</button>`).join("")}</div>`;
   if (pdTab === "EDITOR") return { header, body: "" };
   const personal = pdKv([
     ["나이", `${p.age}세${p.birthDate ? ` (${esc(p.birthDate)})` : ""}`],
@@ -4712,7 +4725,7 @@ function contractTabHtml(p, team, personal, status) {
     ["잔여 보장 연봉", `${salaryText(p, totalLeft)} (${yrs}년)`]
   ]);
   const act = contractActionInfo(p, team);
-  const actHtml = team.isUser
+  const actHtml = team.isUser || team.id === -1
     ? `<div class="pd-contract-act"><div>${act.text}</div>${act.fn ? `<button class="btn-main" onclick="${act.fn}">${act.label}</button>` : ""}</div>`
     : `<div class="sub-info">다른 구단 소속 선수입니다.</div>`;
   return `<div class="pd-panels">
@@ -4722,11 +4735,18 @@ function contractTabHtml(p, team, personal, status) {
   </div>
   <div class="pd-panels mt-10">
     ${pdPanel("로스터 상태", roster)}
-    ${pdPanel("연봉 협상", actHtml)}
+    ${pdPanel(team.id === -1 ? "계약 협상" : "연봉 협상", actHtml)}
   </div>`;
 }
 // 계약 탭의 [협상하기] 버튼이 어디로 연결될지
 function contractActionInfo(p, team) {
+  if (team.id === -1 && detailCtx.faView) {
+    const { kind, idx } = detailCtx.faView;
+    const e = faViewEntry(kind, idx) || {};
+    if (kind === "WAIVER") return { text: `웨이버 공시 중 · 남은 ${e.daysLeft ?? "-"}일. 클레임하면 현재 연봉을 그대로 넘겨받습니다.`, label: (e.claims || []).includes(getUserTeam().id) ? "클레임 취소" : "클레임", fn: `toggleWaiverClaim(${idx});closeDetailPage()` };
+    const ask = kind === "FA" ? `희망 ${e.askBonusWon ? `계약금 ${formatEokMan(e.askBonusWon)} + ` : ""}연봉 ${formatEokMan(e.askWon)} × ${e.askYears || 1}년` : `희망 연봉 ${salaryText(p, e.askWon)}`;
+    return { text: `${kind === "FA" ? "FA 시장" : "자유계약선수"} · ${ask}`, label: "협상하기", fn: `openNegotiation('${kind}', ${idx})` };
+  }
   if (!team.isUser) return { text: "" };
   const talk = getSalaryTalk(p.id);
   if (talk && isSalActive(talk)) return { text: "올해 연봉 협상 대상입니다.", label: "연봉 협상하기", fn: `openSalaryTalk('${p.id}')` };
@@ -4780,6 +4800,7 @@ function statsTableHtml(rows, pitcher) {
   return `<div class="table-wrap stats-wide"><table><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${cells(r).map(c => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
 function openPlayerDetailPage(teamId, playerIdx, returnTab = "roster") {
+  if (Number(teamId) !== -1) detailCtx.faView = null;
   playerEditorOpen = false;
   pdTab = "PROFILE";
   detailCtx.teamId = Number(teamId);
@@ -5927,7 +5948,7 @@ function setFreeAgentFilter(f) {
   renderMarketTab();
 }
 
-function freeAgentRowHtml(p, extra, button) {
+function freeAgentRowHtml(p, extra, button, openFn = "") {
   const m = getPlayerOvrMetrics(p);
   const tag = p.asiaQuota ? `<span class="fa-tag is-asia">아시아쿼터</span>` : p.isForeign ? `<span class="fa-tag is-foreign">외국인</span>` : "";
   const keys = isPitcherPos(p.pos)
@@ -5935,7 +5956,7 @@ function freeAgentRowHtml(p, extra, button) {
     : `컨택 ${toScale20To80(p.contact)} · 파워 ${toScale20To80(p.power)} · 선구 ${toScale20To80(p.eye)}`;
   return `<div class="fa-row">
     <div class="fa-main">
-      <div><b>${esc(p.name)}</b> ${tag} <span class="sub-info">${p.pos} · ${p.age}세 · ${esc(p.nationality || "")}</span></div>
+      <div>${openFn ? `<b class="clickable-name" role="button" tabindex="0" onclick="${openFn}">${esc(p.name)}</b>` : `<b>${esc(p.name)}</b>`} ${tag} <span class="sub-info">${p.pos} · ${p.age}세 · ${esc(p.nationality || "")}</span></div>
       <div class="sub-info">종합 ${m.current2080} (${m.currentStars}★) · ${keys}</div>
       <div class="sub-info">${extra}</div>
     </div>
@@ -5961,13 +5982,13 @@ function renderFreeAgentMarket() {
     const mine = w.fromTeamId === team.id;
     const claimed = w.claims.includes(team.id);
     const btn = mine ? `<span class="sub-info">내가 방출</span>` : `<button class="btn-sm ${claimed ? "is-on" : ""}" onclick="toggleWaiverClaim(${i})">${claimed ? "클레임 취소" : "클레임"}</button>`;
-    return freeAgentRowHtml(w.player, `원소속 ${esc(getTeamById(w.fromTeamId).name)} · 연봉 ${salaryText(w.player)} 승계 · 남은 ${w.daysLeft}일`, btn);
+    return freeAgentRowHtml(w.player, `원소속 ${esc(getTeamById(w.fromTeamId).name)} · 연봉 ${salaryText(w.player)} 승계 · 남은 ${w.daysLeft}일`, btn, `openFaPlayerPage('WAIVER', ${i})`);
   }).join("") || `<div class="sub-info">웨이버 공시 중인 선수가 없습니다.</div>`;
 
   const filt = { ALL: () => true, P: p => isPitcherPos(p.pos), B: p => !isPitcherPos(p.pos), F: p => p.isForeign };
   const pool = (state.freeAgentPool || []).map((f, i) => ({ f, i })).filter(x => filt[freeAgentFilter](x.f.player))
     .sort((a, b) => getPlayerOvrMetrics(b.f.player).rawCurrentOvr - getPlayerOvrMetrics(a.f.player).rawCurrentOvr);
-  const poolHtml = pool.map(({ f, i }) => freeAgentRowHtml(f.player, `희망 연봉 <b>${formatWon(f.askWon)}</b> · ${typeof f.fromTeamId === "number" ? `${esc(getTeamById(f.fromTeamId).name)}에서 방출 · ` : ""}${esc(f.since || "")}부터`, `<button class="btn-main" onclick="openNegotiation('POOL', ${i})">협상</button>`)).join("")
+  const poolHtml = pool.map(({ f, i }) => freeAgentRowHtml(f.player, `희망 연봉 <b>${formatWon(f.askWon)}</b> · ${typeof f.fromTeamId === "number" ? `${esc(getTeamById(f.fromTeamId).name)}에서 방출 · ` : ""}${esc(f.since || "")}부터`, `<button class="btn-main" onclick="openNegotiation('POOL', ${i})">협상</button>`, `openFaPlayerPage('POOL', ${i})`)).join("")
     || `<div class="sub-info">조건에 맞는 자유계약선수가 없습니다.</div>`;
   const fBtn = (k, label) => `<button class="${freeAgentFilter === k ? "btn-sm" : "btn-sub"}" onclick="setFreeAgentFilter('${k}')">${label}</button>`;
 
@@ -8298,7 +8319,7 @@ function renderFaMarket() {
     const dl = negDeadlineDay(f);
     return freeAgentRowHtml(f.player,
       `FA ${f.grade}등급 · 원소속 ${esc(getTeamById(f.fromTeamId).name)} · 희망 ${f.askBonusWon ? `계약금 ${formatEokMan(f.askBonusWon)} + ` : ""}연봉 ${formatEokMan(f.askWon)} × ${f.askYears}년 · 관심 구단 ${(f.interest || []).length}곳`,
-      lock ? `<span class="sub-info">${lock}</span>` : `<button class="btn-main" onclick="openNegotiation('FA', ${i})">${dl == null ? "협상" : `협상 중 · D-${Math.max(0, dl - calDay())}`}</button>`);
+      lock ? `<span class="sub-info">${lock}</span>` : `<button class="btn-main" onclick="openNegotiation('FA', ${i})">${dl == null ? "협상" : `협상 중 · D-${Math.max(0, dl - calDay())}`}</button>`, `openFaPlayerPage('FA', ${i})`);
   }).join("");
   byId("faMarketBox").innerHTML = `
     ${faCompHtml()}${extensionRequestsHtml()}
