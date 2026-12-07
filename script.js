@@ -9277,6 +9277,16 @@ function liveUserPitch(intent) {
   if (g.over) g.phase = "post";
   renderLiveGame();
 }
+// 강공: 작전 없이 이번 타석이 끝날 때까지 진행
+function liveUserSwingAway() {
+  if (!live || live.over) return;
+  const g = live;
+  g.mode = "pa"; g.notice = ""; livePicker = null;
+  let guard = 0;
+  while (!livePitch(g, "normal") && guard++ < 40) { /* 타석 끝까지 */ }
+  if (g.over) g.phase = "post";
+  renderLiveGame();
+}
 function liveTactic(kind) {
   if (!live || live.over) return;
   const g = live;
@@ -9433,7 +9443,7 @@ function liveControls(g) {
     tactics = [`<div class="lv-deleg-note">${atk ? "공격 작전·주루·대타" : "투수 운용·수비 작전"}은 ${esc(mgr ? mgr.name : "")} 감독이 지휘합니다. 아래 시뮬레이션 버튼으로 진행하세요.</div>`];
   } else if (atk) {
     tactics = [
-      btn("liveUserPitch('normal')", "강공", true, "is-main"),
+      btn("liveUserSwingAway()", "강공 (이번 타석 끝까지)", true, "is-main"),
       btn("liveUserPitch('take')", "공 하나 기다리기"),
       btn("liveUserPitch('bunt')", "희생번트", g.outs < 2 && (b1 || b2)),
       btn("liveUserPitch('buntHit')", "기습번트"),
