@@ -4244,6 +4244,8 @@ function renderPlayerDetailPage() {
   setVal("pBasicNickname", p.nickname || "");
   setVal("pBasicBirthDate", p.birthDate || "1998-01-01");
   setVal("pBasicNumber", p.number);
+  setVal("pBasicThrows", p.throws === "L" ? "L" : "R");
+  setVal("pBasicBats", ["L", "R", "S"].includes(p.bats) ? p.bats : "R");
   setVal("pBasicBirthRegion", p.birthRegion || "서울");
   syncSchoolSelectsByRegion("pBasicBirthRegion", "pBasicHighSchool", p.highSchool || "");
   setVal("pBasicCollege", p.college || "");
@@ -4282,6 +4284,9 @@ function savePlayerBasicEditor() {
     if (dupOwner) { notify(`#${reqNum}은(는) 이미 ${dupOwner.name} 선수가 사용 중입니다.`); return; }
   }
   p.number = reqNum;
+  const thr = getVal("pBasicThrows"), bat = getVal("pBasicBats");
+  if (["L", "R"].includes(thr)) p.throws = thr;
+  if (["L", "R", "S"].includes(bat)) p.bats = bat;
   const nameVal = getVal("pBasicName").trim();
   if (nameVal) p.name = nameVal;
   p.nickname = getVal("pBasicNickname").trim();

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=5.12.2" />
+  <link rel="stylesheet" href="style.css?v=5.12.3" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -678,6 +678,20 @@
               <input type="number" inputmode="numeric" id="pBasicNumber" min="0" max="200" />
             </div>
             <div class="field">
+              <label for="pBasicThrows">투타</label>
+              <div class="hstack">
+                <select id="pBasicThrows" class="flex-1" aria-label="투구손">
+                  <option value="R">우투</option>
+                  <option value="L">좌투</option>
+                </select>
+                <select id="pBasicBats" class="flex-1" aria-label="타석">
+                  <option value="R">우타</option>
+                  <option value="L">좌타</option>
+                  <option value="S">양타</option>
+                </select>
+              </div>
+            </div>
+            <div class="field">
               <label for="pBasicNickname">별명</label>
               <input type="text" id="pBasicNickname" maxlength="16" placeholder="예: 빅보이, 국민타자" />
             </div>
@@ -761,20 +775,6 @@
             <div class="field"><label for="pAdvAge">나이 (age)</label><input type="number" inputmode="numeric" id="pAdvAge" min="18" max="46" /></div>
             <div class="field"><label for="pAdvPotential">잠재력 (potential 20~99)</label><input type="number" inputmode="numeric" id="pAdvPotential" min="20" max="99" /></div>
             <div class="field"><label for="pAdvDurability">부상 내구성 (durability 20~99)</label><input type="number" inputmode="numeric" id="pAdvDurability" min="20" max="99" /></div>
-            <div class="field">
-              <label>투구손 / 타석 (throws / bats)</label>
-              <div class="hstack">
-                <select id="pAdvThrows" class="flex-1" aria-label="투구손">
-                  <option value="R">우투(R)</option>
-                  <option value="L">좌투(L)</option>
-                </select>
-                <select id="pAdvBats" class="flex-1" aria-label="타석">
-                  <option value="R">우타(R)</option>
-                  <option value="L">좌타(L)</option>
-                  <option value="S">스위치(S)</option>
-                </select>
-              </div>
-            </div>
           </div>
 
           <div class="sub-sec-label">투수 능력치 (20~99 · 구속 135~160 · GB/FB -50~50)</div>
@@ -988,6 +988,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=5.12.2" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=5.12.3" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>
