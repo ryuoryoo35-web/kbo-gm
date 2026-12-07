@@ -1378,3 +1378,5 @@ body.start-open { overflow: hidden; }
 .lvg-m { order: -1; }
 @media (min-width: 900px) { .lvg-m { order: 0; } }
 @media (max-width: 899px) { .lv-field { aspect-ratio: 1 / 0.72; } }
+.lv-result { max-height: 168px; overflow-y: auto; margin-bottom: 4px; }
+.lv-log-item.is-pitch { border-left: 3px solid #60a5fa; color: var(--text-main); }

@@ -9442,6 +9442,12 @@ function livePickerHtml(g) {
   }
   return "";
 }
+// 타석 진행 중이면 방금 던진 공을 맨 위에 표시
+function liveLastPitchLine(g) {
+  if (!g.paOn || !g.seq.length) return "";
+  const x = g.seq[g.seq.length - 1];
+  return `<div class="lv-log-item is-pitch">${x.n}구 ${esc(x.type)} ${x.velo}km · <b>${esc(x.res)}</b> · ${g.count.b}볼 ${g.count.s}스트라이크</div>`;
+}
 function liveRenderPlay(g) {
   const picker = livePickerHtml(g);
   return `
@@ -9449,8 +9455,8 @@ function liveRenderPlay(g) {
     <div class="lvg-top">${liveScoreboard(g)}</div>
     <div class="lvg-grid">
       <div class="lvg-l">${livePlayerCards(g)}${liveOffenseTable(g)}</div>
-      <div class="lvg-m">${liveFieldHtml(g)}${g.notice ? `<div class="lv-notice">⚡ ${esc(g.notice)}</div>` : ""}${picker ? `<div class="lv-picker">${picker}</div>` : ""}${liveControls(g)}</div>
-      <div class="lvg-r">${livePitchSeq(g)}<div class="lv-box-title">중계</div><div class="lv-log">${g.log.slice(0, 30).map(x => `<div class="lv-log-item ${x.cls}">${x.text}</div>`).join("")}</div>${liveQuickBox(g, g.away)}${liveQuickBox(g, g.home)}</div>
+      <div class="lvg-m">${liveFieldHtml(g)}<div class="lv-box-title">시뮬레이션 결과</div><div class="lv-log lv-result">${liveLastPitchLine(g)}${g.log.slice(0, 30).map(x => `<div class="lv-log-item ${x.cls}">${x.text}</div>`).join("")}</div>${g.notice ? `<div class="lv-notice">⚡ ${esc(g.notice)}</div>` : ""}${picker ? `<div class="lv-picker">${picker}</div>` : ""}${liveControls(g)}</div>
+      <div class="lvg-r">${livePitchSeq(g)}${liveQuickBox(g, g.away)}${liveQuickBox(g, g.home)}</div>
     </div>`;
 }
 function liveRenderPost(g) {
