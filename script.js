@@ -53,6 +53,7 @@ const DEFAULT_RULES = {
 };
 
 const DEFAULT_OFFICE_SLOTS = [
+  { id: "MAILBOX", title: "메일함", enabled: true },
   { id: "TEAM_SUMMARY", title: "내 구단 핵심 지표", enabled: true },
   { id: "LEAGUE_TRANSACTIONS", title: "최신 리그 뉴스", enabled: true },
   { id: "STANDINGS_PREVIEW", title: "1군 순위 TOP 5", enabled: true },
@@ -1637,6 +1638,7 @@ function migrateSaveState(rawParsed) {
     salaryTalks: Array.isArray(rawParsed.salaryTalks) ? rawParsed.salaryTalks : [],
     draft: rawParsed.draft && Array.isArray(rawParsed.draft.picks) ? rawParsed.draft : null,
     tradeOffers: Array.isArray(rawParsed.tradeOffers) ? rawParsed.tradeOffers : [],
+    mailRead: Array.isArray(rawParsed.mailRead) ? rawParsed.mailRead : [],
     arbHistory: Array.isArray(rawParsed.arbHistory) ? rawParsed.arbHistory : [],
     seasonBests: rawParsed.seasonBests && typeof rawParsed.seasonBests === "object" ? rawParsed.seasonBests : {},
     faComp: Array.isArray(rawParsed.faComp) ? rawParsed.faComp : [],
@@ -3287,6 +3289,81 @@ function renderOfficeCustomizeCheckboxes() {
   `).join("");
 }
 
+/* ==================== 메일함 (오피스) ==================== */
+// 트레이드 제의(수락·협상·거절) · 재계약 요청 · 리그 뉴스를 한곳에서. 읽음 표시는 state.mailRead
+let mailFilter = "ALL";
+function mailReadSet() { if (!Array.isArray(state.mailRead)) state.mailRead = []; return new Set(state.mailRead); }
+function markMailRead(id) {
+  if (!Array.isArray(state.mailRead)) state.mailRead = [];
+  if (!state.mailRead.includes(id)) { state.mailRead.unshift(id); if (state.mailRead.length > 400) state.mailRead.length = 400; saveToStorage(); }
+}
+function markAllMailRead() {
+  mailItems(getUserTeam()).forEach(m => markMailRead(m.id));
+  renderOffice();
+}
+function setMailFilter(f) { mailFilter = f; renderOffice(); }
+function mailItems(user) {
+  const items = [];
+  (state.tradeOffers || []).filter(o => o.expiresDay >= calDay()).forEach(o => {
+    const from = getTeamById(o.fromTeamId);
+    if (!from) return;
+    const want = o.wantIds.map(pid => user.roster.find(p => p.id === pid)).filter(Boolean);
+    const give = o.giveIds.map(pid => from.roster.find(p => p.id === pid)).filter(Boolean);
+    const giveTxt = [...give.map(p => `${p.name}(${p.pos}·${p.age}세·종합 ${getPlayerOvrMetrics(p).current2080})`), ...(o.picks || []).map(k => pickLabel(parsePickKey(k)) + " 지명권"), ...(o.cash ? [`현금 ${formatEokMan(o.cash)}`] : [])].join(", ");
+    items.push({ id: o.id, kind: "TRADE", icon: "📨", title: `${from.name} 트레이드 제의`, body: `요청: ${want.map(p => p.name).join(", ")} → 제안: ${giveTxt || "-"}`, meta: `${Math.max(0, o.expiresDay - calDay())}일 남음`, offer: o, sort: 3e9 });
+  });
+  (state.extensionRequests || []).forEach((e, i) => {
+    const p = e.player || {};
+    items.push({ id: `ext_${p.id || i}`, kind: "CLUB", icon: "✍️", title: `재계약 요청 · ${p.name || ""}`, body: `${p.pos || ""} ${p.age ? p.age + "세" : ""} · 희망 연봉 ${e.askWon ? negMoney(e.askWon, p) : "-"}`, meta: "이적/FA → FA 시장에서 응답", go: "FA", sort: 2e9 });
+  });
+  getSortedChronologicalNews().slice(0, 60).forEach((n, i) => {
+    const club = /트레이드 제의|트레이드 요청|불만|재계약/.test(n.title) && n.title.includes(user.name);
+    items.push({ id: n.id, kind: club ? "CLUB" : "NEWS", icon: club ? "🏢" : "📰", title: `[${n.category}] ${n.title}`, body: "", meta: n.dateLabel, sort: 1e9 - i });
+  });
+  return items;
+}
+function mailboxHtml(user) {
+  const read = mailReadSet();
+  const all = mailItems(user);
+  const cnt = k => all.filter(m => (k === "ALL" || m.kind === k) && !read.has(m.id)).length;
+  const list = all.filter(m => mailFilter === "ALL" || m.kind === mailFilter);
+  const chip = (k, label) => `<button class="mail-chip ${mailFilter === k ? "is-on" : ""}" onclick="setMailFilter('${k}')">${label}${cnt(k) ? ` <b>${cnt(k)}</b>` : ""}</button>`;
+  const row = m => {
+    const unread = !read.has(m.id);
+    let act = "";
+    if (m.kind === "TRADE") act = `<div class="mail-act"><button class="btn-sm" onclick="event.stopPropagation();mailTradeRespond('${m.id}', true)">수락</button><button class="btn-main" onclick="event.stopPropagation();negotiateTradeOffer('${m.id}')">협상</button><button class="btn-sub" onclick="event.stopPropagation();mailTradeRespond('${m.id}', false)">거절</button></div>`;
+    else if (m.go) act = `<div class="mail-act"><button class="btn-sub" onclick="event.stopPropagation();markMailRead('${m.id}');goMarketSub('${m.go}')">바로 가기</button></div>`;
+    return `<div class="mail-item ${unread ? "is-unread" : ""} mail-${m.kind.toLowerCase()}" onclick="markMailRead('${m.id}');this.classList.remove('is-unread')">
+      <div class="mail-line"><span class="mail-ic">${m.icon}</span><span class="mail-title">${esc(m.title)}</span><span class="mail-meta">${esc(m.meta || "")}</span></div>
+      ${m.body ? `<div class="mail-body">${esc(m.body)}</div>` : ""}${act}</div>`;
+  };
+  return `<div class="card office-mail">
+    <div class="section-title mail-head"><span>📬 메일함${cnt("ALL") ? ` <span class="mail-badge">${cnt("ALL")}</span>` : ""}</span><button class="btn-sub" onclick="markAllMailRead()">모두 읽음</button></div>
+    <div class="mail-chips">${chip("ALL", "전체")}${chip("TRADE", "트레이드 제의")}${chip("CLUB", "구단 알림")}${chip("NEWS", "리그 뉴스")}</div>
+    <div class="mail-list">${list.length ? list.map(row).join("") : `<div class="sub-info">메일이 없습니다.</div>`}</div>
+  </div>`;
+}
+function goMarketSub(sub) {
+  switchTab("market", document.querySelector('.tab[data-tab="market"]'));
+  switchMarketSubTab(sub);
+}
+function mailTradeRespond(id, accept) {
+  markMailRead(id);
+  if (accept && !isTradeWindowOpen()) { notify("트레이드 마감이 지났습니다."); return; }
+  respondTradeOffer(id, accept);
+  renderOffice();
+}
+// 받은 제의를 트레이드 화면으로 불러와서 조건을 바꿔 역제안
+function negotiateTradeOffer(id) {
+  const o = (state.tradeOffers || []).find(x => x.id === id);
+  if (!o) return;
+  markMailRead(id);
+  if (!isTradeWindowOpen()) { notify("트레이드 마감이 지났습니다."); return; }
+  tradeCtx = { teamId: o.fromTeamId, mine: o.wantIds.slice(), theirs: o.giveIds.slice(), cash: -(o.cash || 0), picksMine: [], picksTheirs: (o.picks || []).slice(), offerId: o.id };
+  goMarketSub("TRADE");
+  notify(`${getTeamById(o.fromTeamId).name}의 제의를 불러왔습니다. 받을 선수·지명권·현금을 바꿔서 [트레이드 제안]을 누르면 됩니다.\n(먼저 제의한 구단이라 제의 조건보다 조금 더 요구해도 받아줄 수 있습니다. 원하던 선수를 빼면 관심이 사라집니다.)`);
+}
+
 function renderOfficeWidgetsGrid(userTeam) {
   const grid = byId("officeWidgetsGrid");
   if (!grid) return;
@@ -3297,6 +3374,7 @@ function renderOfficeWidgetsGrid(userTeam) {
   }
   grid.innerHTML = enabledSlots.map(slot => {
     let bodyHtml = "";
+    if (slot.id === "MAILBOX") return mailboxHtml(userTeam);
     if (slot.id === "TEAM_SUMMARY") {
       bodyHtml = `<div class="sub-info">연고지: ${esc(userTeam.homeRegion)} · 예산: ${formatWon(userTeam.budgetWon)} · 전력: ${userTeam.rating}</div>`;
     } else if (slot.id === "LEAGUE_TRANSACTIONS") {
@@ -7494,7 +7572,11 @@ function tradeEvaluate(other, mine, theirs) {
   // 상대가 수전노면 연봉을 더 받아 오는 걸 싫어함
   const salDiff = (mine.reduce((a, p) => a + (p.salaryWon || 0), 0) - theirs.reduce((a, p) => a + (p.salaryWon || 0), 0)) / 100000000;
   const spendAdj = other.owner && other.owner.spend === "TIGHT" ? -Math.max(0, salDiff) * 2 : 0;
-  return { get: get + spendAdj, give, ratio: (get + spendAdj) / Math.max(1, give * 1.05) };
+  // AI가 먼저 제의한 트레이드를 협상 중이면, 원하던 선수가 포함돼 있는 동안 관심도만큼 더 쳐줌
+  const offer = tradeCtx.offerId ? (state.tradeOffers || []).find(o => o.id === tradeCtx.offerId) : null;
+  const interest = offer && offer.fromTeamId === other.id && offer.wantIds.every(id => mine.some(p => p.id === id)) ? (offer.interest || 1.3) : 1;
+  const getI = (get + spendAdj) * interest;
+  return { get: getI, give, ratio: getI / Math.max(1, give * 1.05) };
 }
 
 function proposeTrade() {
@@ -7621,6 +7703,10 @@ function executeTrade(a, b, fromA, fromB, extra = null) {
   }
   [a, b].forEach(t => { ensureTeamLineup(t); t.rating = calcTeamRating(t); ensureTeamBoardAndBudget(t); });
   pushLeagueNews("계약", { 팀: `${a.name} ↔ ${b.name}`, 선수: `${fromA.length}:${fromB.length} 트레이드 — ${a.name.split(" ")[1] || a.name} ← ${fromB.map(p => `${p.name}(${p.pos})`).join("·")} / ${b.name.split(" ")[1] || b.name} ← ${fromA.map(p => `${p.name}(${p.pos})`).join("·")}${extraTxt.length ? " · " + extraTxt.join(" · ") : ""}`, 금액: "", 출신지역: "", 출신고: "", 출신대: "" });
+  if (a.isUser || b.isUser) {
+    const moved = new Set([...fromA, ...fromB].map(p => p.id));
+    state.tradeOffers = (state.tradeOffers || []).filter(o => !o.wantIds.some(id => moved.has(id)) && !o.giveIds.some(id => moved.has(id)));
+  }
   if (a.isUser || b.isUser) { tradeCtx = { teamId: tradeCtx.teamId, mine: [], theirs: [], cash: 0, picksMine: [], picksTheirs: [] }; saveNow(); renderAll(); }
 }
 
@@ -7700,7 +7786,9 @@ function generateTradeOffersWeekly() {
     if (got < target) cash = Math.min(2000000000, Math.ceil(((target - got) / 8 * 100000000) / TRADE_CASH_STEP) * TRADE_CASH_STEP);
     if (getBudgetRoomWon(from) < cash) return;
     if (!give.length && !picks.length && !cash) return;
-    state.tradeOffers.push({ id: `to_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, fromTeamId: from.id, wantIds: [p.id], giveIds: give.map(y => y.x.id), cash, picks, expiresDay: calDay() + TRADE_OFFER_DAYS });
+    // interest: 먼저 제의한 구단은 그 선수를 원하므로 협상에서 제의 조건 + 약간(3%)까지는 받아줌
+    const offered = got + (cash / 100000000) * 8;
+    state.tradeOffers.push({ id: `to_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, fromTeamId: from.id, wantIds: [p.id], giveIds: give.map(y => y.x.id), cash, picks, expiresDay: calDay() + TRADE_OFFER_DAYS, interest: Math.max(1, offered / Math.max(1, want)) * 1.05 * 1.03, day: calDay() });
     pushLeagueNews("계약", { 팀: from.name, 선수: `${user.name}에 ${p.name} 트레이드 제의`, 금액: "", 출신지역: "", 출신고: "", 출신대: "" });
   });
 }
@@ -7735,7 +7823,7 @@ function tradeOffersHtml() {
         <div><b>${esc(from.name)}</b> <span class="sub-info">· ${Math.max(0, o.expiresDay - calDay())}일 남음</span></div>
         <div class="sub-info">요청: <b>${want.map(p => `${esc(p.name)}${p.tradeTag === "OTB" ? " [OTB]" : ""}`).join(", ")}</b></div>
         <div class="sub-info">제안: ${giveTxt}</div>
-      </div><div class="ext-act"><button class="btn-main" onclick="respondTradeOffer('${o.id}', true)">수락</button><button class="btn-sub" onclick="respondTradeOffer('${o.id}', false)">거절</button></div></div>`;
+      </div><div class="ext-act"><button class="btn-main" onclick="respondTradeOffer('${o.id}', true)">수락</button><button class="btn-sm" onclick="negotiateTradeOffer('${o.id}')">협상</button><button class="btn-sub" onclick="respondTradeOffer('${o.id}', false)">거절</button></div></div>`;
     }).join("")}</div>`;
 }
 
@@ -7797,6 +7885,7 @@ function renderTradeMarket() {
   byId("tradeMarketBox").innerHTML = `
     <div class="sub-info mb-8">내 팀 총연봉: <strong>${formatWon(s.payrollWon)}</strong> · ${s.tradeMustReducePayroll ? "<span class='res-loss'>2회 연속 초과 제재: 연봉 감소 트레이드만 가능</span>" : "정상 트레이드 가능"} · ${open ? "트레이드 가능 기간" : "<span class='res-loss'>트레이드 마감 (7월 31일 이후 ~ 시즌 종료)</span>"}</div>
     ${tradeOffersHtml()}
+    ${tradeCtx.offerId && other && (state.tradeOffers || []).some(o => o.id === tradeCtx.offerId && o.fromTeamId === other.id) ? `<div class="lv-notice">📨 ${esc(other.name)}이(가) 보낸 제의를 협상 중입니다 · 원하는 선수를 포함하면 조금 더 양보합니다</div>` : ""}
     <div class="sub-info mb-8">내 선수 태그: 📢 OTB(트레이드 블록 · 제의가 자주 옴) ${user.roster.filter(p => p.tradeTag === "OTB").length}명 · 🔒 NFS(판매 불가 · 제의 없음) ${user.roster.filter(p => p.tradeTag === "NFS").length}명 — 상대 구단을 고른 뒤 내 선수 목록의 [태그] 버튼으로 지정</div>
     <select class="trade-team" aria-label="상대 구단" onchange="setTradePartner(this.value)">${teamOpts}</select>
     <div class="sub-info mt-6">외국인·육성·군보류 선수는 제외. 상대는 구단주 목표에 맞춰 선수 가치를 따집니다 (리빌딩은 젊은 선수, KS 우승은 즉시 전력). 언해피 선수는 가치가 15% 깎입니다. 🔒 NFS 선수는 상대 구단이 절대 내주지 않습니다.</div>
