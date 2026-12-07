@@ -1000,7 +1000,7 @@ body.start-open { overflow: hidden; }
 .brand-row > div:first-child { text-align: center; }
 .header-actions {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 6px;
 }
 .header-actions > #simStatusBadge { grid-column: 1 / -1; text-align: center; }
@@ -1131,7 +1131,7 @@ body.start-open { overflow: hidden; }
   html, body { font-size: 13px; }
   .topbar { position: static; padding-top: calc(6px + env(safe-area-inset-top)); padding-bottom: 6px; }
   .brand-row { flex-direction: row !important; flex-wrap: wrap; justify-content: space-between !important; gap: 6px; }
-  .header-actions { grid-template-columns: auto repeat(3, minmax(70px, auto)) !important; }
+  .header-actions { grid-template-columns: auto repeat(4, minmax(64px, auto)) !important; }
   .header-actions > #simStatusBadge { grid-column: auto !important; }
   .user-team-bar { margin-top: 4px; padding: 4px 8px; }
   .tabs { padding: 4px 8px; }

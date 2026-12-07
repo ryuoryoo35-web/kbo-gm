@@ -1586,6 +1586,10 @@ function saveNow() {
   }
 }
 
+// 상단 [저장] 버튼: 기다리지 않고 바로 저장
+function quickSaveNow() {
+  Promise.resolve(saveNow()).then(ok => notify(ok === false ? "저장에 실패했습니다. 설정에서 세이브 파일로 백업해 주세요." : `저장했습니다. (${state.seasonYear} 시즌 · ${state.gamesPlayed || 0}경기)`));
+}
 function flushPendingSave() {
   if (saveTimer) saveNow();
 }
