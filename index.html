@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=5.11.5" />
+  <link rel="stylesheet" href="style.css?v=5.12.0" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -671,6 +671,10 @@
               <input type="text" id="pBasicName" maxlength="16" />
             </div>
             <div class="field">
+              <label for="pBasicNumber">등번호 (0~200)</label>
+              <input type="number" inputmode="numeric" id="pBasicNumber" min="0" max="200" />
+            </div>
+            <div class="field">
               <label for="pBasicNickname">별명</label>
               <input type="text" id="pBasicNickname" maxlength="16" placeholder="예: 빅보이, 국민타자" />
             </div>
@@ -702,9 +706,9 @@
               <label for="pBasicWeight">체중 (kg)</label>
               <input type="number" inputmode="numeric" id="pBasicWeight" min="55" max="145" />
             </div>
-            <div class="field">
-              <label for="pBasicPrefTask">선호 보직 / 역할</label>
-              <input type="text" id="pBasicPrefTask" maxlength="20" />
+            <div class="field" id="pBasicPrefTaskField">
+              <label for="pBasicPrefTask">선호 보직</label>
+              <select id="pBasicPrefTask"><option value="선발투수">선발투수</option><option value="중간계투">중간계투</option><option value="마무리투수">마무리투수</option></select>
             </div>
             <div class="field">
               <label for="pBasicStartYear">프로 입단 연도 (경력 자동 계산)</label>
@@ -718,10 +722,6 @@
         <div id="playerAdvancedEditorBox" class="edit-box mt-12" style="display:none;">
           <div class="edit-box-title">심화 에디터 (공통 · 투수 · 야수 능력치 20~99 & 구종/수비숙련)</div>
           <div class="grid-2">
-            <div class="field">
-              <label for="pAdvNumber">등번호 (0~200)</label>
-              <input type="number" inputmode="numeric" id="pAdvNumber" min="0" max="200" />
-            </div>
             <div class="field">
               <label for="pAdvPos">포지션</label>
               <select id="pAdvPos">
@@ -985,6 +985,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=5.11.5" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=5.12.0" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>

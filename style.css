@@ -1248,3 +1248,7 @@ body.start-open { overflow: hidden; }
 .stars.dim { color: #94a3b8; }
 .pd-bars-scroll { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border-color); max-height: 210px; overflow-y: auto; padding-right: 4px; }
 .pd-stars { flex-direction: row; gap: 18px; flex-wrap: wrap; }
+/* 선수 시즌별 기록: 칸이 많아 가로 스크롤 */
+.stats-wide table { white-space: nowrap; }
+.stats-wide th, .stats-wide td { padding-left: 7px; padding-right: 7px; }
+.stats-wide td:first-child, .stats-wide th:first-child { position: sticky; left: 0; background: var(--panel, #151c2c); z-index: 1; }
