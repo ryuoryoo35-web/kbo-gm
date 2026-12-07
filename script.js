@@ -3367,14 +3367,15 @@ function negotiateTradeOffer(id) {
 function renderOfficeWidgetsGrid(userTeam) {
   const grid = byId("officeWidgetsGrid");
   if (!grid) return;
-  const enabledSlots = state.officeSlots.filter(s => s.enabled);
+  const mailOn = state.officeSlots.some(s => s.id === "MAILBOX" && s.enabled);
+  setHtml("officeMailBox", mailOn ? mailboxHtml(userTeam) : "");
+  const enabledSlots = state.officeSlots.filter(s => s.enabled && s.id !== "MAILBOX");
   if (enabledSlots.length === 0) {
     grid.innerHTML = `<div class="card sub-info">활성화된 위젯이 없습니다. [위젯 편집]에서 선택해 주세요.</div>`;
     return;
   }
   grid.innerHTML = enabledSlots.map(slot => {
     let bodyHtml = "";
-    if (slot.id === "MAILBOX") return mailboxHtml(userTeam);
     if (slot.id === "TEAM_SUMMARY") {
       bodyHtml = `<div class="sub-info">연고지: ${esc(userTeam.homeRegion)} · 예산: ${formatWon(userTeam.budgetWon)} · 전력: ${userTeam.rating}</div>`;
     } else if (slot.id === "LEAGUE_TRANSACTIONS") {
@@ -10657,7 +10658,7 @@ function renderHomeSummary(userTeam) {
   const defTxt = deficitStatusHtml(userTeam);
   if (defTxt) alerts.unshift(defTxt);
   const offersN = (state.tradeOffers || []).filter(o => o.expiresDay >= calDay()).length;
-  if (offersN) alerts.unshift(`📨 트레이드 제의 ${offersN}건 — 이적/FA → 트레이드에서 확인`);
+  if (offersN) alerts.unshift(`📨 트레이드 제의 ${offersN}건 — 아래 메일함에서 수락·협상·거절`);
   const extReq = (state.extensionRequests || []).length;
   if (extReq) alerts.unshift(`✍️ 재계약 요청 ${extReq}건 — 이적/FA → FA 시장에서 응답하세요`);
 
