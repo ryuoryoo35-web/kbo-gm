@@ -1,0 +1,986 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>KBO GM</title>
+  <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="style.css" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="KBO GM" />
+  <script>
+    // script.js가 안 불러와지거나 오류로 멈추면 화면 위에 이유를 표시 (휴대폰에서는 콘솔을 보기 어려워서)
+    (function () {
+      function showLoadError(msg) {
+        var box = document.getElementById("loadErrorBanner");
+        if (!box) {
+          box = document.createElement("div");
+          box.id = "loadErrorBanner";
+          box.className = "load-error-banner";
+          (document.body || document.documentElement).prepend(box);
+        }
+        box.textContent = "⚠️ " + msg;
+      }
+      window.__showLoadError = showLoadError;
+      window.addEventListener("error", function (e) {
+        if (e && e.filename && /script\.js/.test(e.filename)) {
+          showLoadError("script.js " + e.lineno + "번째 줄 오류: " + e.message + " — 이 문구를 그대로 알려 주세요.");
+        }
+      });
+      window.addEventListener("load", function () {
+        if (!window.__KBO_SCRIPT_READY__ && !document.getElementById("loadErrorBanner")) {
+          showLoadError("script.js를 불러오지 못했습니다. index.html과 같은 폴더에 script.js 파일이 있는지, 파일 이름이 정확한지 확인해 주세요.");
+        }
+      });
+    })();
+  </script>
+</head>
+<body>
+  <!-- 시작 화면: 타이틀 → (새 게임이면) 구단 선택 -->
+  <div id="startScreen" class="start-screen">
+    <div class="start-inner" id="startTitlePane">
+      <img class="start-logo" src="icons/icon-192.png" alt="" width="96" height="96" />
+      <h1 class="start-title">KBO GM</h1>
+      <p class="start-sub">10개 구단 중 하나를 맡아 시즌을 운영하세요</p>
+      <div id="startContinueBox"></div>
+      <div class="start-actions">
+        <button class="btn-main btn-block" id="btnStartContinue" onclick="continueGame()">이어하기</button>
+        <button class="btn-sub btn-block" onclick="openTeamPicker()">새 게임</button>
+        <button class="btn-sub btn-block" onclick="pickSaveFile()">파일에서 불러오기</button>
+        <button class="btn-sub btn-block" onclick="pickRosterFile()">로스터 파일로 새 게임 (.csv)</button>
+        <button class="start-link" onclick="downloadRosterTemplate()">로스터 양식 받기</button>
+      </div>
+    </div>
+    <div class="start-inner" id="startTeamPane" style="display:none;">
+      <div class="start-pick-head">
+        <button class="btn-sm" onclick="closeTeamPicker()">← 뒤로</button>
+        <span class="start-pick-title">맡을 구단을 고르세요</span>
+      </div>
+      <div id="teamPickGrid" class="team-pick-grid"></div>
+      <div class="start-pick-foot">
+        <button class="btn-main btn-block" id="btnConfirmTeam" onclick="confirmTeamPick()" disabled>구단을 선택하세요</button>
+      </div>
+    </div>
+  </div>
+  <!-- 직접 지휘 경기 화면 -->
+  <div id="liveGameScreen" class="live-screen" style="display:none;">
+    <div class="live-inner" id="liveGameBody"></div>
+  </div>
+  <input type="file" id="rosterFileInput" accept=".csv,text/csv,.txt,.tsv" style="display:none;" onchange="onRosterFileSelected(this)" />
+  <input type="file" id="saveFileInput" accept=".json,application/json" style="display:none;" onchange="onSaveFileSelected(this)" />
+  <div id="swUpdateBar" class="sw-update-bar" style="display:none;">
+    새 버전이 있습니다. <button class="btn-sm" onclick="location.reload()">새로고침</button>
+  </div>
+
+  <div class="app">
+    <!-- 상단 헤더 & 진행 컨트롤 -->
+    <header class="topbar">
+      <div class="brand-row">
+        <div>
+          <span class="title" id="appTitle">⚾ KBO GM</span>
+          <span class="season-badge" id="seasonBadge">2026 시즌</span>
+        </div>
+        <div class="header-actions">
+          <span id="simStatusBadge" class="sub-info">0 / 144경기 · 04-01</span>
+          <button class="btn-main" id="btnNextDay" onclick="simDays(1)">플레이 볼!</button>
+          <button class="btn-sub" id="btnNextWeek" onclick="simDays(7)">+7일</button>
+          <button class="btn-sub" id="btnSimSeason" onclick="simRestOfSeason()">시즌 완주</button>
+        </div>
+      </div>
+
+      <!-- 다일 진행 시 모바일 UI 멈춤 방지 진행 바 -->
+      <div id="simProgressWrap" class="sim-progress" style="display:none;">
+        <div class="sim-progress-head">
+          <span id="simProgressLabel">시뮬레이션 진행 중...</span>
+          <span id="simProgressPct">0%</span>
+        </div>
+        <div class="sim-progress-track">
+          <div id="simProgressBar" class="sim-progress-bar" style="width:0%;"></div>
+        </div>
+      </div>
+
+      <!-- 사용자 팀 요약 바 -->
+      <div class="user-team-bar" id="userTeamBar"></div>
+    </header>
+
+    <!-- 네비게이션 탭 -->
+    <nav class="tabs" id="mainNavTabs">
+      <button class="tab active" data-tab="office" onclick="switchTab('office', this)">오피스</button>
+      <button class="tab" data-tab="standings" onclick="switchTab('standings', this)">순위표</button>
+      <button class="tab" data-tab="roster" onclick="switchTab('roster', this)">로스터</button>
+      <button class="tab" data-tab="lineup" onclick="switchTab('lineup', this)">라인업</button>
+      <button class="tab" data-tab="market" onclick="switchTab('market', this)">이적/FA</button>
+      <button class="tab" data-tab="draft" onclick="switchTab('draft', this)">드래프트</button>
+      <button class="tab" data-tab="records" onclick="switchTab('records', this)">기록실</button>
+      <button class="tab" data-tab="logs" onclick="switchTab('logs', this)">뉴스</button>
+      <button class="tab" data-tab="settings" onclick="switchTab('settings', this)">설정</button>
+    </nav>
+
+    <!-- 1. 오피스 탭 -->
+    <section id="view-office" class="view active">
+      <div class="office-toolbar">
+        <div class="sub-info" id="officeHeaderText">구단주 · 이사회 · 팬/관중 · 병역 · 뉴스 위젯</div>
+        <button class="btn-sm" onclick="toggleOfficeCustomize()">위젯 편집</button>
+      </div>
+
+      <!-- 위젯 선택 체크박스 패널 -->
+      <div id="officeCustomizePanel" class="edit-box mb-10" style="display:none;">
+        <div class="edit-box-title">오피스 화면에 표시할 위젯 선택</div>
+        <div id="officeWidgetCheckboxes" class="widget-check-grid"></div>
+      </div>
+
+      <!-- 오늘 요약 (순위·성적·최근 경기·바로가기) -->
+      <div class="card home-summary" id="homeSummaryBox"></div>
+
+      <!-- 구단주 신뢰도 & 시즌 목표 3개 -->
+      <div class="card" id="ownerSectionBox"></div>
+
+      <!-- 이사회 & 샐러리캡 제재 상태 -->
+      <div class="card" id="boardSectionBox"></div>
+
+      <!-- 팬 관심도 & 평균 관중 & 월별 추이 그래프 -->
+      <div class="card" id="fanSectionBox"></div>
+
+      <!-- 병역 현황 (미필 / 입대 예정 / 상무·현역 복무 및 복귀 예정일) -->
+      <div class="card" id="militarySectionBox"></div>
+
+      <!-- 오피스 위젯 컨테이너 -->
+      <div id="officeWidgetsGrid" class="office-grid"></div>
+    </section>
+
+    <!-- 2. 순위표 탭 -->
+    <section id="view-standings" class="view">
+      <div id="postseasonBox" class="card" style="display:none;"></div>
+      <div class="card">
+        <div class="section-title">1군 정규시즌 순위 (144경기 · 구단명 클릭 시 정보)</div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>순위</th>
+                <th>구단</th>
+                <th>경기</th>
+                <th>승</th>
+                <th>무</th>
+                <th>패</th>
+                <th>승률</th>
+                <th>승차</th>
+                <th>전력</th>
+              </tr>
+            </thead>
+            <tbody id="standingsBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-title">2군 퓨처스리그 순위<span id="secondLeagueCodeRange" hidden></span></div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>순위</th>
+                <th>2군 구단</th>
+                <th>연결 1군</th>
+                <th>경기</th>
+                <th>승</th>
+                <th>패</th>
+                <th>승률</th>
+              </tr>
+            </thead>
+            <tbody id="secondStandingsBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-title">우리 팀 최근 경기 결과</div>
+        <div id="userRecentGames" class="recent-list"></div>
+      </div>
+    </section>
+
+    <!-- 3. 로스터 탭 -->
+    <section id="view-roster" class="view">
+      <div class="card">
+        <div class="filter-row">
+          <select id="teamSelect" aria-label="구단 선택" onchange="onTeamSelectChange()"></select>
+          <select id="squadFilter" aria-label="소속군 필터" onchange="renderRoster()">
+            <option value="ALL">전체 (보류선수)</option>
+            <option value="1군">1군</option>
+            <option value="2군">2군</option>
+            <option value="IL">IL (부상자명단)</option>
+            <option value="MILITARY">군보류 (상무/현역)</option>
+          </select>
+          <select id="posFilter" aria-label="포지션 필터" onchange="renderRoster()">
+            <option value="ALL">전체 포지션</option>
+            <option value="SP">선발(SP)</option>
+            <option value="RP">중간(RP)</option>
+            <option value="CP">마무리(CP)</option>
+            <option value="BATTER">야수 전체</option>
+          </select>
+          <input type="search" id="schoolSearchInput" class="flex-1" placeholder="출신 지역·학교 검색" aria-label="출신 지역·학교 검색" autocomplete="off" oninput="onRosterSearchInput()" />
+        </div>
+        <div class="sub-info mb-6" id="rosterSquadCounts"></div>
+
+        <!-- 로스터 50명 단위 페이지네이션 -->
+        <div class="filter-row row-between mb-6">
+          <span class="sub-info" id="rosterPageInfo">1 / 1 페이지</span>
+          <div class="hstack">
+            <button class="btn-xs" onclick="changeRosterPage(-1)">◀ 이전 50명</button>
+            <button class="btn-xs" onclick="changeRosterPage(1)">다음 50명 ▶</button>
+          </div>
+        </div>
+
+        <div class="swipe-hint">← 표를 옆으로 밀어서 더 보기 →</div>
+        <div class="table-wrap swipe-table">
+          <table>
+            <thead>
+              <tr>
+                <th>등번호</th>
+                <th>이름 / 나이 / 20-80·별점</th>
+                <th>소속군</th>
+                <th>포지션</th>
+                <th>폼</th>
+                <th>체격/국적</th>
+                <th>연봉</th>
+                <th>핵심능력(20-80)</th>
+                <th>관리</th>
+              </tr>
+            </thead>
+            <tbody id="rosterBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. 라인업 탭 (1군/2군 × 투수/야수 분리 구성) -->
+    <section id="view-lineup" class="view">
+      <div class="card">
+        <div class="filter-row">
+          <select id="lineupTeamSelect" aria-label="구단 선택" onchange="onLineupTeamChange()"></select>
+          <select id="lineupSquadLevelSelect" aria-label="1군/2군 선택" onchange="renderLineup()">
+            <option value="1군">1군 라인업</option>
+            <option value="2군">2군 라인업</option>
+          </select>
+          <button class="btn-sm" onclick="autoFillBestLineup()">AI 자동 추천</button>
+        </div>
+
+        <!-- 투수진 / 야수진 서브 탭 -->
+        <div class="filter-row mt-6" data-subtab-group="lineup">
+          <button class="btn-sm" id="btnSubLineupPitcher" data-subtab="PITCHER" onclick="switchLineupSubTab('PITCHER')">투수진 관리</button>
+          <button class="btn-sub" id="btnSubLineupBatter" data-subtab="BATTER" onclick="switchLineupSubTab('BATTER')">야수진 라인업</button>
+        </div>
+      </div>
+
+      <!-- 투수진 패널 (선발 3~6선발 / 마무리·셋업 분리 / 중간계투 역할 / 최근 3일 등판·투구수) -->
+      <div id="lineupPitcherPanel">
+        <div class="card">
+          <div class="filter-row row-between">
+            <div class="section-title m-0">선발 로테이션 (최대 6선발)</div>
+            <div class="hstack">
+              <label for="rotationSizeSelect" class="sub-info">운용 선발 수:</label>
+              <select id="rotationSizeSelect" onchange="updateRotationSize(this.value)">
+                <option value="3">3선발</option>
+                <option value="4">4선발</option>
+                <option value="5" selected>5선발</option>
+                <option value="6">6선발</option>
+              </select>
+            </div>
+          </div>
+          <div id="rotationList"></div>
+        </div>
+
+        <div class="card">
+          <div class="section-title">필승 불펜 (마무리 · 셋업)</div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="closerSelect">마무리 투수 (CP)</label>
+              <select id="closerSelect" onchange="updateCloser(this.value)"></select>
+            </div>
+            <div class="field">
+              <label for="setupSelect">셋업 투수 (SU)</label>
+              <select id="setupSelect" onchange="updateSetupPitcher(this.value)"></select>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-title">중간계투진 역할 & 최근 3일 등판/투구수</div>
+          <div class="sub-info mb-6">3일 연속 등판 금지 · 2연투 후 휴식 권장(위반 시 피로 2배)</div>
+          <div id="bullpenRoleList"></div>
+        </div>
+      </div>
+
+      <!-- 야수진 패널 (대 우완 / 대 좌완 2원화 라인업 + 복사/붙여넣기 + 1~9번 타순·중복 불가 포지션) -->
+      <div id="lineupBatterPanel" style="display:none;">
+        <div class="card">
+          <div class="filter-row row-between">
+            <div class="hstack" data-subtab-group="batterSplit">
+              <button class="btn-sm" id="btnVsRhpLineup" data-subtab="RHP" onclick="switchBatterSplit('RHP')">대 우완(RHP)</button>
+              <button class="btn-sub" id="btnVsLhpLineup" data-subtab="LHP" onclick="switchBatterSplit('LHP')">대 좌완(LHP)</button>
+            </div>
+            <div class="hstack">
+              <button class="btn-xs" onclick="copyCurrentBatterLineup()">라인업 복사</button>
+              <button class="btn-xs" onclick="pasteCurrentBatterLineup()">붙여넣기</button>
+            </div>
+          </div>
+          <div class="sub-info my-6" id="batterLineupSplitHint">
+            1~9번 타순 기준 · 동일 선수 및 수비 위치(C/1B/2B/3B/SS/LF/CF/RF/DH) 중복 불가
+          </div>
+          <div id="batterLineupList"></div>
+        </div>
+
+        <div class="card" id="restOverrideCard">
+          <div class="section-title">1군 엔트리 휴식 선수 2명 (<span id="restCardLimitText">28인 등록 → 26인 출장</span>)</div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="restPlayer1Select">휴식 선수 1</label>
+              <select id="restPlayer1Select" onchange="updateManualRestPlayers()"></select>
+            </div>
+            <div class="field">
+              <label for="restPlayer2Select">휴식 선수 2</label>
+              <select id="restPlayer2Select" onchange="updateManualRestPlayers()"></select>
+            </div>
+          </div>
+          <button class="btn-xs mt-6" onclick="resetAutoRestPlayers()">자동 휴식 배정으로 복귀</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. 이적 / FA / 연봉조정 / 웨이버 / 코치 탭 -->
+    <section id="view-market" class="view">
+      <div class="card">
+        <div class="filter-row" data-subtab-group="market">
+          <button class="btn-sm" data-subtab="FA" onclick="switchMarketSubTab('FA')">FA 시장</button>
+          <button class="btn-sub" data-subtab="SALARY" onclick="switchMarketSubTab('SALARY')">연봉 협상</button>
+          <button class="btn-sub" data-subtab="WAIVER" onclick="switchMarketSubTab('WAIVER')">자유계약선수</button>
+          <button class="btn-sub" data-subtab="TRADE" onclick="switchMarketSubTab('TRADE')">트레이드</button>
+          <button class="btn-sub" data-subtab="ARB_POST" onclick="switchMarketSubTab('ARB_POST')">연봉조정</button>
+          <button class="btn-sub" data-subtab="COACH" onclick="switchMarketSubTab('COACH')">코치 고용</button>
+        </div>
+      </div>
+
+      <!-- FA 시장 -->
+      <div id="marketPanel_FA" class="card">
+        <div class="section-title">FA 시장 (하루 3회 제안 · 3일 안에 합의 · 구단 명성 반영)</div>
+        <div id="faMarketBox"></div>
+      </div>
+
+      <!-- 연봉 협상 -->
+      <div id="marketPanel_SALARY" class="card" style="display:none;">
+        <div class="section-title">연봉 협상 (재계약 · 하루 3회 제안 · 마감 1월 31일)</div>
+        <div id="salaryTalkBox"></div>
+      </div>
+
+      <!-- 웨이버 / 자유계약 -->
+      <div id="marketPanel_WAIVER" class="card" style="display:none;">
+        <div class="section-title">자유계약선수 · 웨이버 · 방출</div>
+        <div id="waiverMarketBox"></div>
+      </div>
+
+      <!-- 트레이드 -->
+      <div id="marketPanel_TRADE" class="card" style="display:none;">
+        <div class="section-title">구단 간 트레이드 (최대 3:3 · 마감 7월 31일 · 하루 3회 제안)</div>
+        <div id="tradeMarketBox"></div>
+      </div>
+
+      <!-- 연봉조정 -->
+      <div id="marketPanel_ARB_POST" class="card" style="display:none;">
+        <div class="section-title">비FA 연봉조정 (신청 1월 10일 · 조정위원회 1월 20일)</div>
+        <div id="arbPostMarketBox"></div>
+      </div>
+
+      <!-- 코치 고용 (타격/투수/수비코치 각 1명 + 은퇴 코치 후보 풀) -->
+      <div id="marketPanel_COACH" class="card" style="display:none;">
+        <div class="section-title">코치진 고용 (타격·투수·수비코치 각 1명 · 분야별 성장 ±15% 영향)</div>
+        <div id="coachMarketBox"></div>
+      </div>
+    </section>
+
+    <!-- 6. 드래프트 & 오프시즌 캠프/상무 탭 -->
+    <section id="view-draft" class="view">
+      <div class="card">
+        <div class="filter-row" data-subtab-group="draft">
+          <button class="btn-sm" data-subtab="ROOKIE" onclick="switchDraftSubTab('ROOKIE')">신인 드래프트 (11R)</button>
+          <button class="btn-sub" data-subtab="SECOND_DRAFT" onclick="switchDraftSubTab('SECOND_DRAFT')">2차 드래프트 (3R)</button>
+          <button class="btn-sub" data-subtab="CAMP_MIL" onclick="switchDraftSubTab('CAMP_MIL')">스프링캠프 / 상무 지원</button>
+          <button class="btn-sub" data-subtab="TRYOUT" onclick="switchDraftSubTab('TRYOUT')">육성선수</button>
+        </div>
+      </div>
+
+      <!-- 신인 드래프트 -->
+      <div id="draftPanel_ROOKIE" class="card">
+        <div class="filter-row row-between">
+          <div class="section-title m-0">신인 드래프트 (스카우팅 오차 반영)</div>
+          <div class="hstack">
+            <select id="rookieSortSelect" aria-label="정렬 기준" onchange="renderDraftTab()">
+              <option value="POT">잠재력순</option>
+              <option value="CUR">현재능력순</option>
+              <option value="POS">포지션순</option>
+            </select>
+            <button class="btn-sm" onclick="autoPickRookieDraft()">자동 지명</button>
+          </div>
+        </div>
+        <div id="rookieDraftStatus" class="sub-info my-6"></div>
+        <div id="rookieDraftList"></div>
+      </div>
+
+      <!-- 2차 드래프트 (35인 보호명단 + 3라운드 지명/포기) -->
+      <div id="draftPanel_SECOND_DRAFT" class="card" style="display:none;">
+        <div class="section-title">2차 드래프트 (35인 보호선수 작성 · 3라운드 지명/포기)</div>
+        <div id="secondDraftBox"></div>
+      </div>
+
+      <!-- 스프링캠프 & 상무 지원 -->
+      <div id="draftPanel_CAMP_MIL" class="card" style="display:none;">
+        <div class="section-title">스프링캠프 훈련 방향 & 국군체육부대(상무) 지원</div>
+        <div id="campMilitaryBox"></div>
+      </div>
+      <!-- 육성선수 입단 테스트 -->
+      <div id="draftPanel_TRYOUT" class="card" style="display:none;">
+        <div class="section-title">육성선수 입단 테스트</div>
+        <div id="tryoutBox"></div>
+      </div>
+    </section>
+
+    <!-- 7. 기록실 & 시상식 & 명예의 전당 탭 -->
+    <section id="view-records" class="view">
+      <div class="card">
+        <div class="filter-row" data-subtab-group="records">
+          <button class="btn-sm" data-subtab="AWARDS" onclick="switchRecordsSubTab('AWARDS')">시즌 시상식</button>
+          <button class="btn-sub" data-subtab="CAREER_TOP20" onclick="switchRecordsSubTab('CAREER_TOP20')">통산 TOP 20</button>
+          <button class="btn-sub" data-subtab="SEASON_TOP10" onclick="switchRecordsSubTab('SEASON_TOP10')">단일 시즌 TOP 10</button>
+          <button class="btn-sub" data-subtab="HOF" onclick="switchRecordsSubTab('HOF')">명예의 전당 / 은퇴</button>
+        </div>
+      </div>
+      <div class="card" id="recordsContentBox"></div>
+    </section>
+
+    <!-- 8. 뉴스 & 경기 로그 탭 -->
+    <section id="view-logs" class="view">
+      <div class="card">
+                <div id="logBox" class="log-box"></div>
+      </div>
+    </section>
+
+    <!-- 9. 설정 탭 -->
+    <section id="view-settings" class="view">
+      <!-- 구단 테마 & 라이벌 지정 & 구장/스카우트 설정 -->
+      <div class="card">
+        <div class="section-title">구단 테마 · 라이벌 · 스카우팅 설정</div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="themeTeamSelect">화면 색상 테마 기준 구단</label>
+            <select id="themeTeamSelect" onchange="onThemeTeamChange()"></select>
+          </div>
+          <div class="field">
+            <label for="teamScoutRatingInput">우리 팀 스카우트 역량 (20~99)</label>
+            <input type="number" inputmode="numeric" id="teamScoutRatingInput" min="20" max="99" onchange="updateTeamScoutRating(this.value)" />
+          </div>
+        </div>
+        <div class="grid-2 mt-6">
+          <div class="field">
+            <label for="rivalTeam1Select">라이벌 구단 1</label>
+            <select id="rivalTeam1Select" onchange="updateTeamRivals()"></select>
+          </div>
+          <div class="field">
+            <label for="rivalTeam2Select">라이벌 구단 2 (선택)</label>
+            <select id="rivalTeam2Select" onchange="updateTeamRivals()"></select>
+          </div>
+        </div>
+        <div class="field mt-6">
+          <label for="fontFamilySelect">화면 글꼴</label>
+          <select id="fontFamilySelect" onchange="onFontFamilyChange(this.value)">
+            <option value="hyosung">HS 효성 (기본)</option>
+            <option value="system">시스템 기본 글꼴</option>
+          </select>
+        </div>
+        <div class="field mt-6">
+          <label for="simTitleInput">게임 제목 (내 구단을 맡았을 때 상단에 표시 · 비우면 기본값)</label>
+          <input type="text" id="simTitleInput" maxlength="30" placeholder="예: 서울 히어로즈 시뮬레이터" onchange="onSimTitleChange(this.value)" />
+        </div>
+      </div>
+
+      <!-- 1군 ↔ 2군 코드 매핑 설정 (코드 범위는 script.js가 채움) -->
+      <div class="card">
+        <div class="section-title">리그 세팅: 1군 · 2군 팀 코드 연결</div>
+        <div class="sub-info mb-6">1군과 2군 구단 연결을 확인·변경합니다.<span id="firstLeagueCodeRange" hidden></span><span id="secondLeagueCodeRange2" hidden></span></div>
+        <div id="farmLinksBox"></div>
+      </div>
+
+      <!-- 심화 에디터 스위치 -->
+      <div class="card">
+        <div class="section-title">심화 에디터 모드 (구단 · 선수 · 코치 능력치)</div>
+        <div class="toggle-row">
+          <span class="sub-info" id="advEditorDesc">OFF: 이름·별명·생년월일·출신·체격 등 기본 정보만 편집 가능</span>
+          <button class="btn-sm" id="btnToggleAdvEditor" onclick="toggleAdvancedEditor()">심화 에디터: OFF</button>
+        </div>
+      </div>
+
+      <!-- 리그 규칙 (샐러리캡 & 이사회 경질 기준) -->
+      <div class="card">
+        <div class="section-title">리그 규칙 (샐러리캡 · 이사회 경질)</div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="ruleCapUpperEok">샐러리캡 상한액 (억원)</label>
+            <input type="number" inputmode="numeric" id="ruleCapUpperEok" min="10" max="2000" step="1" />
+          </div>
+          <div class="field">
+            <label for="ruleCapLowerEok">샐러리캡 하한액 (억원)</label>
+            <input type="number" inputmode="numeric" id="ruleCapLowerEok" min="0" max="1500" step="1" />
+          </div>
+          <div class="field">
+            <label for="ruleCapPenaltyPct">초과/미달 시 예산 삭감 비율 (%)</label>
+            <input type="number" inputmode="numeric" id="ruleCapPenaltyPct" min="0" max="100" step="5" />
+          </div>
+          <div class="field">
+            <label for="ruleExpectDropPct">캡 위반 시 이사회 기대치 하락 (%p)</label>
+            <input type="number" inputmode="numeric" id="ruleExpectDropPct" min="1" max="80" step="1" />
+          </div>
+          <div class="field">
+            <label for="ruleFireThresholdPct">감독 경질 기대치 기준 (% 미만)</label>
+            <input type="number" inputmode="numeric" id="ruleFireThresholdPct" min="5" max="90" step="5" />
+          </div>
+          <div class="field">
+            <label for="ruleFirstDraftEnabled">신인 1차 지명(연고 우선 지명)</label>
+            <select id="ruleFirstDraftEnabled">
+              <option value="false">사용 안 함</option>
+              <option value="true">사용</option>
+            </select>
+          </div>
+        </div>
+        <button class="btn-sm btn-block mt-8" onclick="saveLeagueRules()">리그 규칙 적용 및 저장</button>
+      </div>
+
+      <!-- 게임 진행 & IndexedDB 저장/불러오기/세이브 크기 -->
+      <div class="card">
+        <div class="section-title">게임 저장 · 복원 · 새 시즌 (IndexedDB)</div>
+        <div class="sub-info mb-8" id="saveFileSizeInfo">현재 세이브 데이터 크기: 계산 중...</div>
+        <div class="setting-grid">
+          <button class="btn-sub" onclick="startNewSeasonKeepRoster()">다음 시즌 시작 (로스터 유지)</button>
+          <button class="btn-sub" onclick="resetFullLeague()">새 게임 시작 (전체 초기화)</button>
+          <button class="btn-sub" onclick="exportSaveData()">게임 데이터 내보내기</button>
+          <button class="btn-sub" onclick="importSaveData()">게임 데이터 불러오기</button>
+          <button class="btn-main" onclick="downloadSaveFile()">세이브 파일로 저장 (.json)</button>
+          <button class="btn-main" onclick="pickSaveFile()">세이브 파일 열기 (.json)</button>
+          <button class="btn-sub" onclick="showStartScreen()">타이틀 화면으로</button>
+          <button class="btn-sub" onclick="downloadRosterTemplate()">로스터 양식 받기 (.csv)</button>
+          <button class="btn-sub" onclick="pickRosterFile()">로스터 파일로 새 게임</button>
+        </div>
+        <textarea id="jsonBox" spellcheck="false" aria-label="게임 데이터" class="json-box" placeholder="내보낸 게임 데이터를 복사하거나, 복원할 데이터를 붙여넣은 뒤 [게임 데이터 불러오기]를 누르세요."></textarea>
+      </div>
+    </section>
+
+    <!-- [전용 페이지 뷰] 구단 상세 및 에디터 -->
+    <section id="view-team-detail" class="view">
+      <div class="card">
+        <div class="detail-topbar">
+          <button class="btn-sub" onclick="closeDetailPage()">← 돌아가기</button>
+          <span class="badge-mode" id="teamDetailModeBadge">기본 에디터</span>
+        </div>
+        <div id="teamDetailSummary" class="detail-summary"></div>
+
+        <div class="edit-box mt-10">
+          <div class="edit-box-title">기본 정보 에디터</div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="tBasicName">구단명</label>
+              <input type="text" id="tBasicName" maxlength="20" />
+            </div>
+            <div class="field">
+              <label for="tBasicCity">연고지 / 홈구장</label>
+              <input type="text" id="tBasicCity" maxlength="24" />
+            </div>
+            <div class="field">
+              <label for="tBasicStadiumCap">구장 수용인원</label>
+              <input type="number" inputmode="numeric" id="tBasicStadiumCap" min="5000" max="50000" step="500" />
+            </div>
+            <div class="field">
+              <label for="tBasicHomeRegion">연고 지역 (1차 지명·출신 선수 기준)</label>
+              <select id="tBasicHomeRegion"></select>
+            </div>
+          </div>
+          <div class="sub-sec-label">구단 대표 색상 (1·2·3 색상)</div>
+          <div class="color-row">
+            <input type="color" id="tBasicColor1" aria-label="구단 색상 1" />
+            <input type="color" id="tBasicColor2" aria-label="구단 색상 2" />
+            <input type="color" id="tBasicColor3" aria-label="구단 색상 3" />
+          </div>
+          <div class="sub-sec-label">영구결번 관리 (0~200)</div>
+          <div id="tBasicRetiredChips" class="chip-wrap"></div>
+          <div class="inline-add-row">
+            <input type="number" inputmode="numeric" id="tBasicAddRetiredInput" aria-label="추가할 영구결번" min="0" max="200" placeholder="추가할 영구결번" />
+            <button class="btn-xs" onclick="addTeamRetiredNumber()">결번 추가</button>
+          </div>
+          <button class="btn-main btn-block mt-10" onclick="saveTeamBasicEditor()">구단 기본 정보 저장</button>
+        </div>
+
+        <div id="teamAdvancedEditorBox" class="edit-box mt-12" style="display:none;">
+          <div class="edit-box-title">심화 에디터 (재정 · 기대치 · 팬 관심도 · 스카우트)</div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="tAdvBudgetEok">구단 기본 예산 (억원)</label>
+              <input type="number" inputmode="numeric" id="tAdvBudgetEok" min="10" max="3000" step="1" />
+            </div>
+            <div class="field">
+              <label for="tAdvExpectation">이사회 기대치 (%)</label>
+              <input type="number" inputmode="numeric" id="tAdvExpectation" min="5" max="120" />
+            </div>
+            <div class="field">
+              <label for="tAdvFanInterest">팬 관심도 (0~100)</label>
+              <input type="number" inputmode="numeric" id="tAdvFanInterest" min="0" max="100" />
+            </div>
+            <div class="field">
+              <label for="tAdvScoutRating">스카우트 역량 (20~99)</label>
+              <input type="number" inputmode="numeric" id="tAdvScoutRating" min="20" max="99" />
+            </div>
+          </div>
+          <button class="btn-sm btn-block" onclick="saveTeamAdvancedEditor()">구단 심화 정보 저장</button>
+        </div>
+
+        <div class="edit-box mt-12">
+          <div class="edit-box-title">1군 & 2군 코칭스태프 (클릭 시 코치 에디터)</div>
+          <div id="teamStaffListBox"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- [전용 페이지 뷰] 선수 상세 및 에디터 (20-80 스케일 · 별점 · 부상/조기복귀 · 수상트로피) -->
+    <section id="view-player-detail" class="view">
+      <div class="card">
+        <div class="detail-topbar">
+          <button class="btn-sub" onclick="closeDetailPage()">← 돌아가기</button>
+          <span class="badge-mode" id="playerDetailModeBadge">기본 에디터</span>
+        </div>
+        <div id="playerDetailSummary" class="detail-summary"></div>
+
+        <div class="edit-box mt-10">
+          <div class="edit-box-title">기본 정보 에디터</div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="pBasicName">선수 이름</label>
+              <input type="text" id="pBasicName" maxlength="16" />
+            </div>
+            <div class="field">
+              <label for="pBasicNickname">별명</label>
+              <input type="text" id="pBasicNickname" maxlength="16" placeholder="예: 빅보이, 국민타자" />
+            </div>
+            <div class="field">
+              <label for="pBasicBirthDate">생년월일</label>
+              <input type="date" id="pBasicBirthDate" />
+            </div>
+            <div class="field">
+              <label for="pBasicOrigin">출신 (국적)</label>
+              <select id="pBasicOrigin"></select>
+            </div>
+            <div class="field">
+              <label for="pBasicBirthRegion">출신 지역</label>
+              <select id="pBasicBirthRegion" onchange="syncSchoolSelectsByRegion('pBasicBirthRegion', 'pBasicHighSchool')"></select>
+            </div>
+            <div class="field">
+              <label for="pBasicHighSchool">출신 고교</label>
+              <select id="pBasicHighSchool"></select>
+            </div>
+            <div class="field">
+              <label for="pBasicCollege">출신 대학</label>
+              <select id="pBasicCollege"></select>
+            </div>
+            <div class="field">
+              <label for="pBasicHeight">신장 (cm)</label>
+              <input type="number" inputmode="numeric" id="pBasicHeight" min="155" max="220" />
+            </div>
+            <div class="field">
+              <label for="pBasicWeight">체중 (kg)</label>
+              <input type="number" inputmode="numeric" id="pBasicWeight" min="55" max="145" />
+            </div>
+            <div class="field">
+              <label for="pBasicPrefTask">선호 보직 / 역할</label>
+              <input type="text" id="pBasicPrefTask" maxlength="20" />
+            </div>
+            <div class="field">
+              <label for="pBasicStartYear">프로 입단 연도 (경력 자동 계산)</label>
+              <input type="number" inputmode="numeric" id="pBasicStartYear" min="1995" max="2040" oninput="refreshPlayerCareerPreview()" />
+            </div>
+          </div>
+          <div class="sub-info mb-8" id="pBasicCareerPreview"></div>
+          <button class="btn-main btn-block" onclick="savePlayerBasicEditor()">선수 기본 정보 저장</button>
+        </div>
+
+        <div id="playerAdvancedEditorBox" class="edit-box mt-12" style="display:none;">
+          <div class="edit-box-title">심화 에디터 (공통 · 투수 · 야수 능력치 20~99 & 구종/수비숙련)</div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="pAdvNumber">등번호 (0~200)</label>
+              <input type="number" inputmode="numeric" id="pAdvNumber" min="0" max="200" />
+            </div>
+            <div class="field">
+              <label for="pAdvPos">포지션</label>
+              <select id="pAdvPos">
+                <option value="SP">SP</option>
+                <option value="RP">RP</option>
+                <option value="CP">CP</option>
+                <option value="C">C</option>
+                <option value="1B">1B</option>
+                <option value="2B">2B</option>
+                <option value="3B">3B</option>
+                <option value="SS">SS</option>
+                <option value="LF">LF</option>
+                <option value="CF">CF</option>
+                <option value="RF">RF</option>
+                <option value="DH">DH</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="pAdvSquad">로스터 상태 (1군 / 2군 / IL)</label>
+              <select id="pAdvSquad">
+                <option value="1군">1군</option>
+                <option value="2군">2군</option>
+                <option value="IL">IL (부상자명단)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="pAdvSalaryMan">연봉 (만원 · 최소 3,300)</label>
+              <input type="number" inputmode="numeric" id="pAdvSalaryMan" min="3300" step="100" />
+            </div>
+          </div>
+
+          <div class="sub-sec-label">공통 능력치 & 신분</div>
+          <div class="grid-2">
+            <div class="field"><label for="pAdvAge">나이 (age)</label><input type="number" inputmode="numeric" id="pAdvAge" min="18" max="46" /></div>
+            <div class="field"><label for="pAdvPotential">잠재력 (potential 20~99)</label><input type="number" inputmode="numeric" id="pAdvPotential" min="20" max="99" /></div>
+            <div class="field"><label for="pAdvDurability">부상 내구성 (durability 20~99)</label><input type="number" inputmode="numeric" id="pAdvDurability" min="20" max="99" /></div>
+            <div class="field">
+              <label>투구손 / 타석 (throws / bats)</label>
+              <div class="hstack">
+                <select id="pAdvThrows" class="flex-1" aria-label="투구손">
+                  <option value="R">우투(R)</option>
+                  <option value="L">좌투(L)</option>
+                </select>
+                <select id="pAdvBats" class="flex-1" aria-label="타석">
+                  <option value="R">우타(R)</option>
+                  <option value="L">좌타(L)</option>
+                  <option value="S">스위치(S)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="sub-sec-label">투수 능력치 (20~99 · 구속 135~160 · GB/FB -50~50)</div>
+          <div class="grid-2">
+            <div class="field"><label for="pAdvStuff">구위 (stuff)</label><input type="number" inputmode="numeric" id="pAdvStuff" min="20" max="99" /></div>
+            <div class="field"><label for="pAdvMovement">무브먼트 (movement)</label><input type="number" inputmode="numeric" id="pAdvMovement" min="20" max="99" /></div>
+            <div class="field"><label for="pAdvControl">제구 (control)</label><input type="number" inputmode="numeric" id="pAdvControl" min="20" max="99" /></div>
+            <div class="field"><label for="pAdvVelocity">구속 (velocity km/h)</label><input type="number" inputmode="numeric" id="pAdvVelocity" min="135" max="160" /></div>
+            <div class="field"><label for="pAdvStamina">체력 (stamina)</label><input type="number" inputmode="numeric" id="pAdvStamina" min="20" max="99" /></div>
+            <div class="field"><label for="pAdvRecovery">회복력 (recovery)</label><input type="number" inputmode="numeric" id="pAdvRecovery" min="20" max="99" /></div>
+            <div class="field"><label for="pAdvGbfb">땅볼/뜬공 성향 (gbfb)</label><input type="number" inputmode="text" id="pAdvGbfb" min="-50" max="50" /></div>
+            <div class="field"><label for="pAdvHold">견제 (hold)</label><input type="number" inputmode="numeric" id="pAdvHold" min="20" max="99" /></div>
+          </div>
+
+          <div class="sub-sec-label">구종별 숙련도 (0 또는 20~99)</div>
+          <div class="grid-2">
+            <div class="field"><label for="pAdvPitch_직구">직구</label><input type="number" inputmode="numeric" id="pAdvPitch_직구" min="0" max="99" /></div>
+            <div class="field"><label for="pAdvPitch_슬라이더">슬라이더</label><input type="number" inputmode="numeric" id="pAdvPitch_슬라이더" min="0" max="99" /></div>
+            <div class="field"><label for="pAdvPitch_커브">커브</label><input type="number" inputmode="numeric" id="pAdvPitch_커브" min="0" max="99" /></div>
+            <div class="field"><label for="pAdvPitch_체인지업">체인지업</label><input type="number" inputmode="numeric" id="pAdvPitch_체인지업" min="0" max="99" /></div>
+            <div class="field"><label for="pAdvPitch_포크">포크</label><input type="number" inputmode="numeric" id="pAdvPitch_포크" min="0" max="99" /></div>
+            <div class="field"><label for="pAdvPitch_커터">커터</label><input type="number" inputmode="numeric" id="pAdvPitch_커터" min="0" max="99" /></div>
+            <div class="field"><label for="pAdvPitch_싱커">싱커</label><input type="number" inputmode="numeric" id="pAdvPitch_싱커" min="0" max="99" /></div>
+          </div>
+
+          <div class="sub-sec-label">야수 능력치 (20~99)</div>
+          <div class="grid-2">
+            <div class="field"><label for="pAdvContact">컨택 (contact)</label><input type="number" inputmode="numeric" id="pAdvContact" min="20" max="99" /></div>
+            <div class="field"><label for="pAdvGap">갭파워 (gap)</label><input type="number" inputmode="numeric" id="pAdvGap" min="20" max="99" /></div>
+            <div class="field"><label for="pAdvPower">파워 (power)</label><input type="number" inputmode="numeric" id="pAdvPower" min="20" max="99" /></div>
+            <div class="field"><label for="pAdvEye">선구안 (eye)</label><input type="number" inputmode="numeric" id="pAdvEye" min="20" max="99" /></div>
+            <div class="field"><label for="pAdvAvoidK">삼진회피 (avoidK)</label><input type="number" inputmode="numeric" id="pAdvAvoidK" min="20" max="99" /></div>
+            <div class="field"><label for="pAdvSpeed">스피드 (speed)</label><input type="number" inputmode="numeric" id="pAdvSpeed" min="20" max="99" /></div>
+            <div class="field"><label for="pAdvSteal">도루 (steal)</label><input type="number" inputmode="numeric" id="pAdvSteal" min="20" max="99" /></div>
+            <div class="field"><label for="pAdvBaserun">주루센스 (baserun)</label><input type="number" inputmode="numeric" id="pAdvBaserun" min="20" max="99" /></div>
+            <div class="field"><label for="pAdvRange">수비범위 (range)</label><input type="number" inputmode="numeric" id="pAdvRange" min="20" max="99" /></div>
+            <div class="field"><label for="pAdvGlove">포구 (glove)</label><input type="number" inputmode="numeric" id="pAdvGlove" min="20" max="99" /></div>
+            <div class="field"><label for="pAdvArm">송구 (arm)</label><input type="number" inputmode="numeric" id="pAdvArm" min="20" max="99" /></div>
+            <div class="field"><label for="pAdvCatcherAbility">포수 전용 (catcherAbility)</label><input type="number" inputmode="numeric" id="pAdvCatcherAbility" min="20" max="99" /></div>
+          </div>
+
+          <div class="sub-sec-label">포지션별 수비 숙련도 (C/1B/2B/3B/SS/LF/CF/RF · 20~99)</div>
+          <div class="grid-2">
+            <div class="field"><label for="pAdvPosRating_C">C</label><input type="number" inputmode="numeric" id="pAdvPosRating_C" min="20" max="99" /></div>
+            <div class="field"><label for="pAdvPosRating_1B">1B</label><input type="number" inputmode="numeric" id="pAdvPosRating_1B" min="20" max="99" /></div>
+            <div class="field"><label for="pAdvPosRating_2B">2B</label><input type="number" inputmode="numeric" id="pAdvPosRating_2B" min="20" max="99" /></div>
+            <div class="field"><label for="pAdvPosRating_3B">3B</label><input type="number" inputmode="numeric" id="pAdvPosRating_3B" min="20" max="99" /></div>
+            <div class="field"><label for="pAdvPosRating_SS">SS</label><input type="number" inputmode="numeric" id="pAdvPosRating_SS" min="20" max="99" /></div>
+            <div class="field"><label for="pAdvPosRating_LF">LF</label><input type="number" inputmode="numeric" id="pAdvPosRating_LF" min="20" max="99" /></div>
+            <div class="field"><label for="pAdvPosRating_CF">CF</label><input type="number" inputmode="numeric" id="pAdvPosRating_CF" min="20" max="99" /></div>
+            <div class="field"><label for="pAdvPosRating_RF">RF</label><input type="number" inputmode="numeric" id="pAdvPosRating_RF" min="20" max="99" /></div>
+          </div>
+
+          <button class="btn-sm btn-block" onclick="savePlayerAdvancedEditor()">심화 능력치/계약 저장</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- [전용 페이지 뷰] 코칭스태프 상세 및 에디터 -->
+    <section id="view-staff-detail" class="view">
+      <div class="card">
+        <div class="detail-topbar">
+          <button class="btn-sub" onclick="closeDetailPage()">← 구단 페이지로</button>
+          <span class="badge-mode" id="staffDetailModeBadge">기본 에디터</span>
+        </div>
+        <div id="staffDetailSummary" class="detail-summary"></div>
+
+        <div class="edit-box mt-10">
+          <div class="edit-box-title">기본 정보 에디터</div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="sBasicName">코치/감독 이름</label>
+              <input type="text" id="sBasicName" maxlength="16" />
+            </div>
+            <div class="field">
+              <label for="sBasicNickname">별명</label>
+              <input type="text" id="sBasicNickname" maxlength="16" />
+            </div>
+            <div class="field">
+              <label for="sBasicBirthDate">생년월일</label>
+              <input type="date" id="sBasicBirthDate" />
+            </div>
+            <div class="field">
+              <label for="sBasicOrigin">출신 (국적)</label>
+              <select id="sBasicOrigin"></select>
+            </div>
+            <div class="field">
+              <label for="sBasicBirthRegion">출신 지역</label>
+              <select id="sBasicBirthRegion" onchange="syncSchoolSelectsByRegion('sBasicBirthRegion', 'sBasicHighSchool')"></select>
+            </div>
+            <div class="field">
+              <label for="sBasicHighSchool">출신 고교</label>
+              <select id="sBasicHighSchool"></select>
+            </div>
+            <div class="field">
+              <label for="sBasicCollege">출신 대학</label>
+              <select id="sBasicCollege"></select>
+            </div>
+            <div class="field">
+              <label for="sBasicHeight">신장 (cm)</label>
+              <input type="number" inputmode="numeric" id="sBasicHeight" min="155" max="220" />
+            </div>
+            <div class="field">
+              <label for="sBasicWeight">체중 (kg)</label>
+              <input type="number" inputmode="numeric" id="sBasicWeight" min="55" max="150" />
+            </div>
+            <div class="field">
+              <label for="sBasicPrefTask">선호 보직</label>
+              <input type="text" id="sBasicPrefTask" maxlength="20" />
+            </div>
+            <div class="field">
+              <label for="sBasicStartYear">지도자 시작 연도</label>
+              <input type="number" inputmode="numeric" id="sBasicStartYear" min="1985" max="2040" oninput="refreshStaffCareerPreview()" />
+            </div>
+          </div>
+          <div class="sub-info mb-8" id="sBasicCareerPreview"></div>
+          <button class="btn-main btn-block" onclick="saveStaffBasicEditor()">코칭스태프 기본 정보 저장</button>
+        </div>
+
+        <div id="staffAdvancedEditorBox" class="edit-box mt-12" style="display:none;">
+          <div class="edit-box-title">심화 에디터 (직책 · 등번호 · 연봉 · 계약 · 역량)</div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="sAdvRole">직책</label>
+              <select id="sAdvRole">
+                <option value="감독">감독*</option>
+                <option value="수석코치">수석코치*</option>
+                <option value="투수코치">투수코치*</option>
+                <option value="타격코치">타격코치*</option>
+                <option value="주루코치">주루코치*</option>
+                <option value="작전코치">작전코치*</option>
+                <option value="수비코치">수비코치*</option>
+                <option value="배터리코치">배터리코치*</option>
+                <option value="재활코치">재활코치</option>
+                <option value="멘탈코치">멘탈코치</option>
+                <option value="전력분석코치">전력분석코치</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="sAdvNumber">등번호 (0~200)</label>
+              <input type="number" inputmode="numeric" id="sAdvNumber" min="0" max="200" />
+            </div>
+            <div class="field">
+              <label for="sAdvSalaryMan">연봉 (만원 · 최소 3,300)</label>
+              <input type="number" inputmode="numeric" id="sAdvSalaryMan" min="3300" step="100" />
+            </div>
+            <div class="field">
+              <label for="sAdvYears">계약 기간 (년)</label>
+              <select id="sAdvYears">
+                <option value="1">1년</option>
+                <option value="2">2년</option>
+                <option value="3">3년</option>
+                <option value="4">4년</option>
+                <option value="5">5년</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="sAdvAutoExtend">자동 연장 조항</label>
+              <select id="sAdvAutoExtend">
+                <option value="true">적용 (만료 시 자동 연장)</option>
+                <option value="false">미적용</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="sAdvSkill">지도 역량 (20~99)</label>
+              <input type="number" inputmode="numeric" id="sAdvSkill" min="20" max="99" />
+            </div>
+          </div>
+          <button class="btn-sm btn-block" onclick="saveStaffAdvancedEditor()">코칭스태프 심화 저장</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- [전용 페이지 뷰] 1경기 상세 결과 / 박스스코어 -->
+    <section id="view-game-detail" class="view">
+      <div class="card">
+        <div class="detail-topbar">
+          <button class="btn-sub" onclick="closeGameDetailPage()">← 돌아가기</button>
+          <span class="badge-mode" id="gameDetailMetaBadge">경기 상세</span>
+        </div>
+        <div id="gameDetailBoxScore"></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- 공통 선택/협상/보상/방출/이정표 모달 -->
+  <div id="actionModalBackdrop" class="modal-backdrop" style="display:none;">
+    <div class="modal-card modal-card-scroll" role="dialog" aria-modal="true" aria-labelledby="actionModalTitle">
+      <div class="modal-title" id="actionModalTitle">알림</div>
+      <div id="actionModalBody" class="modal-desc text-left"></div>
+      <div id="actionModalFooter" class="modal-actions mt-10">
+        <button class="btn-sub" onclick="closeActionModal()">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 이사회 기대치 미달 / 구단주 신뢰도 해임 & 새 팀 선택 모달 -->
+  <div id="firedModalBackdrop" class="modal-backdrop" style="display:none;">
+    <div class="modal-card" role="alertdialog" aria-modal="true" aria-describedby="firedModalDesc">
+      <div class="modal-title">🚨 단장/감독 경질 및 해임 통보</div>
+      <p id="firedModalDesc" class="modal-desc"></p>
+      <div id="firedCareerSummary" class="sub-info mb-8"></div>
+      <div class="field">
+        <label for="firedNewTeamSelect">새로 부임할 구단 선택 (새 게임 시작 또는 타 구단 부임)</label>
+        <select id="firedNewTeamSelect"></select>
+      </div>
+      <div class="modal-actions">
+        <button class="btn-main btn-block" onclick="confirmNewTeamAfterFired()">선택한 구단으로 새 출발</button>
+        <button class="btn-sub btn-block mt-6" onclick="resetFullLeague()">새 게임 시작 (전체 초기화)</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="script.js" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+</body>
+</html>
