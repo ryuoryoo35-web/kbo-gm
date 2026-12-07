@@ -1291,3 +1291,20 @@ body.start-open { overflow: hidden; }
 .btn-nowrap { white-space: nowrap; flex: 0 0 auto; padding-left: 12px; padding-right: 12px; }
 .staff-tbl { table-layout: fixed; width: 100%; min-width: 560px; }
 .staff-tbl th, .staff-tbl td { text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ===== 코치 페이지 / 코치 시장 ===== */
+.rbar.rbar-cg { grid-template-columns: 96px 1fr 34px; }
+
+.cg { display: inline-block; color: #0b1020 !important; font-weight: 800; font-size: 11px; padding: 1px 4px; border-radius: 4px; text-align: center; line-height: 1.4; }
+.coach-strat { display: flex; flex-direction: column; gap: 8px; }
+.cs-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 8px; font-size: 12px; }
+.cs-label { font-weight: 700; }
+.cs-lo { text-align: right; color: var(--muted, #888); }
+.cs-hi { color: var(--muted, #888); }
+.cs-track { display: flex; gap: 4px; }
+.cs-track span { width: 16px; height: 10px; border-radius: 3px; background: rgba(127,127,127,.25); }
+.cs-track span.on { background: var(--team-1, #1f4e9c); }
+.coach-act { display: flex; flex-wrap: wrap; gap: 6px; }
+.btn-danger { background: #dc2626; color: #fff; border: 0; border-radius: 8px; padding: 8px 12px; font-weight: 700; cursor: pointer; }
+.coach-rate-edit { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
+.coach-fa td, .coach-fa th { text-align: center; white-space: nowrap; }

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=5.14.7" />
+  <link rel="stylesheet" href="style.css?v=5.15.0" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -435,7 +435,7 @@
 
       <!-- 코치 고용 (타격/투수/수비코치 각 1명 + 은퇴 코치 후보 풀) -->
       <div id="marketPanel_COACH" class="card" style="display:none;">
-        <div class="section-title">코치진 고용 (타격·투수·수비코치 각 1명 · 분야별 성장 ±15% 영향)</div>
+        <div class="section-title">코치 시장 (계약이 끝난 코치 · 영입하면 그 보직의 기존 코치는 시장으로)</div>
         <div id="coachMarketBox"></div>
       </div>
     </section>
@@ -906,11 +906,13 @@
     <section id="view-staff-detail" class="view">
       <div class="card">
         <div class="detail-topbar">
-          <button class="btn-sub" onclick="closeDetailPage()">← 구단 페이지로</button>
-          <span class="badge-mode" id="staffDetailModeBadge">기본 에디터</span>
+          <button class="btn-sub" onclick="closeDetailPage()">← 돌아가기</button>
+          <span class="badge-mode" id="staffDetailModeBadge" style="display:none;">기본 에디터</span>
         </div>
         <div id="staffDetailSummary" class="detail-summary"></div>
+        <div id="staffProfileBox"></div>
 
+        <div id="staffEditorWrap">
         <div class="edit-box mt-10">
           <div class="edit-box-title">기본 정보 에디터</div>
           <div class="grid-2">
@@ -980,6 +982,9 @@
                 <option value="재활코치">재활코치</option>
                 <option value="멘탈코치">멘탈코치</option>
                 <option value="전력분석코치">전력분석코치</option>
+                <option value="트레이너">트레이너</option>
+                <option value="스카우트">스카우트</option>
+                <option value="단장">단장 (AI 구단)</option>
               </select>
             </div>
             <div class="field">
@@ -988,7 +993,7 @@
             </div>
             <div class="field">
               <label for="sAdvSalaryMan">연봉 (만원 · 최소 3,300)</label>
-              <input type="number" inputmode="numeric" id="sAdvSalaryMan" min="3300" step="100" />
+              <input type="number" inputmode="numeric" id="sAdvSalaryMan" min="3300" step="100" placeholder="100만원 단위로 저장" />
             </div>
             <div class="field">
               <label for="sAdvYears">계약 기간 (년)</label>
@@ -1013,6 +1018,7 @@
             </div>
           </div>
           <button class="btn-sm btn-block" onclick="saveStaffAdvancedEditor()">코칭스태프 심화 저장</button>
+        </div>
         </div>
       </div>
     </section>
@@ -1057,6 +1063,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=5.14.7" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=5.15.0" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>
