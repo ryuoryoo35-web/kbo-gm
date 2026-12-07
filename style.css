@@ -1308,3 +1308,8 @@ body.start-open { overflow: hidden; }
 .btn-danger { background: #dc2626; color: #fff; border: 0; border-radius: 8px; padding: 8px 12px; font-weight: 700; cursor: pointer; }
 .coach-rate-edit { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
 .coach-fa td, .coach-fa th { text-align: center; white-space: nowrap; }
+.pd-hero { position: relative; }
+.hero-fire { position: absolute; top: 12px; right: 12px; padding: 6px 12px; font-size: 13px; }
+.btn-fire { background: #dc2626; color: #fff; border: 0; }
+.staff-tbl-front { min-width: 600px; }
+.staff-tbl-front th, .staff-tbl-front td { white-space: nowrap; }

@@ -1489,6 +1489,7 @@ function migrateSaveState(rawParsed) {
     ensureTeamRetiredNumbers(t, idx);
     ensureTeamStaff(t, usedNames);
     (t.roster || []).forEach((p, i) => ensurePlayerShape(p, i, t));
+    if (state && state.teams) fixTeamNumberConflicts(t);
     ensureTeamRosterRulesState(t);
     ensureTeamCapFields(t);
     t.rotationSize = [3, 4, 5, 6].includes(Number(t.rotationSize)) ? Number(t.rotationSize) : 5;
@@ -3164,8 +3165,8 @@ function renderFront() {
       <tr class="fin-total"><td class="ta-left"><b>합계 (보장)</b></td><td></td><td></td>${totals.map(t => `<td><b>${t ? formatWon(t) : "-"}</b></td>`).join("")}</tr></tbody></table></div>`);
   } else if (activeFrontSubTab === "STAFF") {
     const ageOf = s => s.birthDate ? state.seasonYear - parseInt(s.birthDate.slice(0, 4), 10) : "-";
-    const tbl = (title, list, is2nd) => `<div class="section-title">${title}</div><div class="table-wrap"><table class="staff-tbl"><colgroup><col style="width:18%"><col style="width:18%"><col style="width:10%"><col style="width:16%"><col style="width:10%"><col style="width:14%"><col style="width:14%"></colgroup><thead><tr><th>보직</th><th>이름</th><th>나이</th><th>국적</th><th>역량</th><th>연봉</th><th>계약만료</th></tr></thead><tbody>${list.map((s, i) => `
-      <tr><td>${esc(s.role)}</td><td><span class="clickable-name" onclick="detailCtx.staffReturn='front';openStaffDetailPage(${team.id}, ${i}, ${is2nd})">${esc(s.name)}</span></td><td>${ageOf(s)}</td><td>${esc(s.nationality || "대한민국")}</td><td>${toScale20To80(s.skill)}</td><td>${formatWon(s.salaryWon)}</td><td>${s.contractYears ? state.seasonYear + s.contractYears - 1 : "-"}</td></tr>`).join("")}</tbody></table></div>`;
+    const tbl = (title, list, is2nd) => `<div class="section-title">${title}</div><div class="table-wrap"><table class="staff-tbl staff-tbl-front"><thead><tr><th>보직</th><th>이름</th><th>나이</th><th>국적</th><th>역량</th><th>연봉</th><th>계약만료</th>${team.isUser ? "<th></th>" : ""}</tr></thead><tbody>${list.map((s, i) => `
+      <tr><td>${esc(s.role)}${s.interim ? " 대행" : ""}</td><td><span class="clickable-name" onclick="detailCtx.staffReturn='front';openStaffDetailPage(${team.id}, ${i}, ${is2nd})">${esc(s.name)}</span></td><td>${ageOf(s)}</td><td>${esc(s.nationality || "대한민국")}</td><td>${toScale20To80(s.skill)}</td><td>${formatWon(s.salaryWon)}</td><td>${s.contractYears ? state.seasonYear + s.contractYears - 1 : "-"}</td>${team.isUser ? `<td><button class="btn-xs btn-fire" onclick="fireStaffFromFront(${team.id}, ${i}, ${is2nd})">해고</button></td>` : ""}</tr>`).join("")}</tbody></table></div>`;
     setHtml("frontStaffBox", tbl(`${esc(team.name)} (1군)`, team.staffList || [], false) + `<div class="mt-10"></div>` + tbl(`${esc((st && st.name) || "2군")}`, (st && st.staffList) || [], true));
   }
 }
@@ -4405,16 +4406,56 @@ function ensureTeamRetiredNumbers(team, idx = 0) {
   return team.retiredNumbers;
 }
 
+// 한 구단(1군 선수 + 1·2군 코치) 안에서 등번호가 겹치지 않게
+function teamNumberHolders(team) {
+  const st = state && Array.isArray(state.teams) && state.teams.includes(team) ? getSecondTeamForFirstTeam(team) : null;
+  return [
+    ...(team.roster || []).map(o => ({ o, kind: "player" })),
+    ...(team.staffList || []).map(o => ({ o, kind: "staff" })),
+    ...((st && st.staffList) || []).map(o => ({ o, kind: "staff" }))
+  ];
+}
+function teamNumberOwner(team, num, excludeObj = null) {
+  const h = teamNumberHolders(team).find(x => x.o !== excludeObj && x.o.role !== GM_ROLE && parseInt(x.o.number, 10) === num);
+  return h ? h.o : null;
+}
 function pickAvailableNumberForStaffOrPlayer(team, preferredNum, excludeId = null) {
-  const blocked = new Set(ensureTeamRetiredNumbers(team, team.id));
-  (team.roster || []).forEach(p => { if (p.id !== excludeId) blocked.add(parseInt(p.number, 10)); });
-  (team.staffList || []).forEach(s => { if (s.id !== excludeId) blocked.add(parseInt(s.number, 10)); });
+  const blocked = new Set(team.id !== undefined ? ensureTeamRetiredNumbers(team, team.id) : []);
+  teamNumberHolders(team).forEach(({ o }) => { if (o.id !== excludeId && o.role !== GM_ROLE) blocked.add(parseInt(o.number, 10)); });
   let candidate = clampJerseyNumber(preferredNum, 1);
   if (!blocked.has(candidate)) return candidate;
   for (let n = 1; n <= 200; n++) {
     if (!blocked.has(n)) return n;
   }
   return candidate;
+}
+function pickStaffNumber(team, preferredNum, excludeId = null) {
+  const blocked = new Set(ensureTeamRetiredNumbers(team, team.id));
+  teamNumberHolders(team).forEach(({ o }) => { if (o.id !== excludeId && o.role !== GM_ROLE) blocked.add(parseInt(o.number, 10)); });
+  const pref = parseInt(preferredNum, 10);
+  if (pref >= 70 && pref <= 99 && !blocked.has(pref)) return pref;
+  for (let n = 70; n <= 99; n++) if (!blocked.has(n)) return n;
+  for (let n = 100; n <= 200; n++) if (!blocked.has(n)) return n;
+  return pickAvailableNumberForStaffOrPlayer(team, preferredNum, excludeId);
+}
+// 겹치는 번호 정리: 선수 번호는 그대로 두고 코치가 비어 있는 번호로 옮김
+function fixTeamNumberConflicts(team) {
+  if (!team || !Array.isArray(team.roster)) return 0;
+  const used = new Set(ensureTeamRetiredNumbers(team, team.id));
+  team.roster.forEach(p => used.add(parseInt(p.number, 10)));
+  let moved = 0;
+  teamNumberHolders(team).filter(x => x.kind === "staff" && x.o.role !== GM_ROLE).forEach(({ o }) => {
+    const n = parseInt(o.number, 10);
+    if (Number.isNaN(n) || used.has(n)) {
+      let pick = null;
+      for (let k = 70; k <= 99 && pick === null; k++) if (!used.has(k)) pick = k;
+      for (let k = 100; k <= 200 && pick === null; k++) if (!used.has(k)) pick = k;
+      o.number = pick === null ? n : pick;
+      moved++;
+    }
+    used.add(parseInt(o.number, 10));
+  });
+  return moved;
 }
 
 function renderRetiredChips(team) {
@@ -4807,8 +4848,8 @@ function savePlayerBasicEditor() {
   const reqNum = clampJerseyNumber(getVal("pBasicNumber"), p.number);
   if (reqNum !== parseInt(p.number, 10)) {
     if (ensureTeamRetiredNumbers(team, team.id).includes(reqNum)) { notify(`#${reqNum}은(는) 영구결번입니다.`); return; }
-    const dupOwner = team.roster.find(x => x.id !== p.id && parseInt(x.number, 10) === reqNum);
-    if (dupOwner) { notify(`#${reqNum}은(는) 이미 ${dupOwner.name} 선수가 사용 중입니다.`); return; }
+    const dupOwner = teamNumberOwner(team, reqNum, p);
+    if (dupOwner) { notify(`#${reqNum}은(는) 이미 ${dupOwner.role ? `${dupOwner.role} ${dupOwner.name}` : `${dupOwner.name} 선수`}이(가) 사용 중입니다.`); return; }
   }
   p.number = reqNum;
   const thr = getVal("pBasicThrows"), bat = getVal("pBasicBats");
@@ -4863,9 +4904,9 @@ function savePlayerAdvancedEditor() {
     notify(`#${reqNum}은(는) 영구결번입니다.`);
     return;
   }
-  const dupOwner = team.roster.find(x => x.id !== p.id && parseInt(x.number, 10) === reqNum);
+  const dupOwner = teamNumberOwner(team, reqNum, p);
   if (dupOwner) {
-    notify(`#${reqNum}은(는) 이미 ${dupOwner.name} 선수가 사용 중입니다.`);
+    notify(`#${reqNum}은(는) 이미 ${dupOwner.role ? `${dupOwner.role} ${dupOwner.name}` : `${dupOwner.name} 선수`}이(가) 사용 중입니다.`);
     return;
   }
 
@@ -4983,7 +5024,8 @@ function renderStaffDetailPage() {
   setHtml("staffDetailSummary", `
     <div class="pd-hero">
       <div class="pd-hero-name"><span class="pd-num">#${staff.number}</span> ${esc(staff.name)}${staff.nickname ? ` <span class="pd-nick">"${esc(staff.nickname)}"</span>` : ""}</div>
-      <div class="pd-hero-sub">${occ === staff.role ? esc(occ) : `${esc(occ)} · ${esc(staff.role)}`} | ${esc(teamLabel)} | ${age}세 | 지도자 ${staff.coachYears || 0}년차 | 연봉 ${formatWon(staff.salaryWon)}</div>
+      ${parentTeam.isUser ? `<button class="btn-danger hero-fire" onclick="releaseUserCoach()">해고</button>` : ""}
+      <div class="pd-hero-sub">${occ === staff.role ? esc(occ) : `${esc(occ)} · ${esc(staff.role)}`}${staff.interim ? " 대행" : ""} | ${esc(teamLabel)} | ${age}세 | 지도자 ${staff.coachYears || 0}년차 | 연봉 ${formatWon(staff.salaryWon)}</div>
     </div>
     <div class="pd-tabs">${[["PROFILE", "프로필"], ["STRATEGY", "전략 성향"], ["HISTORY", "경력"], ["CONTRACT", "계약"], ["EDITOR", "에디터"]].map(([k, l]) => `<button class="${staffTab === k ? "is-on" : ""}" onclick="setStaffTab('${k}')">${l}</button>`).join("")}</div>`);
   const wrap = byId("staffEditorWrap");
@@ -5030,7 +5072,7 @@ function renderStaffDetailPage() {
       <button class="btn-main" onclick="extendUserCoach(1)">1년 연장</button>
       <button class="btn-main" onclick="extendUserCoach(2)">2년 연장</button>
       <button class="btn-sub" onclick="toggleCoachAutoExtend()">자동 연장 ${staff.autoExtend === false ? "켜기" : "끄기"}</button>
-      <button class="btn-danger" onclick="releaseUserCoach()">방출</button></div>
+      <button class="btn-danger" onclick="releaseUserCoach()">해고</button></div>
       <div class="sub-info mt-10">계약이 끝나면 다른 구단으로 옮기거나 직종을 바꿀 수 있어요.</div>` : `<div class="sub-info">다른 구단 소속입니다. 계약이 끝나 코치 시장에 나오면 영입할 수 있어요.</div>`)}</div>`;
   } else {
     body = pdPanel("능력치 에디터", `<div class="coach-rate-edit">${COACH_RATING_KEYS.map(([k, l]) => `<div class="field"><label for="cr_${k}">${l}</label><input type="number" inputmode="numeric" id="cr_${k}" min="20" max="80" step="5" value="${r[k]}"></div>`).join("")}</div><button class="btn-main mt-10" onclick="saveCoachRatingsEditor()">능력치 저장</button>`);
@@ -5106,7 +5148,13 @@ function saveStaffAdvancedEditor() {
     ownerObj.staffList.forEach(s => { if (s !== staff && s.role === "감독") s.role = "수석코치"; });
   }
   staff.role = nextRole;
-  staff.number = clampJerseyNumber(getVal("sAdvNumber"), staff.number);
+  const reqNum = clampJerseyNumber(getVal("sAdvNumber"), staff.number);
+  if (reqNum !== parseInt(staff.number, 10)) {
+    if (ensureTeamRetiredNumbers(parentTeam, parentTeam.id).includes(reqNum)) { notify(`#${reqNum}은(는) 영구결번입니다.`); return; }
+    const dup = teamNumberOwner(parentTeam, reqNum, staff);
+    if (dup) { notify(`#${reqNum}은(는) 이미 ${dup.role ? `${dup.role} ${dup.name}` : `${dup.name} 선수`}이(가) 사용 중입니다.`); return; }
+  }
+  staff.number = reqNum;
   const salMan = parseInt(getVal("sAdvSalaryMan"), 10);
   staff.salaryWon = Math.round(Math.max(3300, Number.isNaN(salMan) ? 3300 : salMan) / 100) * 1000000;
   staff.contractYears = clampInt(getVal("sAdvYears"), 1, 5, 1);
@@ -5134,6 +5182,7 @@ function coachAskWon(s) { return Math.max(40000000, Math.round(s.salaryWon * (1 
 function releaseCoachToMarket(ownerObj, s, fromName, reason = "계약 만료") {
   ownerObj.staffList = (ownerObj.staffList || []).filter(x => x !== s);
   s.prevRole = s.role;
+  s.interim = false;
   s.role = chooseCareerRole(s);
   if (!Array.isArray(state.coachFA)) state.coachFA = [];
   state.coachFA.push({ staff: s, askWon: coachAskWon(s), fromTeam: fromName, since: state.seasonYear, reason });
@@ -5178,8 +5227,8 @@ function processCoachMarketFill() {
   const sign = (ownerObj, parentTeam, role, x, label) => {
     const s = x.staff;
     s.role = role; s.salaryWon = x.askWon; s.contractYears = rand(1, 3); s.autoExtend = true;
-    s.number = pickAvailableNumberForStaffOrPlayer(parentTeam, s.number || 80, s.id);
     ownerObj.staffList.push(s);
+    s.number = pickStaffNumber(parentTeam, s.number || 80, s.id);
     pushLeagueNews("코치", { 팀: label, 선수: `${role} ${s.name} 영입 (전 ${x.fromTeam || "무소속"})`, 금액: formatWon(s.salaryWon) });
   };
   state.teams.forEach(t => {
@@ -5201,6 +5250,7 @@ function processCoachMarketFill() {
     });
     ensureTeamStaff(t);
     if (st) ensureSecondTeamStaff(st, t);
+    fixTeamNumberConflicts(t);
   });
   // 2시즌 넘게 팀을 못 찾은 코치는 은퇴, 시장은 최대 40명
   state.coachFA = pool.filter(x => state.seasonYear - (x.since || state.seasonYear) <= 2).sort((a, b) => b.staff.skill - a.staff.skill).slice(0, 40);
@@ -5227,15 +5277,19 @@ function hireCoachFromMarket(faIdx) {
   const cur = obj.staffList.find(s => s.role === role);
   const msg = `${x.staff.name}을(를) ${is2nd ? "2군 " : ""}${role}(으)로 ${yrs}년 · 연 ${formatWon(x.askWon)}에 영입할까요?${cur ? `\n기존 ${role} ${cur.name}은(는) 시장으로 나가고 1년치 연봉 ${formatWon(cur.salaryWon)}을 지급합니다.` : ""}`;
   if (!confirm(msg)) return;
-  if (cur) {
+  if (cur && cur.interim && role === "감독") {
+    // 감독 대행은 원래 자리(수석코치)로 복귀
+    cur.role = "수석코치"; cur.interim = false;
+    obj.vacantRoles = (obj.vacantRoles || []).filter(r => r !== "수석코치");
+  } else if (cur) {
     team.releasePaidWon = (team.releasePaidWon || 0) + (cur.salaryWon || 0);
     releaseCoachToMarket(obj, cur, is2nd ? `${team.name} 2군` : team.name, "교체");
   }
   state.coachFA = state.coachFA.filter(y => y !== x);
   const s = x.staff;
   s.role = role; s.salaryWon = x.askWon; s.contractYears = Math.max(1, Math.min(3, yrs)); s.autoExtend = true;
-  s.number = pickAvailableNumberForStaffOrPlayer(team, s.number || 80, s.id);
   obj.staffList.push(s);
+  s.number = pickStaffNumber(team, s.number || 80, s.id);
   obj.vacantRoles = (obj.vacantRoles || []).filter(r => r !== role);
   ensureTeamBoardAndBudget(team);
   pushLeagueNews("코치", { 팀: is2nd ? `${team.name} 2군` : team.name, 선수: `${role} ${s.name} 영입 (전 ${x.fromTeam || "무소속"})`, 금액: `${yrs}년 · 연 ${formatWon(s.salaryWon)}` });
@@ -5244,21 +5298,36 @@ function hireCoachFromMarket(faIdx) {
   notify(`${s.name} ${role} 영입 완료`);
 }
 // 유저: 코치 방출 (남은 계약 연봉 전액 지급)
-function releaseUserCoach() {
+function releaseUserCoach(stayOnPage = false) {
   const { staff, ownerObj, parentTeam } = getActiveStaffRecord();
   if (!staff || !parentTeam.isUser) return;
   const pay = (staff.salaryWon || 0) * Math.max(1, staff.contractYears || 1);
-  if (!confirm(`${staff.role} ${staff.name}을(를) 방출할까요? 남은 계약 ${staff.contractYears || 1}년치 연봉 ${formatWon(pay)}을 지급하고, 이 보직은 공석이 됩니다.`)) return;
+  const role = staff.role;
+  const deputy = role === "감독" ? (ownerObj.staffList || []).find(s => s !== staff && s.role === "수석코치") : null;
+  if (!confirm(`${role} ${staff.name}을(를) 해고할까요?\n남은 계약 ${staff.contractYears || 1}년치 연봉 ${formatWon(pay)}을 지급합니다.${role === "감독" ? (deputy ? `\n수석코치 ${deputy.name}이(가) 감독 대행을 맡고, 수석코치 자리는 공석이 됩니다.` : "\n감독 자리는 공석이 됩니다.") : "\n이 보직은 공석이 됩니다."}`)) return;
   parentTeam.releasePaidWon = (parentTeam.releasePaidWon || 0) + pay;
   const is2nd = ownerObj !== parentTeam;
-  releaseCoachToMarket(ownerObj, staff, is2nd ? `${parentTeam.name} 2군` : parentTeam.name, "방출");
-  ownerObj.vacantRoles = [...new Set([...(ownerObj.vacantRoles || []), staff.role])];
+  releaseCoachToMarket(ownerObj, staff, is2nd ? `${parentTeam.name} 2군` : parentTeam.name, "해고");
+  if (deputy) {
+    deputy.role = "감독"; deputy.interim = true;
+    ownerObj.vacantRoles = [...new Set([...(ownerObj.vacantRoles || []), "수석코치"])];
+  } else {
+    ownerObj.vacantRoles = [...new Set([...(ownerObj.vacantRoles || []), role])];
+  }
   ensureTeamBoardAndBudget(parentTeam);
-  pushLeagueNews("코치", { 팀: parentTeam.name, 선수: `${staff.role} ${staff.name} 방출`, 금액: formatWon(pay) });
+  pushLeagueNews("코치", { 팀: parentTeam.name, 선수: `${role} ${staff.name} 해고${deputy ? ` · ${deputy.name} 감독 대행` : ""}`, 금액: formatWon(pay) });
   saveToStorage();
-  closeDetailPage();
+  if (!stayOnPage) closeDetailPage();
+  return true;
 }
 // 유저: 코치 연장 계약 (+1~2년, 연봉은 역량에 따라 조정)
+function fireStaffFromFront(teamId, idx, is2nd) {
+  const prev = { ...detailCtx };
+  detailCtx.teamId = teamId; detailCtx.staffIdx = idx; detailCtx.secondTeamIdx = is2nd ? teamId : -1;
+  const done = releaseUserCoach(true);
+  Object.assign(detailCtx, prev);
+  if (done) renderAll();
+}
 function extendUserCoach(years) {
   const { staff, parentTeam } = getActiveStaffRecord();
   if (!staff || !parentTeam.isUser) return;
