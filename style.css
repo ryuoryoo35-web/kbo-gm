@@ -435,7 +435,8 @@ table {
 th,
 td {
   padding: 7px 6px;
-  text-align: left;
+  text-align: center;
+  vertical-align: middle;
   border-bottom: 1px solid var(--border-color);
   white-space: nowrap;
 }
