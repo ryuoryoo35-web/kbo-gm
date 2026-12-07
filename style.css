@@ -1213,3 +1213,10 @@ body.start-open { overflow: hidden; }
 .rec-cats button { padding: 4px 10px; font-size: 0.78rem; }
 .help-btn { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-left: 6px; padding: 0; border-radius: 50%; border: 1px solid var(--border-color); background: var(--bg-input); color: var(--text-sub); font-size: 0.75rem; font-weight: 700; line-height: 1; vertical-align: middle; cursor: pointer; }
 .stars { color: var(--warn-amber, #fbbf24); letter-spacing: -1px; }
+.editor-toggle { padding: 4px 12px; border-radius: var(--radius-pill); border: 1px solid var(--border-color); background: var(--bg-input); color: var(--text-sub); font-size: 0.75rem; font-weight: 700; cursor: pointer; }
+.editor-toggle.is-on { color: #fff; background: var(--team-1, #2563eb); border-color: transparent; }
+.pd-head { font-size: 1rem; }
+.pd-num { color: var(--text-sub); font-weight: 700; }
+.pd-name { font-size: 1.1rem; }
+.pd-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px 14px; }
+.pd-grid > div { padding: 6px 8px; border: 1px solid var(--border-color); border-radius: 8px; }

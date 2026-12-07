@@ -3899,7 +3899,24 @@ function saveTeamAdvancedEditor() {
   notify("구단 심화 정보가 저장되었습니다.");
 }
 
+// 선수 상세: 기본은 정보 박스 + 시즌 성적, [에디터 ON]을 누르면 아래에 편집 화면이 펼쳐짐
+let playerEditorOpen = false;
+function togglePlayerEditor() {
+  playerEditorOpen = !playerEditorOpen;
+  renderPlayerDetailPage();
+}
+function statsTableHtml(rows, pitcher) {
+  const head = pitcher ? ["구분", "경기", "승", "패", "세", "홀", "이닝", "탈삼진", "ERA"] : ["구분", "경기", "타수", "안타", "홈런", "타점", "볼넷", "삼진", "도루", "타율"];
+  const cells = (label, s) => {
+    s = { ...createEmptyStats(), ...(s || {}) };
+    return pitcher
+      ? [label, s.g, s.w, s.l, s.sv, s.hld, `${Math.floor(s.ipOuts / 3)}${s.ipOuts % 3 ? "." + (s.ipOuts % 3) : ""}`, s.k, s.ipOuts ? (s.er * 27 / s.ipOuts).toFixed(2) : "-"]
+      : [label, s.g, s.ab, s.h, s.hr, s.rbi, s.bb || 0, s.so, s.sb || 0, s.ab ? (s.h / s.ab).toFixed(3).replace(/^0/, "") : "-"];
+  };
+  return `<div class="table-wrap"><table><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(([l, s]) => `<tr>${cells(l, s).map(c => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+}
 function openPlayerDetailPage(teamId, playerIdx, returnTab = "roster") {
+  playerEditorOpen = false;
   detailCtx.teamId = Number(teamId);
   detailCtx.playerIdx = Number(playerIdx);
   detailCtx.returnTab = returnTab;
@@ -3956,23 +3973,34 @@ function renderPlayerDetailPage() {
   const awardsText = (p.awards && p.awards.length > 0) ? `🏆 수상: ${p.awards.join(", ")}` : "🏆 수상 이력 없음";
   const injText = p.injury ? ` · 부상(${p.injury.part}, 잔여 ${p.injury.daysLeft}일)` : "";
 
-  setText("playerDetailModeBadge", state.advancedEditorEnabled ? "기본 + 심화 에디터 (ON)" : "기본 에디터 (심화 OFF)");
+  const btn = byId("playerDetailModeBadge");
+  if (btn) { btn.textContent = playerEditorOpen ? "에디터 ON" : "에디터 OFF"; btn.classList.toggle("is-on", playerEditorOpen); }
+  const basicBox = byId("playerBasicEditorBox");
+  if (basicBox) basicBox.style.display = playerEditorOpen ? "block" : "none";
 
+  const foreign = p.isForeign || (p.nationality && p.nationality !== "대한민국");
+  const c = p.contract || {};
+  const pitcher = isPitcherPos(p.pos);
+  const coreText = pitcher
+    ? `구위 ${toScale20To80(p.stuff)} · 무브 ${toScale20To80(p.movement)} · 제구 ${toScale20To80(p.control)}`
+    : `컨택 ${toScale20To80(p.contact)} · 파워 ${toScale20To80(p.power)} · 선구 ${toScale20To80(p.eye)} · 스피드 ${toScale20To80(p.speed)}`;
   setHtml("playerDetailSummary", `
-    <div><strong>#${p.number} ${esc(p.name)}</strong>${p.nickname ? ` ("${esc(p.nickname)}")` : ""} · <span>${esc(team.name)}</span> (${p.level} · ${p.pos} · ${p.age}세 · 병역 ${p.military}${esc(injText)})</div>
-    <div class="mt-4">
-      <strong>현재 OVR:</strong> ${ovr.current2080} (${formatStarsText(ovr.currentStars)}) ·
-      <strong>잠재 OVR:</strong> ${ovr.potential2080} (${formatStarsText(ovr.potentialStars)})
+    <div class="pd-head"><span class="pd-num">#${p.number}</span> <strong class="pd-name">${esc(p.name)}</strong>${p.nickname ? ` <span class="sub-info">"${esc(p.nickname)}"</span>` : ""} <span class="sub-info">/ ${handText(p)}</span></div>
+    <div class="mt-4">${esc(team.name)} · ${p.level} · ${p.pos} · ${p.age}세 · <span class="stars">${starGlyphs(ovr.currentStars)}</span>${p.injury ? ` · <span class="res-loss">부상(${esc(p.injury.part)}, ${p.injury.daysLeft}일)</span>` : ""}</div>
+    <div class="pd-grid mt-6">
+      <div><span class="sub-info">능력치</span><div>${coreText}</div></div>
+      <div><span class="sub-info">체격</span><div>${p.heightCm || "-"}cm · ${p.weightKg || "-"}kg</div></div>
+      <div><span class="sub-info">${foreign ? "국적" : "출신"}</span><div>${foreign ? esc(p.nationality || "외국") : `${esc(p.birthRegion)} · ${esc(p.highSchool)}${p.college ? ` · ${esc(p.college)}` : " (고졸)"}`}</div></div>
+      <div><span class="sub-info">연봉 / 계약</span><div>${formatWon(p.salaryWon)}${c.years > 1 ? ` · 잔여 ${c.years}년` : ""}${c.isFA ? " (FA)" : ""}</div></div>
+      <div><span class="sub-info">병역 · 경력</span><div>${esc(p.military || "-")} · ${Math.max(1, (state.seasonYear || 2026) - (p.startYear || state.seasonYear) + 1)}년차</div></div>
+      <div><span class="sub-info">트레이드 가치</span><div>${formatWon(tradeValWon)}</div></div>
     </div>
-    <div class="sub-info mt-4">
-      출신: ${esc(p.birthRegion)} · ${esc(p.highSchool)}${p.college ? ` · ${esc(p.college)}` : " (고졸)"} · 국적 ${esc(p.nationality)}
-    </div>
-    <div class="sub-info mt-4">
-      연봉 ${formatWon(p.salaryWon)} · 트레이드 가치 ${formatWon(tradeValWon)} · 서비스 ${p.serviceDays || 0}일 · ${esc(awardsText)}
-    </div>
-    <div class="sub-info mt-4">📊 이번 시즌: ${careerLineText({ ...createEmptyStats(), ...(p.stats || {}) }, p.pos)}</div>
-    <div class="sub-info mt-4">📚 통산 ${(p.careerSeasons || 0) + 1}시즌: ${careerLineText(careerTotals(p, true), p.pos)}</div>
+    <div class="sub-info mt-6">${esc(awardsText)}</div>
   `);
+  const rows = [[`${state.seasonYear} 시즌`, p.stats]];
+  if (p.lastStats && (p.lastStats.g || 0) > 0) rows.push([`${state.seasonYear - 1} 시즌`, p.lastStats]);
+  rows.push([`통산 (${(p.careerSeasons || 0) + 1}시즌)`, careerTotals(p, true)]);
+  setHtml("playerStatsBox", `<div class="section-title">📊 시즌 성적</div>${statsTableHtml(rows, pitcher)}`);
 
   setVal("pBasicName", p.name);
   setVal("pBasicNickname", p.nickname || "");
@@ -3988,7 +4016,7 @@ function renderPlayerDetailPage() {
   refreshPlayerCareerPreview();
 
   const advBox = byId("playerAdvancedEditorBox");
-  if (advBox) advBox.style.display = state.advancedEditorEnabled ? "block" : "none";
+  if (advBox) advBox.style.display = playerEditorOpen && state.advancedEditorEnabled ? "block" : "none";
   if (state.advancedEditorEnabled) {
     setVal("pAdvNumber", p.number);
     setVal("pAdvPos", normalizePos(p.pos));

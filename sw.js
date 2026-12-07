@@ -1,5 +1,5 @@
 // KBO GM 서비스워커 — 파일을 수정해 배포할 때마다 CACHE_VERSION 숫자를 올려 주세요.
-const CACHE_VERSION = "kbo-gm-v5.10.5";
+const CACHE_VERSION = "kbo-gm-v5.10.6";
 const CORE = [
   "./",
   "./index.html",
