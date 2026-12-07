@@ -8399,7 +8399,7 @@ function renderHomeSummary(userTeam) {
     <div class="home-prestige">${prestigeBadgeHtml(userTeam)}</div>
     <label class="home-toggle">
       <input type="checkbox" ${state.liveGameMode ? "checked" : ""} onchange="toggleLiveGameMode(this.checked)" />
-      <span><b>내 경기 직접 지휘</b> <span class="sub-info">켜면 [플레이 볼!]에서 내 경기를 이닝마다 진행 (+7일·시즌 완주는 자동)</span></span>
+      <span><b>내 경기 직접 지휘</b> <button type="button" class="help-btn" aria-label="직접 지휘 도움말" onclick="event.preventDefault();event.stopPropagation();notify('켜면 [플레이 볼!]에서 내 경기를 이닝마다 직접 진행합니다. (+7일·시즌 완주는 자동으로 진행)')">?</button></span>
     </label>
     <div class="home-links">
       <button class="btn-sm" onclick="showView('lineup');renderActiveTab('lineup')">라인업</button>
