@@ -1266,3 +1266,8 @@ body.start-open { overflow: hidden; }
 .lu-settings-title { font-size: 12px; font-weight: 700; opacity: 0.8; margin-bottom: 6px; }
 .lu-set-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px 0; }
 .lu-set-row select { flex: 0 1 220px; }
+/* 구단 색상 HEX 입력 */
+.hex-field { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
+.hex-swatch { width: 26px; height: 26px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.3); flex: 0 0 26px; }
+.hex-input { width: 100%; min-width: 0; font-family: monospace; text-transform: uppercase; }
+.hex-input.is-bad { border-color: #e5484d !important; }

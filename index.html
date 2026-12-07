@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=5.12.5" />
+  <link rel="stylesheet" href="style.css?v=5.12.6" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -613,9 +613,9 @@
           </div>
           <div class="sub-sec-label">구단 대표 색상 (1·2·3 색상)</div>
           <div class="color-row">
-            <input type="color" id="tBasicColor1" aria-label="구단 색상 1" />
-            <input type="color" id="tBasicColor2" aria-label="구단 색상 2" />
-            <input type="color" id="tBasicColor3" aria-label="구단 색상 3" />
+            <div class="hex-field"><span class="hex-swatch" id="tBasicColorSw1"></span><input type="text" id="tBasicColor1" class="hex-input" maxlength="7" placeholder="#FFFFFF" aria-label="구단 색상 1" oninput="onHexColorInput(1)" /></div>
+            <div class="hex-field"><span class="hex-swatch" id="tBasicColorSw2"></span><input type="text" id="tBasicColor2" class="hex-input" maxlength="7" placeholder="#FFFFFF" aria-label="구단 색상 2" oninput="onHexColorInput(2)" /></div>
+            <div class="hex-field"><span class="hex-swatch" id="tBasicColorSw3"></span><input type="text" id="tBasicColor3" class="hex-input" maxlength="7" placeholder="#FFFFFF" aria-label="구단 색상 3" oninput="onHexColorInput(3)" /></div>
           </div>
           <div class="sub-sec-label">영구결번 관리 (0~200)</div>
           <div id="tBasicRetiredChips" class="chip-wrap"></div>
@@ -990,6 +990,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=5.12.5" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=5.12.6" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>

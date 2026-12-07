@@ -298,6 +298,18 @@ function normalizePrefTask(p) {
   if (PREF_TASKS.includes(p.prefTask)) return p.prefTask;
   return p.pos === "SP" ? "선발투수" : p.pos === "CP" || p.role === "마무리" ? "마무리투수" : "중간계투";
 }
+// 구단 색상: #RRGGBB 여섯 자리 입력 (# 생략 가능, 3자리 #FFF도 허용)
+function normalizeHex(v) {
+  let h = String(v || "").trim().replace(/^#/, "");
+  if (/^[0-9a-fA-F]{3}$/.test(h)) h = h.split("").map(c => c + c).join("");
+  return /^[0-9a-fA-F]{6}$/.test(h) ? `#${h.toLowerCase()}` : null;
+}
+function onHexColorInput(i) {
+  const hex = normalizeHex(getVal(`tBasicColor${i}`));
+  const sw = byId(`tBasicColorSw${i}`), inp = byId(`tBasicColor${i}`);
+  if (sw) sw.style.background = hex || "transparent";
+  if (inp) inp.classList.toggle("is-bad", !hex);
+}
 function clampJerseyNumber(val, fallback = 1) {
   const n = parseInt(val, 10);
   if (Number.isNaN(n)) return fallback;
@@ -3946,7 +3958,7 @@ function renderTeamDetailPage() {
   setVal("tBasicCity", team.city || "");
   setVal("tBasicHomeRegion", team.homeRegion || "서울");
   setVal("tBasicStadiumCap", team.stadiumCap || 20000);
-  team.colors.forEach((c, i) => setVal(`tBasicColor${i + 1}`, c));
+  team.colors.forEach((c, i) => { setVal(`tBasicColor${i + 1}`, String(c || "").toUpperCase()); onHexColorInput(i + 1); });
   renderRetiredChips(team);
 
   const advBox = byId("teamAdvancedEditorBox");
@@ -4033,7 +4045,7 @@ function saveTeamBasicEditor() {
   const region = getVal("tBasicHomeRegion", team.homeRegion);
   if (REGIONS.includes(region)) team.homeRegion = region;
   team.stadiumCap = clampInt(getVal("tBasicStadiumCap"), 5000, 50000, team.stadiumCap || 20000);
-  team.colors = [1, 2, 3].map(i => getVal(`tBasicColor${i}`, team.colors[i - 1]) || team.colors[i - 1]);
+  team.colors = [1, 2, 3].map(i => normalizeHex(getVal(`tBasicColor${i}`)) || team.colors[i - 1]);
   saveToStorage();
   populateAllSelects(); // 구단명이 바뀌면 셀렉트 목록도 갱신
   renderAll();          // 상세 페이지가 열려 있으면 renderAll이 상세 페이지까지 다시 그림
