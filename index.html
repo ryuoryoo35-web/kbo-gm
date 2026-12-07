@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=5.12.7" />
+  <link rel="stylesheet" href="style.css?v=5.12.8" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -114,6 +114,7 @@
       <button class="tab" data-tab="standings" onclick="switchTab('standings', this)">순위표</button>
       <button class="tab" data-tab="roster" onclick="switchTab('roster', this)">로스터</button>
       <button class="tab" data-tab="lineup" onclick="switchTab('lineup', this)">라인업</button>
+      <button class="tab" data-tab="front" onclick="switchTab('front', this)">프런트</button>
       <button class="tab" data-tab="market" onclick="switchTab('market', this)">이적/FA</button>
       <button class="tab" data-tab="draft" onclick="switchTab('draft', this)">드래프트</button>
       <button class="tab" data-tab="records" onclick="switchTab('records', this)">기록실</button>
@@ -124,7 +125,7 @@
     <!-- 1. 오피스 탭 -->
     <section id="view-office" class="view active">
       <div class="office-toolbar">
-        <div class="sub-info" id="officeHeaderText">구단주 · 이사회 · 팬/관중 · 병역 · 뉴스 위젯</div>
+        <div class="sub-info" id="officeHeaderText">오늘 요약 · 팬/관중 · 뉴스 위젯 (구단주·이사회·재정·코치는 [프런트] 탭)</div>
         <button class="btn-sm" onclick="toggleOfficeCustomize()">위젯 편집</button>
       </div>
 
@@ -137,20 +138,30 @@
       <!-- 오늘 요약 (순위·성적·최근 경기·바로가기) -->
       <div class="card home-summary" id="homeSummaryBox"></div>
 
+      <!-- 팬 관심도 & 평균 관중 & 월별 추이 그래프 -->
+      <div class="card" id="fanSectionBox"></div>
+
+      <!-- 오피스 위젯 컨테이너 -->
+      <div id="officeWidgetsGrid" class="office-grid"></div>
+    </section>
+
+    <!-- 프런트 탭: 재정 · 구단주 · 이사회 · 코칭스태프 · 병역 -->
+    <section id="view-front" class="view">
+      <div class="card" id="frontFinanceBox"></div>
       <!-- 구단주 신뢰도 & 시즌 목표 3개 -->
       <div class="card" id="ownerSectionBox"></div>
 
       <!-- 이사회 & 샐러리캡 제재 상태 -->
       <div class="card" id="boardSectionBox"></div>
 
-      <!-- 팬 관심도 & 평균 관중 & 월별 추이 그래프 -->
-      <div class="card" id="fanSectionBox"></div>
+      <div class="card">
+        <div class="section-title">🧢 코칭스태프 (이름을 누르면 상세 정보)</div>
+        <div id="frontStaffBox" class="tx-list"></div>
+      </div>
 
       <!-- 병역 현황 (미필 / 입대 예정 / 상무·현역 복무 및 복귀 예정일) -->
       <div class="card" id="militarySectionBox"></div>
 
-      <!-- 오피스 위젯 컨테이너 -->
-      <div id="officeWidgetsGrid" class="office-grid"></div>
     </section>
 
     <!-- 2. 순위표 탭 -->
@@ -990,6 +1001,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=5.12.7" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=5.12.8" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>

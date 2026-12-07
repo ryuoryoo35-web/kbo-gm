@@ -2730,6 +2730,7 @@ const TAB_RENDERERS = {
   standings: () => renderStandings(),
   roster: () => renderRoster(),
   lineup: () => renderLineup(),
+  front: () => renderFront(),
   market: () => renderMarketTab(),
   draft: () => renderDraftTab(),
   records: () => renderRecordsTab(),
@@ -2855,6 +2856,39 @@ function renderOffice() {
 
   renderOfficeCustomizeCheckboxes();
   renderOfficeWidgetsGrid(userTeam);
+}
+
+// 프런트 탭: 재정 현황 + 구단주/이사회(renderOffice가 채움) + 코칭스태프 + 병역
+function renderFront() {
+  const team = getUserTeam();
+  renderOffice();
+  const payroll = getTeamPayrollWon(team);
+  const room = getBudgetRoomWon(team);
+  const gate = ensureSeasonGate(team);
+  const staffPay = [...(team.staffList || []), ...((getSecondTeamForFirstTeam(team) || {}).staffList || [])].reduce((a, s) => a + (s.salaryWon || 0), 0);
+  const def = deficitStatusHtml(team);
+  setHtml("frontFinanceBox", `
+    <div class="section-title">💰 재정 현황</div>
+    <div class="board-grid">
+      <div class="board-stat"><div class="board-stat-lbl">운영 예산</div><div class="board-stat-val">${formatWon(team.budgetWon)}</div></div>
+      <div class="board-stat"><div class="board-stat-lbl">선수 연봉 총액</div><div class="board-stat-val">${formatWon(payroll)}</div></div>
+      <div class="board-stat"><div class="board-stat-lbl">예산 여유</div><div class="board-stat-val ${room < 0 ? "res-loss" : "money-pos"}">${formatWon(room)}</div></div>
+      <div class="board-stat"><div class="board-stat-lbl">코칭스태프 연봉</div><div class="board-stat-val">${formatWon(staffPay)}</div></div>
+      <div class="board-stat"><div class="board-stat-lbl">시즌 입장 수입</div><div class="board-stat-val">${formatWon(gate.revenueWon)}</div></div>
+      <div class="board-stat"><div class="board-stat-lbl">외국인 선수 환율</div><div class="board-stat-val">1달러 = ${USD_KRW.toLocaleString()}원</div></div>
+    </div>
+    ${def ? `<div class="cap-alert">${def}</div>` : ""}
+  `);
+  const st = getSecondTeamForFirstTeam(team);
+  const allStaff = [
+    ...(team.staffList || []).map((s, i) => ({ s, i, is2nd: false })),
+    ...((st && st.staffList) || []).map((s, i) => ({ s, i, is2nd: true }))
+  ];
+  setHtml("frontStaffBox", allStaff.length ? allStaff.map(({ s, i, is2nd }) => `
+    <div class="tx-item is-clickable" role="button" tabindex="0" onclick="detailCtx.staffReturn='front';openStaffDetailPage(${team.id}, ${i}, ${is2nd})">
+      <div><strong>[${is2nd ? "2군" : "1군"} ${esc(s.role)}]</strong> #${s.number} ${esc(s.name)}</div>
+      <div class="tx-meta">역량 ${toScale20To80(s.skill)} · 연봉 ${formatWon(s.salaryWon)}${s.contractYears ? ` · 계약 ${s.contractYears}년` : ""}</div>
+    </div>`).join("") : `<div class="sub-info">코칭스태프가 없습니다.</div>`);
 }
 
 function renderBoardSection(team) {
@@ -3974,7 +4008,7 @@ function renderTeamDetailPage() {
     ...((st && st.staffList) || []).map((s, i) => ({ s, i, is2nd: true }))
   ];
   setHtml("teamStaffListBox", allStaff.map(({ s, i, is2nd }) => `
-    <div class="tx-item is-clickable" role="button" tabindex="0" onclick="openStaffDetailPage(${team.id}, ${i}, ${is2nd})">
+    <div class="tx-item is-clickable" role="button" tabindex="0" onclick="detailCtx.staffReturn=null;openStaffDetailPage(${team.id}, ${i}, ${is2nd})">
       <div><strong>[${is2nd ? "2군" : "1군"} ${esc(s.role)}]</strong> #${s.number} ${esc(s.name)} <span class="sub-info">(${esc(s.birthRegion)}/${esc(s.highSchool)})</span></div>
       <div class="tx-meta">역량 ${toScale20To80(s.skill)} · 연봉 ${formatWon(s.salaryWon)}</div>
     </div>
@@ -4523,7 +4557,8 @@ function applyNextSeasonCoachExtensions(team) {
 function closeDetailPage() {
   // 코치 상세에서 돌아가기 → 구단 상세 (버튼 문구 "← 구단 페이지로"와 일치)
   const onStaff = byId("view-staff-detail") && byId("view-staff-detail").classList.contains("active");
-  const target = onStaff ? "team-detail" : (detailCtx.returnTab || "roster");
+  const target = onStaff ? (detailCtx.staffReturn || "team-detail") : (detailCtx.returnTab || "roster");
+  if (onStaff) detailCtx.staffReturn = null;
   showView(target);
   renderActiveTab(target);
 }
