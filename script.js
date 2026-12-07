@@ -9118,6 +9118,7 @@ let livePicker = null; // "PH" | "PITCH" | null
 
 
 function liveOpenPicker(kind) {
+  if (live && g_optBlocked(live, kind)) { notify("지금은 감독에게 맡긴 상태입니다. 직접 지휘로 바꾼 뒤 지시하세요."); return; }
   livePicker = livePicker === kind ? null : kind;
   renderLiveGame();
 }
@@ -9199,7 +9200,8 @@ function openLiveGame(ctx, onDone) {
   document.body.classList.add("start-open");
   renderLiveGame();
 }
-function liveSetOpt(k, v) { if (live) { live.opts[k] = v; } }
+function liveSetOpt(k, v) { if (live) { live.opts[k] = v; livePicker = null; if (live.phase === "play") renderLiveGame(); } }
+const g_optBlocked = (g, kind) => g.opts[kind === "PH" ? "offense" : "pitching"] !== "user";
 function liveStartGame(auto = false) {
   if (!live) return;
   live.phase = "play";
@@ -9242,6 +9244,7 @@ function liveUserPitch(intent) {
   g.notice = "";
   livePicker = null;
   const atk = liveBatSide(g) === user;
+  if (intent !== "normal" && g.opts[atk ? "offense" : "pitching"] !== "user") { notify("지금은 감독에게 맡긴 상태입니다. 직접 지휘로 바꾼 뒤 지시하세요."); return; }
   const [b1, b2, b3] = g.bases;
   const ok = {
     normal: true, take: atk, around: !atk,
@@ -9257,6 +9260,7 @@ function liveTactic(kind) {
   if (!live || live.over) return;
   const g = live;
   const user = liveUserSide(g);
+  if (g.opts.pitching !== "user") { notify("투수 운용을 감독에게 맡긴 상태입니다."); return; }
   g.notice = "";
   if (kind === "IBB") {
     if (liveFieldSide(g) !== user) return;
@@ -9400,8 +9404,13 @@ function liveControls(g) {
   const atk = liveBatSide(g) === user;
   const [b1, b2, b3] = g.bases;
   const btn = (fn, label, on = true, cls = "") => `<button class="lv-ctl ${cls}" ${on ? "" : "disabled"} onclick="${fn}">${label}</button>`;
+  const area = atk ? "offense" : "pitching";
+  const mgr = (user.team.staffList || []).find(s => s.role === "감독");
+  const delegSel = `<select class="lv-deleg" onchange="liveSetOpt('${area}', this.value)"><option value="user" ${g.opts[area] === "user" ? "selected" : ""}>직접 지휘</option><option value="ai" ${g.opts[area] === "ai" ? "selected" : ""}>${esc(mgr ? mgr.name : "")} 감독에게 맡김</option></select>`;
   let tactics;
-  if (atk) {
+  if (g.opts[area] !== "user") {
+    tactics = [`<div class="lv-deleg-note">${atk ? "공격 작전·주루·대타" : "투수 운용·수비 작전"}은 ${esc(mgr ? mgr.name : "")} 감독이 지휘합니다. 아래 시뮬레이션 버튼으로 진행하세요.</div>`];
+  } else if (atk) {
     tactics = [
       btn("liveUserPitch('normal')", "강공", true, "is-main"),
       btn("liveUserPitch('take')", "공 하나 기다리기"),
@@ -9423,7 +9432,7 @@ function liveControls(g) {
       g.notice.startsWith("투수 교체") ? btn("liveTactic('KEEP')", "그대로 간다") : ""
     ];
   }
-  return `<div class="lv-box-title">작전 (${atk ? "공격" : "수비"}) · 공 하나마다 지시</div>
+  return `<div class="lv-box-title lv-ctl-head"><span>작전 (${atk ? "공격" : "수비"}) · 공 하나마다 지시</span>${delegSel}</div>
     <div class="lv-ctls">${tactics.join("")}</div>
     <div class="lv-box-title">시뮬레이션</div>
     <div class="lv-sims">
