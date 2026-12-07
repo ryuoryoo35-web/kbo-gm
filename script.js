@@ -4244,7 +4244,7 @@ function renderPlayerDetailPage() {
   setVal("pBasicNickname", p.nickname || "");
   setVal("pBasicBirthDate", p.birthDate || "1998-01-01");
   setVal("pBasicNumber", p.number);
-  setVal("pBasicThrows", p.throws === "L" ? "L" : "R");
+  setVal("pBasicThrows", (p.throws === "L" ? "L" : "R") + (p.armSlot === "UNDER" ? "U" : ""));
   setVal("pBasicBats", ["L", "R", "S"].includes(p.bats) ? p.bats : "R");
   setVal("pBasicBirthRegion", p.birthRegion || "서울");
   syncSchoolSelectsByRegion("pBasicBirthRegion", "pBasicHighSchool", p.highSchool || "");
@@ -4285,7 +4285,7 @@ function savePlayerBasicEditor() {
   }
   p.number = reqNum;
   const thr = getVal("pBasicThrows"), bat = getVal("pBasicBats");
-  if (["L", "R"].includes(thr)) p.throws = thr;
+  if (["L", "R", "LU", "RU"].includes(thr)) { p.throws = thr[0]; p.armSlot = thr.endsWith("U") ? "UNDER" : "OVER"; }
   if (["L", "R", "S"].includes(bat)) p.bats = bat;
   const nameVal = getVal("pBasicName").trim();
   if (nameVal) p.name = nameVal;
@@ -8156,7 +8156,7 @@ function renderLiveGame() {
     const pen = liveBullpen(g, user).sort((a, c) => (a.inRotation - c.inRotation) || pitcherOvr(c.p) - pitcherOvr(a.p));
     picker = pen.length ? pen.map(x => {
       const role = x.p.id === user.team.closerId ? "마무리" : x.p.id === user.team.setupId ? "셋업" : x.inRotation ? "선발진" : x.p.pos;
-      return `<button class="lv-pick" onclick="livePick('${x.p.id}')"><b>${esc(x.p.name)}</b> <span class="sub-info">${role} · ${x.p.throws === "L" ? "좌" : "우"}투${x.recentPitches ? ` · 최근3일 ${x.recentPitches}구` : ""}${x.yest ? " · 어제 등판" : ""}</span>
+      return `<button class="lv-pick" onclick="livePick('${x.p.id}')"><b>${esc(x.p.name)}</b> <span class="sub-info">${role} · ${x.p.throws === "L" ? "좌" : "우"}${x.p.armSlot === "UNDER" ? "언" : "투"}${x.recentPitches ? ` · 최근3일 ${x.recentPitches}구` : ""}${x.yest ? " · 어제 등판" : ""}</span>
        <span>${liveRatingChip("구위", x.p.stuff)}${liveRatingChip("제구", x.p.control)}${liveRatingChip("변화", x.p.movement)}</span></button>`;
     }).join("") : `<div class="sub-info">남은 투수가 없습니다.</div>`;
   }
