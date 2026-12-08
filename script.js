@@ -2652,20 +2652,10 @@ function simulateDetailedGame(teamA, teamB, isHomeA, options = { isDoubleHeaderS
   const { homeTeam, awayTeam } = ctx;
 
   // 홈 어드밴티지는 홈 팀에만 (기존: isHomeA 기준으로 원정 팀에 +2가 붙는 경우가 있었음)
-  const dhPenalty = ctx.dhPenalty;
-  const powerHome = (homeTeam.rating || 50) + 2 - dhPenalty + rand(-12, 12);
-  const powerAway = (awayTeam.rating || 50) - dhPenalty + rand(-12, 12);
 
-  // 기존: 홈 팀 최소 1점 고정(홈 팀은 영봉패가 불가능) → 양 팀 모두 0점 가능
-  // 상대 선발 투수가 좋을수록 득점이 줄어듦 (평균자책점 편차가 생기도록)
-  const spAdj = sp => sp ? (getPlayerOvrMetrics(sp).rawCurrentOvr - 50) * 0.06 : 0;
-  let scoreHome = Math.max(0, Math.round(3 + (homeTeam.rating - 50) * 0.08 - spAdj(ctx.awayStarter) + rand(0, 5)));
-  let scoreAway = Math.max(0, Math.round(3 + (awayTeam.rating - 50) * 0.08 - spAdj(ctx.homeStarter) + rand(0, 5)));
-  // 동점이면 연장전: 대부분 승부가 나지만 약 8%는 11회 무승부 (리그 전체 약 1.5~2%)
-  if (scoreHome === scoreAway && Math.random() >= 0.08) {
-    if (powerHome >= powerAway) scoreHome += 1;
-    else scoreAway += 1;
-  }
+  // 예전: 3 + 전력 × 0.08 + 0~5 난수 → 점수가 늘 2~9점, 전력 차이가 거의 안 드러남
+  // 지금: 포스트시즌과 같은 득점 모델 (전력 + 그날 선발 → 기대 득점, 음이항 분포). 동점이면 약 8%는 11회 무승부
+  const [scoreHome, scoreAway] = quickGameScores(homeTeam, awayTeam, ctx, { base: REG_RUNS_PER_TEAM, tieKeep: 0.08 });
   return applyGameResult(ctx, scoreHome, scoreAway, null);
 }
 
@@ -7614,9 +7604,11 @@ function postseasonDayStep(options = {}) {
    점수는 감마-포아송(음이항) 분포로 뽑아 0점 완봉 · 두 자릿수 득점도 가끔 나옴.
    앞 라운드를 치르고 올라온 팀은 그 경기 수만큼 마운드 소모 페널티(경기당 0.3, 최대 4) → 쉬고 기다린 상위 시드가 유리.
    점수 분포·시드별 우승 확률은 커밋 메모 참고 (5위 팀 우승은 1% 안팎). */
-function psTeamStrength(t, sp) {
+const REG_RUNS_PER_TEAM = 5.0; // 정규시즌 팀당 평균 득점 (KBO 최근 5점 안팎)
+// 팀 힘: 현재 전력 + 그날 선발. 포스트시즌은 정규시즌 승률도 반영(useRecord)
+function psTeamStrength(t, sp, useRecord = true) {
   const games = (t.w || 0) + (t.l || 0);
-  const wp = games ? (t.w || 0) / games : 0.5;
+  const wp = useRecord && games ? (t.w || 0) / games : 0.5;
   const spOvr = sp ? toScale20To80(getPlayerOvrMetrics(sp).rawCurrentOvr) : 50;
   return ((t.rating || 50) - 55) * 0.6 + (wp - 0.5) * 30 + (spOvr - 50) * 0.18;
 }
@@ -7640,13 +7632,18 @@ function psWornPenalty(t) {
   return Math.min(4, earlier * 0.3);
 }
 function psQuickScores(home, away, ctx) {
-  const sH = psTeamStrength(home, ctx.homeStarter) - psWornPenalty(home), sA = psTeamStrength(away, ctx.awayStarter) - psWornPenalty(away);
+  return quickGameScores(home, away, ctx, { base: 4.3, tieKeep: 0.02, useRecord: true, worn: true });
+}
+// 빠른 경기 결과 공용 (정규시즌·포스트시즌)
+function quickGameScores(home, away, ctx, { base = REG_RUNS_PER_TEAM, tieKeep = 0.08, useRecord = false, worn = false } = {}) {
+  const sH = psTeamStrength(home, ctx.homeStarter, useRecord) - (worn ? psWornPenalty(home) : 0);
+  const sA = psTeamStrength(away, ctx.awayStarter, useRecord) - (worn ? psWornPenalty(away) : 0);
   const d = sH - sA;
-  const muH = 4.3 * Math.exp(0.04 * d + 0.03), muA = 4.3 * Math.exp(-0.04 * d - 0.03);
+  const muH = base * Math.exp(0.04 * d + 0.03), muA = base * Math.exp(-0.04 * d - 0.03);
   let sh = psRunsSample(muH), sa = psRunsSample(muA);
   if (sh === sa) {
-    // 연장: 대부분 승부가 나고, 15회 무승부는 아주 드묾
-    if (Math.random() < 0.02) return [sh, sa];
+    // 연장: 대부분 승부가 남 (정규시즌 약 8%는 11회 무승부, 포스트시즌 15회 무승부는 아주 드묾)
+    if (Math.random() < tieKeep) return [sh, sa];
     const pHome = 1 / (1 + Math.exp(-(0.08 * d + 0.06)));
     if (Math.random() < pHome) sh += 1; else sa += 1;
   }
