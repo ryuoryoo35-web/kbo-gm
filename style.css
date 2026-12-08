@@ -1419,3 +1419,8 @@ body.start-open { overflow: hidden; }
 .start-profile input, .start-profile select { width: 100%; padding: 10px 12px; font-size: 1rem; }
 /* 트레이드 조언 */
 .trade-advice { margin: 8px 0; padding: 8px 10px; border-radius: var(--radius-xs); background: rgba(96, 165, 250, 0.08); border: 1px solid rgba(96, 165, 250, 0.3); display: grid; gap: 2px; }
+
+/* 심화 에디터 연봉: 금액 + 통화 */
+.sal-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; }
+.sal-row input { width: 100%; min-width: 0; }
+.sal-row select { width: auto !important; min-width: 120px; }
