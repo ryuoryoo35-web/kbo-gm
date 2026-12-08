@@ -64,6 +64,7 @@ function staffForRole(team, roles, key) {
   // 실효 능력: 50 + (능력-50) × 효과
   return cand.sort((a, b) => (50 + (val(b.s) - 50) * b.eff) - (50 + (val(a.s) - 50) * a.eff))[0];
 }
+function roleCellHtml(s) { return `${esc(s.role)}${s.interim ? " 대행" : ""}${s.subRole ? `<br><span class="role-sub">겸 ${esc(s.subRole)}</span>` : ""}`; }
 function roleLabel(s) { return `${s.role}${s.interim ? " 대행" : ""}${s.subRole ? ` · 겸 ${s.subRole}` : ""}`; }
 // 단장은 AI 구단에만 (유저 구단의 단장은 유저 본인)
 const GM_ROLE = "단장";
@@ -3322,7 +3323,7 @@ function renderFront() {
   } else if (activeFrontSubTab === "STAFF") {
     const ageOf = s => s.birthDate ? state.seasonYear - parseInt(s.birthDate.slice(0, 4), 10) : "-";
     const tbl = (title, list, is2nd) => `<div class="section-title">${title}</div><div class="table-wrap"><table class="staff-tbl staff-tbl-front"><thead><tr><th>보직</th><th>이름</th><th>나이</th><th>국적</th><th>역량</th><th>연봉</th><th>계약만료</th>${team.isUser ? "<th></th>" : ""}</tr></thead><tbody>${list.map((s, i) => `
-      <tr><td>${esc(roleLabel(s))}</td><td><span class="clickable-name" onclick="detailCtx.staffReturn='front';openStaffDetailPage(${team.id}, ${i}, ${is2nd})">${esc(s.name)}</span></td><td>${ageOf(s)}</td><td>${esc(s.nationality || "대한민국")}</td><td>${toScale20To80(s.skill)}</td><td>${formatWon(s.salaryWon)}</td><td>${s.contractYears ? state.seasonYear + s.contractYears - 1 : "-"}</td>${team.isUser ? `<td><button class="btn-xs btn-fire" onclick="fireStaffFromFront(${team.id}, ${i}, ${is2nd})">해고</button></td>` : ""}</tr>`).join("")}</tbody></table></div>`;
+      <tr><td class="role-cell">${roleCellHtml(s)}</td><td><span class="clickable-name" onclick="detailCtx.staffReturn='front';openStaffDetailPage(${team.id}, ${i}, ${is2nd})">${esc(s.name)}</span></td><td>${ageOf(s)}</td><td>${esc(s.nationality || "대한민국")}</td><td>${toScale20To80(s.skill)}</td><td>${formatWon(s.salaryWon)}</td><td>${s.contractYears ? state.seasonYear + s.contractYears - 1 : "-"}</td>${team.isUser ? `<td><button class="btn-xs btn-fire" onclick="fireStaffFromFront(${team.id}, ${i}, ${is2nd})">해고</button></td>` : ""}</tr>`).join("")}</tbody></table></div>`;
     setHtml("frontStaffBox", tbl(`${esc(team.name)} (1군)`, team.staffList || [], false) + `<div class="mt-10"></div>` + tbl(`${esc((st && st.name) || "2군")}`, (st && st.staffList) || [], true));
   }
 }

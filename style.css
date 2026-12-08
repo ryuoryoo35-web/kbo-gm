@@ -1424,3 +1424,6 @@ body.start-open { overflow: hidden; }
 .sal-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; }
 .sal-row input { width: 100%; min-width: 0; }
 .sal-row select { width: auto !important; min-width: 120px; }
+
+td.role-cell { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; line-height: 1.3; max-width: none !important; }
+td.role-cell .role-sub { font-size: 0.85em; opacity: 0.75; white-space: nowrap; }
