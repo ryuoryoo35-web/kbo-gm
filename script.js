@@ -9912,7 +9912,12 @@ function liveFieldHtml(g) {
   tags.push(`<div class="lvf-tag is-p" style="left:50%;top:66%;${ps}"><b>${esc(rec.p.name)}</b><span>${liveThrow(rec.p)}투 · ${rec.pitches}구</span></div>`);
   const RB = [[67, 70], [50, 54], [33, 70]];
   g.bases.forEach((r, i) => { if (r) tags.push(`<div class="lvf-run" style="left:${RB[i][0]}%;top:${RB[i][1]}%;${rs}">${esc(r.p.name)}</div>`); });
-  if (!g.over) { const b = liveCurBatter(g); tags.push(`<div class="lvf-run is-bat" style="left:50%;top:84%;${bs}">${esc(b.name)}</div>`); }
+  if (!g.over) {
+    // 우타자는 3루 쪽(왼쪽) 타석, 좌타자는 1루 쪽(오른쪽). 양타는 투수 반대 손으로
+    const b = liveCurBatter(g);
+    const lefty = b.bats === "L" || (b.bats === "S" && rec.p.throws !== "L");
+    tags.push(`<div class="lvf-run is-bat" style="left:${lefty ? 70 : 30}%;top:85%;${bs}">${esc(b.name)}<small>${lefty ? "좌타" : "우타"}${b.bats === "S" ? "(양)" : ""}</small></div>`);
+  }
   return `<div class="lv-field"><div class="lvf-grass"></div><div class="lvf-diamond"></div>${tags.join("")}</div>`;
 }
 function liveScoreboard(g) {
