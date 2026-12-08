@@ -2289,6 +2289,7 @@ function advanceNextSeasonYear() {
       p.recentPitchLog3d = []; // 새 시즌엔 경기일 번호가 0부터 다시 시작하므로 지난 시즌 투구 기록 정리
       accumulateCareer(p, t);
       p.stats = createEmptyStats();
+      p.stats2 = createEmptyStats();
       if (p.pendingContract) {
         const pc = p.pendingContract;
         p.contract = { ...pc, years: pc.years + 1, signedYear: state.seasonYear };
@@ -2668,12 +2669,66 @@ function simulateDetailedGame(teamA, teamB, isHomeA, options = { isDoubleHeaderS
 
 // 경기 결과 반영 (승패·팬·구단주·선수 기록·부상·내 팀 기록). box가 있으면 실제 경기 기록 사용
 // 간이 심: 투구 아웃·자책으로 피안타/피홈런/볼넷 추정
-function addAllowedEst(p, o, e) {
-  const st = p.stats;
+function addAllowedEst(p, o, e, st = p.stats) {
   const ip = o / 3;
   st.ha = (st.ha || 0) + Math.max(0, Math.round(ip * 0.72 + e * 0.5 + (Math.random() * 2 - 1)));
   st.hra = (st.hra || 0) + Math.max(0, Math.round((e * 0.22 + ip * 0.04) * (p.armSlot === "UNDER" ? 0.8 : 1) + (Math.random() - 0.6)));
   st.bba = (st.bba || 0) + Math.max(0, Math.round(ip * 0.36 * (1.3 - ((p.control || 50) - 50) * 0.012) + (Math.random() - 0.5)));
+}
+// 타자 한 경기 기록 생성 (1군 간이 심 · 퓨처스 공용)
+function buildBatterLines(batters, oppSp, runs) {
+  const lines = batters.map((p, i) => {
+    const pa = i < 3 ? rand(4, 5) : i < 6 ? rand(3, 5) : rand(3, 4);
+    const L = { p, ab: 0, h: 0, hr: 0, bb: 0, so: 0, sb: 0, rbi: 0, r: 0, d2: 0, d3: 0, cs: 0 };
+    const dShare = Math.max(0.1, Math.min(0.35, 0.2 + ((p.gap || 50) - 55) * 0.003));
+    const tShare = Math.max(0.003, Math.min(0.05, 0.02 + ((p.speed || 50) - 55) * 0.0008));
+    const pm = oppSp ? platoonMods(p, oppSp) : { k: 1, hr: 1, bb: 1, babip: 0 };
+    const bbP = Math.max(0.03, Math.min(0.15, (0.08 + ((p.eye || 50) - 50) * 0.0018) * pm.bb));
+    const soP = Math.max(0.08, Math.min(0.32, (0.19 - ((p.contact || 50) - 50) * 0.0025 + ((p.power || 50) - 50) * 0.001) * pm.k));
+    const hitP = Math.max(0.22, Math.min(0.375, 0.315 + pm.babip + ((p.contact || 50) - 50) * 0.0024)); // 인플레이 타구 안타 확률
+    const hrP = Math.max(0.01, Math.min(0.26, (0.075 + ((p.power || 50) - 50) * 0.0038) * pm.hr));  // 안타 중 홈런 비율
+    for (let k = 0; k < pa; k++) {
+      const r = Math.random();
+      if (r < bbP) { L.bb += 1; continue; }
+      L.ab += 1;
+      if (r < bbP + soP) { L.so += 1; continue; }
+      if (Math.random() < hitP) {
+        L.h += 1;
+        if (Math.random() < hrP) L.hr += 1;
+        else { const x = Math.random(); if (x < tShare) L.d3 += 1; else if (x < tShare + dShare) L.d2 += 1; }
+      }
+    }
+    const onFirst = L.h - L.hr + L.bb;
+    const stealAtt = Math.max(0, ((p.steal || p.speed || 50) - 52)) * 0.0085;
+    for (let k = 0; k < onFirst; k++) if (Math.random() < stealAtt) { if (Math.random() < 0.72 + ((p.steal || 50) - 50) * 0.004) L.sb += 1; else L.cs += 1; }
+    return L;
+  });
+  let rbiLeft = Math.max(0, Math.round((runs || 0) * 0.9));
+  lines.forEach(L => { const r = Math.min(rbiLeft, L.hr * (1 + (Math.random() < 0.45 ? rand(1, 2) : 0))); L.rbi += r; rbiLeft -= r; });
+  let guard = 0;
+  while (lines.length && rbiLeft > 0 && guard++ < 50) {
+    const w = lines.map((L, i) => (L.h + L.bb * 0.3 + 0.2) * (i >= 2 && i <= 5 ? 1.6 : 1));
+    let x = Math.random() * w.reduce((a, b) => a + b, 0);
+    const L = lines.find((_, i) => (x -= w[i]) < 0) || lines[0];
+    L.rbi += 1; rbiLeft -= 1;
+  }
+  // 득점: 홈런 친 타자는 자기 득점, 나머지 팀 득점은 출루 많이 한 타자에게 배분
+  let runsLeft = Math.max(0, runs || 0);
+  lines.forEach(L => { const r = Math.min(runsLeft, L.hr); L.r += r; runsLeft -= r; });
+  let g2 = 0;
+  while (lines.length && runsLeft > 0 && g2++ < 60) {
+    const w = lines.map(L => Math.max(0, L.h - L.hr) + L.bb + L.d2 * 0.5 + L.d3 + L.sb * 0.4 + 0.05);
+    let x = Math.random() * w.reduce((a, b) => a + b, 0);
+    const L = lines.find((_, i) => (x -= w[i]) < 0) || lines[0];
+    L.r += 1; runsLeft -= 1;
+  }
+  return lines;
+}
+function addBatterLine(st, L) {
+  st.r = (st.r || 0) + L.r; st.d2 = (st.d2 || 0) + L.d2; st.d3 = (st.d3 || 0) + L.d3; st.cs = (st.cs || 0) + L.cs;
+  st.gsb = (st.gsb || 0) + 1;
+  st.ab += L.ab; st.h += L.h; st.hr += L.hr; st.rbi += L.rbi;
+  st.bb = (st.bb || 0) + L.bb; st.so += L.so; st.sb = (st.sb || 0) + L.sb;
 }
 function applyGameResult(ctx, scoreHome, scoreAway, box = null) {
   const { homeTeam, awayTeam, isRival, att, homeStarter, awayStarter, homeBatters, awayBatters } = ctx;
@@ -2772,51 +2827,7 @@ function applyGameResult(ctx, scoreHome, scoreAway, box = null) {
 
     // 타석 단위로 결과 생성 (볼넷·삼진·안타·홈런·도루), 타점은 팀 득점에 맞춰 배분
     const oppSp = (sides.find(x => x.t === opp) || {}).starter;
-    const lines = batters.map((p, i) => {
-      const pa = i < 3 ? rand(4, 5) : i < 6 ? rand(3, 5) : rand(3, 4);
-      const L = { p, ab: 0, h: 0, hr: 0, bb: 0, so: 0, sb: 0, rbi: 0, r: 0, d2: 0, d3: 0, cs: 0 };
-      const dShare = Math.max(0.1, Math.min(0.35, 0.2 + ((p.gap || 50) - 55) * 0.003));
-      const tShare = Math.max(0.003, Math.min(0.05, 0.02 + ((p.speed || 50) - 55) * 0.0008));
-      const pm = oppSp ? platoonMods(p, oppSp) : { k: 1, hr: 1, bb: 1, babip: 0 };
-      const bbP = Math.max(0.03, Math.min(0.15, (0.08 + ((p.eye || 50) - 50) * 0.0018) * pm.bb));
-      const soP = Math.max(0.08, Math.min(0.32, (0.19 - ((p.contact || 50) - 50) * 0.0025 + ((p.power || 50) - 50) * 0.001) * pm.k));
-      const hitP = Math.max(0.22, Math.min(0.375, 0.315 + pm.babip + ((p.contact || 50) - 50) * 0.0024)); // 인플레이 타구 안타 확률
-      const hrP = Math.max(0.01, Math.min(0.26, (0.075 + ((p.power || 50) - 50) * 0.0038) * pm.hr));  // 안타 중 홈런 비율
-      for (let k = 0; k < pa; k++) {
-        const r = Math.random();
-        if (r < bbP) { L.bb += 1; continue; }
-        L.ab += 1;
-        if (r < bbP + soP) { L.so += 1; continue; }
-        if (Math.random() < hitP) {
-          L.h += 1;
-          if (Math.random() < hrP) L.hr += 1;
-          else { const x = Math.random(); if (x < tShare) L.d3 += 1; else if (x < tShare + dShare) L.d2 += 1; }
-        }
-      }
-      const onFirst = L.h - L.hr + L.bb;
-      const stealAtt = Math.max(0, ((p.steal || p.speed || 50) - 52)) * 0.0085;
-      for (let k = 0; k < onFirst; k++) if (Math.random() < stealAtt) { if (Math.random() < 0.72 + ((p.steal || 50) - 50) * 0.004) L.sb += 1; else L.cs += 1; }
-      return L;
-    });
-    let rbiLeft = Math.max(0, Math.round((runs || 0) * 0.9));
-    lines.forEach(L => { const r = Math.min(rbiLeft, L.hr * (1 + (Math.random() < 0.45 ? rand(1, 2) : 0))); L.rbi += r; rbiLeft -= r; });
-    let guard = 0;
-    while (lines.length && rbiLeft > 0 && guard++ < 50) {
-      const w = lines.map((L, i) => (L.h + L.bb * 0.3 + 0.2) * (i >= 2 && i <= 5 ? 1.6 : 1));
-      let x = Math.random() * w.reduce((a, b) => a + b, 0);
-      const L = lines.find((_, i) => (x -= w[i]) < 0) || lines[0];
-      L.rbi += 1; rbiLeft -= 1;
-    }
-    // 득점: 홈런 친 타자는 자기 득점, 나머지 팀 득점은 출루 많이 한 타자에게 배분
-    let runsLeft = Math.max(0, runs || 0);
-    lines.forEach(L => { const r = Math.min(runsLeft, L.hr); L.r += r; runsLeft -= r; });
-    let g2 = 0;
-    while (lines.length && runsLeft > 0 && g2++ < 60) {
-      const w = lines.map(L => Math.max(0, L.h - L.hr) + L.bb + L.d2 * 0.5 + L.d3 + L.sb * 0.4 + 0.05);
-      let x = Math.random() * w.reduce((a, b) => a + b, 0);
-      const L = lines.find((_, i) => (x -= w[i]) < 0) || lines[0];
-      L.r += 1; runsLeft -= 1;
-    }
+    const lines = buildBatterLines(batters, oppSp, runs);
     lines.forEach(L => {
       const p = L.p;
       p.stats.r = (p.stats.r || 0) + L.r; p.stats.d2 = (p.stats.d2 || 0) + L.d2; p.stats.d3 = (p.stats.d3 || 0) + L.d3; p.stats.cs = (p.stats.cs || 0) + L.cs;
@@ -2880,6 +2891,77 @@ function getSecondTeamStrength(st) {
   return vals.length ? vals.reduce((a, v) => a + v, 0) / vals.length : 45;
 }
 
+// 퓨처스 개인 기록은 p.stats2 (1군 기록·통산과 분리)
+function ensureStats2(p) { if (!p.stats2) p.stats2 = createEmptyStats(); return p.stats2; }
+function futuresRoster(st) {
+  const ft = getFirstTeamByCode(st.firstTeamCode);
+  return ft ? ft.roster.filter(p => p.level === "2군" && !p.injury) : [];
+}
+function pickFuturesStarter(st, pool) {
+  ensureLineupSlots(st);
+  const size = Math.max(1, Number(st.rotationSize) || 5);
+  const byId = new Map(pool.map(p => [p.id, p]));
+  const rested = p => !(p.recentPitchLog3d || []).some(l => { const d = (state.gamesPlayed || 0) - l.day; return l.pitches >= 50 && d >= 0 && d < 4; });
+  for (let i = 0; i < size; i++) {
+    const c = byId.get(st.rotation[((st.rotationIdx || 0) + i) % size]);
+    if (c && isPitcherPos(c.pos) && rested(c)) { st.rotationIdx = ((st.rotationIdx || 0) + i + 1) % size; return c; }
+  }
+  const lastDay = p => ((p.recentPitchLog3d || [])[0] || { day: -99 }).day;
+  return pool.filter(p => isPitcherPos(p.pos) && rested(p)).sort((a, b) => (a.pos === "SP" ? 0 : 1) - (b.pos === "SP" ? 0 : 1) || lastDay(a) - lastDay(b))[0] || null;
+}
+function pickFuturesBatters(st, pool, oppSp) {
+  ensureLineupSlots(st);
+  const split = oppSp && oppSp.throws === "L" ? "LHP" : "RHP";
+  const byId = new Map(pool.map(p => [p.id, p]));
+  const picked = [], seen = new Set();
+  const add = p => { if (p && !isPitcherPos(p.pos) && !seen.has(p.id) && picked.length < 9) { seen.add(p.id); picked.push(p); } };
+  (st.lineups[split] || []).forEach(x => add(byId.get(x.playerId)));
+  // 빈 칸: 능력 상위 위주로, 가끔 다른 선수도 출전 (2군은 고르게 기회)
+  pool.filter(p => !isPitcherPos(p.pos) && !seen.has(p.id)).map(p => ({ p, k: batterOvr(p) + rand(0, 15) })).sort((a, b) => b.k - a.k).forEach(x => add(x.p));
+  return picked;
+}
+function applyFuturesSide(side, oppSide) {
+  const { pool, starter, batters, runs, oppRuns, won, lost } = side;
+  const used = new Set();
+  const g = p => { if (used.has(p.id)) return; used.add(p.id); ensureStats2(p).g += 1; };
+  let starterOuts = 0, starterEr = 0;
+  if (starter) {
+    const s2 = ensureStats2(starter);
+    starterOuts = Math.max(9, Math.min(24, Math.round(17 - oppRuns * 0.9 + ((starter.stuff || 50) - 50) / 10 + rand(-3, 3))));
+    starterEr = Math.min(oppRuns, Math.round(oppRuns * Math.min(1, starterOuts / 27 * 1.15) * (0.66 + Math.random() * 0.2)));
+    s2.ipOuts += starterOuts; s2.er += starterEr; s2.gs = (s2.gs || 0) + 1;
+    s2.k += Math.max(0, Math.round(starterOuts / 3 * (0.68 + ((starter.stuff || 50) - 50) * 0.011) + rand(-1, 1)));
+    addAllowedEst(starter, starterOuts, starterEr, s2);
+    if (won && starterOuts >= 15) s2.w += 1; else if (lost && starterEr >= Math.ceil(oppRuns / 2)) s2.l += 1;
+    logPitchOuting(starter, Math.min(100, Math.round(starterOuts * 5.3 + rand(-6, 8))));
+    g(starter);
+  }
+  let outsLeft = Math.max(0, 27 - starterOuts), erLeft = Math.max(0, Math.round((oppRuns - starterEr) * 0.8));
+  // 불펜: 선발 로테이션·최근 등판 투수 제외, 구원 투수 우선
+  const rot = new Set((side.st.rotation || []).slice(0, Math.max(1, Number(side.st.rotationSize) || 5)).filter(Boolean));
+  const tired = p => (p.recentPitchLog3d || []).some(l => { const d = (state.gamesPlayed || 0) - l.day; return d >= 0 && (d < 1 || (d < 4 && l.pitches >= 40)); });
+  const avail = pool.filter(p => isPitcherPos(p.pos) && p !== starter && !rot.has(p.id) && !tired(p));
+  const rpOnly = avail.filter(p => p.pos !== "SP");
+  const pen = rpOnly.length >= 3 ? rpOnly : avail;
+  const rps = [];
+  while (outsLeft > 0 && pen.length && rps.length < 4) {
+    const rp = pen.splice(rand(0, pen.length - 1), 1)[0];
+    const last = rps.length === 3 || pen.length === 0;
+    const o = last ? outsLeft : Math.min(outsLeft, rand(3, 6));
+    const e = last || outsLeft === o ? erLeft : Math.min(erLeft, Math.round(erLeft * o / Math.max(1, outsLeft)));
+    const s2 = ensureStats2(rp);
+    s2.ipOuts += o; s2.er += e; s2.k += Math.max(0, Math.round(o / 3 * (0.8 + ((rp.stuff || 50) - 50) * 0.015) + rand(-1, 1)));
+    addAllowedEst(rp, o, e, s2);
+    logPitchOuting(rp, Math.round(o * 5 + rand(0, 8)));
+    outsLeft -= o; erLeft -= e; rps.push(rp); g(rp);
+  }
+  if (rps.length) {
+    if (won && starterOuts < 15) ensureStats2(rps[0]).w += 1;
+    else if (lost && (!starter || starterEr < Math.ceil(oppRuns / 2))) ensureStats2(rps[rps.length - 1]).l += 1;
+    if (won && runs - oppRuns <= 3 && rps.length >= 2) ensureStats2(rps[rps.length - 1]).sv += 1;
+  }
+  buildBatterLines(batters, oppSide.starter, runs).forEach(L => { addBatterLine(ensureStats2(L.p), L); g(L.p); });
+}
 function simulateFuturesDay() {
   const teams = state.secondTeams || [];
   if (teams.length < 2 || Math.random() > 0.8) return;
@@ -2887,10 +2969,17 @@ function simulateFuturesDay() {
   for (let i = 0; i + 1 < shuffled.length; i += 2) {
     const a = shuffled[i], b = shuffled[i + 1];
     const ra = getSecondTeamStrength(a), rb = getSecondTeamStrength(b);
-    let sa = Math.max(0, Math.round(3 + (ra - 50) * 0.12 + rand(0, 5)));
-    let sb = Math.max(0, Math.round(3 + (rb - 50) * 0.12 + rand(0, 5)));
+    const pa = futuresRoster(a), pb = futuresRoster(b);
+    const spA = pickFuturesStarter(a, pa), spB = pickFuturesStarter(b, pb);
+    const spAdj = sp => sp ? (getPlayerOvrMetrics(sp).rawCurrentOvr - 50) * 0.06 : 0;
+    let sa = Math.max(0, Math.round(3 + (ra - 50) * 0.12 - spAdj(spB) + rand(0, 5)));
+    let sb = Math.max(0, Math.round(3 + (rb - 50) * 0.12 - spAdj(spA) + rand(0, 5)));
     if (sa === sb) { if (ra + rand(-8, 8) >= rb) sa += 1; else sb += 1; }
     if (sa > sb) { a.w += 1; b.l += 1; } else { b.w += 1; a.l += 1; }
+    const A = { st: a, pool: pa, starter: spA, batters: pickFuturesBatters(a, pa, spB), runs: sa, oppRuns: sb, won: sa > sb, lost: sa < sb };
+    const B = { st: b, pool: pb, starter: spB, batters: pickFuturesBatters(b, pb, spA), runs: sb, oppRuns: sa, won: sb > sa, lost: sb < sa };
+    applyFuturesSide(A, B);
+    applyFuturesSide(B, A);
   }
 }
 
@@ -3552,6 +3641,7 @@ function renderRoster() {
   const squadFilter = getVal("squadFilter", "ALL") || "ALL";
   const posFilter = getVal("posFilter", "ALL") || "ALL";
   const schoolQuery = getVal("schoolSearchInput").trim().toLowerCase();
+  const nameQuery = getVal("nameSearchInput").trim().toLowerCase().replace(/\s+/g, "");
 
   const team = getTeamById(teamId);
 
@@ -3582,6 +3672,10 @@ function renderRoster() {
         return d === "ALL" || p.pos === d;
       }
       return true;
+    })
+    .filter(({ p }) => {
+      if (!nameQuery) return true;
+      return `${p.name || ""}${p.nickname || ""}`.toLowerCase().replace(/\s+/g, "").includes(nameQuery) || String(p.number) === nameQuery;
     })
     .filter(({ p }) => {
       if (!schoolQuery) return true;
@@ -3765,6 +3859,9 @@ function setNextStarter(idx) {
   renderLineup();
 }
 
+// 라인업 기록표: 1군 보기는 1군 기록, 2군 보기는 퓨처스 기록
+let lineupStatLevel = "1군";
+const lvStats = p => (lineupStatLevel === "2군" ? (p.stats2 || createEmptyStats()) : (p.stats || createEmptyStats()));
 // 라인업 > 야수진: 상단 야수 기록표 + 타순(선수·수비 위치) + 벤치
 function renderBatterLineupTables(firstTeam, batters, slots, batterItems, posItems) {
   const lg = leagueConsts();
@@ -3776,11 +3873,11 @@ function renderBatterLineupTables(firstTeam, batters, slots, batterItems, posIte
     const x = slotOf.get(a.id), y = slotOf.get(b.id);
     if (x && y) return x.i - y.i;
     if (x || y) return x ? -1 : 1;
-    return ((b.stats.ab || 0) + (b.stats.bb || 0)) - ((a.stats.ab || 0) + (a.stats.bb || 0));
+    return ((lvStats(b).ab || 0) + (lvStats(b).bb || 0)) - ((lvStats(a).ab || 0) + (lvStats(a).bb || 0));
   });
   const head = ["포지션", "#", "이름", "투", "타", "경기(선발)", "타석", "타수", "득점", "안타", "2루타", "3루타", "홈런", "타점", "볼넷", "삼진", "도루(실패)", "타율", "출루율", "장타율", "OPS", "WAR"];
   const rows = sorted.map(p => {
-    const s = { ...createEmptyStats(), ...(p.stats || {}) };
+    const s = { ...createEmptyStats(), ...(lvStats(p) || {}) };
     const sl = slotOf.get(p.id);
     const slg = s.ab ? (s.h + s.d2 + 2 * s.d3 + 3 * s.hr) / s.ab : null;
     const ob = (s.ab + (s.bb || 0)) ? (s.h + (s.bb || 0)) / (s.ab + (s.bb || 0)) : null;
@@ -3791,7 +3888,7 @@ function renderBatterLineupTables(firstTeam, batters, slots, batterItems, posIte
   const byId2 = new Map(batters.map(p => [p.id, p]));
   setHtml("batterLineupList", `<div class="table-wrap"><table class="lu-rot"><thead><tr><th>#</th><th>타</th><th>타자</th><th>수비</th><th>타율</th><th>홈런</th><th>타점</th></tr></thead><tbody>${slots.map((slot, idx) => {
     const p = byId2.get(slot.playerId);
-    const s = p ? { ...createEmptyStats(), ...p.stats } : null;
+    const s = p ? { ...createEmptyStats(), ...lvStats(p) } : null;
     return `<tr>
       <td>${idx + 1}</td><td>${p ? p.bats : ""}</td>
       <td class="ta-left"><select aria-label="${idx + 1}번 타자" onchange="updateBatterSlot(${idx}, this.value, null)"><option value="">-- 선수 선택 --</option>${optionsHtml(batterItems, slot.playerId)}</select></td>
@@ -3802,7 +3899,7 @@ function renderBatterLineupTables(firstTeam, batters, slots, batterItems, posIte
 
   const bench = sorted.filter(p => !slotOf.has(p.id));
   setHtml("batterBenchList", bench.length ? `<div class="table-wrap"><table class="lu-pen"><thead><tr><th>타</th><th>이름</th><th>포지션</th><th>타율</th><th>홈런</th><th>도루</th><th>상태</th></tr></thead><tbody>${bench.map(p => {
-    const s = { ...createEmptyStats(), ...p.stats };
+    const s = { ...createEmptyStats(), ...lvStats(p) };
     const resting = (firstTeam.restingTwo || []).includes(p.id);
     return `<tr><td>${p.bats}</td><td class="ta-left">${nameLink(p)}</td><td>${posKorean(p)}</td><td>${avg(s)}</td><td>${s.hr}</td><td>${s.sb || 0}</td><td>${p.injury ? '<span class="res-loss">부상</span>' : resting ? "휴식" : "대기"}</td></tr>`;
   }).join("")}</tbody></table></div>` : `<div class="sub-info">벤치 야수가 없습니다.</div>`);
@@ -3814,12 +3911,12 @@ function renderPitchingStaff(firstTeam, target, pitchers, rotSize) {
   const roleOf = p => p.id === target.closerId ? "CL" : p.id === target.setupId ? "SU" : inRotation.has(p.id) ? "SP" : "MR";
   const order = { SP: 0, SU: 2, MR: 1, CL: 3 };
   const rotIdx = id => target.rotation.indexOf(id);
-  const sorted = [...pitchers].sort((a, b) => order[roleOf(a)] - order[roleOf(b)] || (roleOf(a) === "SP" ? rotIdx(a.id) - rotIdx(b.id) : (b.stats.ipOuts || 0) - (a.stats.ipOuts || 0)));
+  const sorted = [...pitchers].sort((a, b) => order[roleOf(a)] - order[roleOf(b)] || (roleOf(a) === "SP" ? rotIdx(a.id) - rotIdx(b.id) : (lvStats(b).ipOuts || 0) - (lvStats(a).ipOuts || 0)));
   const lg = leagueConsts();
   const nameLink = p => `<span class="clickable-name" onclick="openPlayerDetailPage(${firstTeam.id}, ${firstTeam.roster.indexOf(p)}, 'lineup')">${esc(p.name)}</span>`;
   const head = ["보직", "#", "이름", "투", "경기", "선발", "승", "패", "세", "홀", "이닝", "피안타", "피홈런", "자책", "볼넷", "삼진", "ERA", "WHIP", "HR/9", "BB/9", "K/9", "FIP", "WAR"];
   const rows = sorted.map(p => {
-    const s = { ...createEmptyStats(), ...(p.stats || {}) };
+    const s = { ...createEmptyStats(), ...(lvStats(p) || {}) };
     const o = s.ipOuts;
     const fip = calcFip(s, lg);
     return [roleOf(p), p.number, nameLink(p), p.throws, s.g, s.gs || 0, s.w, s.l, s.sv, s.hld, ipText(o), s.ha || 0, s.hra || 0, s.er, s.bba || 0, s.k,
@@ -3833,7 +3930,7 @@ function renderPitchingStaff(firstTeam, target, pitchers, rotSize) {
   const lastPitch = p => { const l = (p.recentPitchLog3d || [])[0]; if (!l) return "-"; const d = (state.gamesPlayed || 0) - l.day; return d < 0 || d > 7 ? "-" : `${d === 0 ? "오늘" : `${d}일 전`} ${l.pitches}구`; };
   setHtml("rotationList", `<div class="table-wrap"><table class="lu-rot"><thead><tr><th>#</th><th>투</th><th>선발 투수</th><th>선발</th><th>승</th><th>패</th><th>이닝</th><th>ERA</th><th>최근 투구</th></tr></thead><tbody>${Array.from({ length: 6 }, (_, idx) => {
     const p = pitchers.find(x => x.id === target.rotation[idx]);
-    const s = p ? { ...createEmptyStats(), ...p.stats } : null;
+    const s = p ? { ...createEmptyStats(), ...lvStats(p) } : null;
     const off = idx >= rotSize;
     return `<tr class="${off ? "lu-off" : ""}">
       <td><span class="lu-slot ${idx === nextIdx && !off ? "is-next" : ""}">${idx + 1}</span></td>
@@ -3848,10 +3945,10 @@ function renderPitchingStaff(firstTeam, target, pitchers, rotSize) {
   }).join(""));
 
   // 불펜: 보직(마무리/셋업/필승조/추격조/원포인트/스윙맨)
-  const pen = pitchers.filter(p => !inRotation.has(p.id)).sort((a, b) => (b.id === target.closerId) - (a.id === target.closerId) || (b.id === target.setupId) - (a.id === target.setupId) || (b.stats.ipOuts || 0) - (a.stats.ipOuts || 0));
+  const pen = pitchers.filter(p => !inRotation.has(p.id)).sort((a, b) => (b.id === target.closerId) - (a.id === target.closerId) || (b.id === target.setupId) - (a.id === target.setupId) || (lvStats(b).ipOuts || 0) - (lvStats(a).ipOuts || 0));
   const roleOpts = ["마무리", "셋업", ...BULLPEN_ROLES];
   setHtml("bullpenRoleList", pen.length ? `<div class="table-wrap"><table class="lu-pen"><thead><tr><th>투</th><th>불펜</th><th>보직</th><th>이닝</th><th>K/9</th><th>ERA</th><th>세</th><th>홀</th><th>최근 투구</th></tr></thead><tbody>${pen.map(p => {
-    const s = { ...createEmptyStats(), ...p.stats };
+    const s = { ...createEmptyStats(), ...lvStats(p) };
     const role = p.id === target.closerId ? "마무리" : p.id === target.setupId ? "셋업" : (target.rpRoles[p.id] || "추격조");
     return `<tr><td>${p.throws}</td><td class="ta-left">${nameLink(p)}</td>
       <td><select class="role-select" aria-label="${esc(p.name)} 보직" onchange="updateBullpenRole('${p.id}', this.value)">${optionsHtml(roleOpts.map(r => [r, r]), role)}</select></td>
@@ -3919,6 +4016,7 @@ function autoFillBestLineup() {
 
 function renderLineup() {
   const { level, firstTeam, target, rosterSource } = getActiveLineupTargetTeam();
+  lineupStatLevel = level;
   ensureTeamLineup(firstTeam);
   ensureLineupSlots(target);
   const rotSize = [3, 4, 5, 6].includes(Number(target.rotationSize)) ? Number(target.rotationSize) : 5;
@@ -4211,12 +4309,14 @@ function calcWar(s, pitcher, pos, lg = leagueConsts()) {
   return (bat + (POS_ADJ_600[pos] || 0) * pa / 600 + 20 * pa / 600) / 10;
 }
 function accumulateCareer(p, tm = null) {
+  const f = p.stats2 || {};
+  if (f.g || f.ab || f.ipOuts) p.seasonLog = [...(p.seasonLog || []), { year: state.seasonYear - 1, team: tm ? tm.name : "", teamId: tm ? tm.id : null, league: "2군", stats: { ...f } }].slice(-40);
   const s = p.stats || {};
   if (!(s.g || s.ab || s.ipOuts)) return;
   s.war = Math.round(calcWar(s, isPitcherPos(p.pos), p.pos) * 10) / 10;
   p.career = careerTotals(p, true);
   p.careerSeasons = (p.careerSeasons || 0) + 1;
-  p.seasonLog = [...(p.seasonLog || []), { year: state.seasonYear - 1, team: tm ? tm.name : "", teamId: tm ? tm.id : null, league: "1군", stats: { ...s } }].slice(-20);
+  p.seasonLog = [...(p.seasonLog || []), { year: state.seasonYear - 1, team: tm ? tm.name : "", teamId: tm ? tm.id : null, league: "1군", stats: { ...s } }].slice(-40);
 }
 // 시즌 종료: 단일 시즌 TOP 10 갱신
 function updateSeasonBests(year) {
@@ -4816,7 +4916,10 @@ function seasonHistoryRows(p, team = null) {
   const tShort = x => { const t = (x.teamId != null && getTeamById(x.teamId)) || state.teams.find(t => t.name === x.team); return t ? teamShort(t) : (x.team ? x.team.split(" ")[0] : "-"); };
   const rows = (p.seasonLog || []).map(x => ({ label: String(x.year), team: tShort(x), league: x.league || "1군", s: x.stats }));
   const cur = { ...(p.stats || {}), war: calcWar(p.stats, isPitcherPos(p.pos), p.pos) };
-  rows.push({ label: `${state.seasonYear}*`, team: team ? teamShort(team) : "-", league: p.level === "1군" ? "1군" : (cur.g ? "1군" : p.level || "-"), s: cur });
+  const fut = p.stats2 || {};
+  const hasFut = fut.g || fut.ab || fut.ipOuts;
+  if (cur.g || !hasFut) rows.push({ label: `${state.seasonYear}*`, team: team ? teamShort(team) : "-", league: p.level === "1군" ? "1군" : (cur.g ? "1군" : p.level || "-"), s: cur });
+  if (hasFut) rows.push({ label: `${state.seasonYear}*`, team: team ? teamShort(team) : "-", league: "2군", s: { ...fut, war: calcWar(fut, isPitcherPos(p.pos), p.pos) } });
   const tot = careerTotals(p, false);
   CAREER_KEYS.forEach(k => { tot[k] = (tot[k] || 0) + (cur[k] || 0); });
   rows.push({ label: `통산`, team: `${(p.careerSeasons || 0) + 1}시즌`, league: "", s: tot });

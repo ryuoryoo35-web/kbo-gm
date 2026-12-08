@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=5.19.7" />
+  <link rel="stylesheet" href="style.css?v=5.19.8" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -273,6 +273,7 @@
             <option value="BATTER">야수</option>
           </select>
           <select id="posDetailFilter" aria-label="세부 포지션 필터" onchange="renderRoster()" style="display:none;"></select>
+          <input type="search" id="nameSearchInput" class="flex-1" placeholder="선수 이름·등번호 검색" aria-label="선수 이름 검색" autocomplete="off" oninput="onRosterSearchInput()" />
           <input type="search" id="schoolSearchInput" class="flex-1" placeholder="출신 지역·학교 검색" aria-label="출신 지역·학교 검색" autocomplete="off" oninput="onRosterSearchInput()" />
         </div>
         <div class="sub-info mb-6" id="rosterSquadCounts"></div>
@@ -1102,6 +1103,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=5.19.7" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=5.19.8" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>
