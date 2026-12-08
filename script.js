@@ -1496,10 +1496,11 @@ function coachGrade(v) {
 }
 function ensureTeamStaff(team, usedNames = new Set()) {
   if (!Array.isArray(team.staffList)) team.staffList = [];
+  resolveSubRoleConflicts(team, team, false);
   const vacant = new Set(team.vacantRoles || []);
   ALL_STAFF_ROLES.forEach((role, idx) => {
     if (vacant.has(role)) return; // 유저 구단 공석은 직접 영입할 때까지 비워 둠
-    if (!team.staffList.some(s => s.role === role)) {
+    if (!team.staffList.some(s => s.role === role || s.subRole === role)) {
       team.staffList.push(createCoachRecord(role, usedNames, team, idx));
     }
   });
@@ -1530,10 +1531,11 @@ function syncGmSlot(team, usedNames = new Set()) {
 
 function ensureSecondTeamStaff(secondTeam, parentTeam, usedNames = new Set()) {
   if (!Array.isArray(secondTeam.staffList)) secondTeam.staffList = [];
+  resolveSubRoleConflicts(secondTeam, parentTeam || null, true);
   const vacant2 = new Set(secondTeam.vacantRoles || []);
   SECOND_REQUIRED_COACH_ROLES.forEach((reqRole, idx) => {
     if (vacant2.has(reqRole)) return;
-    const exists = secondTeam.staffList.some(s => s.role === reqRole);
+    const exists = secondTeam.staffList.some(s => s.role === reqRole || s.subRole === reqRole);
     if (!exists) {
       const dummyTeam = parentTeam || { id: 0, roster: [], staffList: secondTeam.staffList, retiredNumbers: [] };
       const rec = createCoachRecord(reqRole, usedNames, dummyTeam, 100 + idx);
@@ -5437,7 +5439,12 @@ function saveStaffAdvancedEditor() {
   }
   staff.role = nextRole;
   const sub = getVal("sAdvSubRole", staff.subRole || "");
+  const prevSub = staff.subRole || "";
   staff.subRole = nextRole === "감독" || nextRole === GM_ROLE || sub === nextRole || !SUB_ROLE_OPTIONS.includes(sub) ? "" : sub;
+  if (ownerObj) {
+    dismissCoachesCoveredBySub(ownerObj, parentTeam, staff, ownerObj !== parentTeam);
+    if (prevSub && prevSub !== staff.subRole) markRoleVacantIfUncovered(ownerObj, parentTeam, prevSub);
+  }
   staff.salaryWon = Math.round(advSalaryWon("s") / 1000000) * 1000000;
   staff.contractYears = clampInt(getVal("sAdvYears"), 1, 5, 1);
   staff.autoExtend = getVal("sAdvAutoExtend") === "true";
@@ -5461,6 +5468,35 @@ function saveStaffAdvancedEditor() {
 // 코치 시장: 계약이 끝난 코치는 재계약하거나 시장(state.coachFA)으로 나감. AI 구단은 다음 날 공석을 시장에서 채움
 const COACH_HISTORY_MAX = 30;
 function coachAskWon(s) { return Math.max(40000000, Math.round(s.salaryWon * (1 + ((s.skill || 55) - 55) * 0.006) * (0.95 + Math.random() * 0.15) / 1000000) * 1000000); }
+// 겸임 보직과 같은 보직의 전담 코치가 남아 있으면 해고 (남은 계약 연봉 지급)
+function subRoleConflicts(ownerObj, staff) {
+  if (!staff || !staff.subRole) return [];
+  return (ownerObj.staffList || []).filter(x => x !== staff && x.role === staff.subRole && x.role !== "감독" && x.role !== GM_ROLE);
+}
+function dismissCoachesCoveredBySub(ownerObj, parentTeam, staff, is2nd) {
+  const victims = subRoleConflicts(ownerObj, staff);
+  if (!victims.length || typeof state === "undefined" || !state) return [];
+  const label = parentTeam ? (is2nd ? `${parentTeam.name} 2군` : parentTeam.name) : "";
+  victims.forEach(v => {
+    const pay = (v.salaryWon || 0) * Math.max(1, v.contractYears || 1);
+    if (parentTeam) parentTeam.releasePaidWon = (parentTeam.releasePaidWon || 0) + pay;
+    const role = v.role;
+    releaseCoachToMarket(ownerObj, v, label, "해고");
+    if (parentTeam) pushLeagueNews("코치", { 팀: label, 선수: `${role} ${v.name} 해고 (${staff.role} ${staff.name} 겸임)`, 금액: formatWon(pay) });
+  });
+  ownerObj.vacantRoles = (ownerObj.vacantRoles || []).filter(r => r !== staff.subRole);
+  if (parentTeam && typeof ensureTeamBoardAndBudget === "function") ensureTeamBoardAndBudget(parentTeam);
+  return victims;
+}
+function resolveSubRoleConflicts(ownerObj, parentTeam, is2nd) {
+  [...(ownerObj.staffList || [])].forEach(s => { if (s.subRole && ownerObj.staffList.includes(s)) dismissCoachesCoveredBySub(ownerObj, parentTeam, s, is2nd); });
+}
+// 겸임이 풀린 보직은 유저 구단이면 공석으로 (AI는 자동 충원)
+function markRoleVacantIfUncovered(ownerObj, parentTeam, role) {
+  if (!role || !parentTeam || !parentTeam.isUser) return;
+  if ((ownerObj.staffList || []).some(x => x.role === role || x.subRole === role)) return;
+  ownerObj.vacantRoles = [...new Set([...(ownerObj.vacantRoles || []), role])];
+}
 function releaseCoachToMarket(ownerObj, s, fromName, reason = "계약 만료") {
   ownerObj.staffList = (ownerObj.staffList || []).filter(x => x !== s);
   s.prevRole = s.role;
@@ -5510,6 +5546,7 @@ function processCoachMarketFill() {
   const sign = (ownerObj, parentTeam, role, x, label) => {
     const s = x.staff;
     s.role = role; s.salaryWon = x.askWon; s.contractYears = rand(1, 3); s.autoExtend = true;
+    ownerObj.staffList.forEach(o => { if (o.subRole === role) o.subRole = ""; });
     ownerObj.staffList.push(s);
     s.number = pickStaffNumber(parentTeam, s.number || 80, s.id);
     pushLeagueNews("코치", { 팀: label, 선수: `${role} ${s.name} 영입 (전 ${x.fromTeam || "무소속"})`, 금액: formatWon(s.salaryWon) });
@@ -5571,6 +5608,7 @@ function hireCoachFromMarket(faIdx) {
   state.coachFA = state.coachFA.filter(y => y !== x);
   const s = x.staff;
   s.role = role; s.salaryWon = x.askWon; s.contractYears = Math.max(1, Math.min(3, yrs)); s.autoExtend = true;
+  obj.staffList.forEach(o => { if (o.subRole === role) o.subRole = ""; });
   obj.staffList.push(s);
   s.number = pickStaffNumber(team, s.number || 80, s.id);
   obj.vacantRoles = (obj.vacantRoles || []).filter(r => r !== role);
@@ -5590,7 +5628,9 @@ function releaseUserCoach(stayOnPage = false) {
   if (!confirm(`${role} ${staff.name}을(를) 해고할까요?\n남은 계약 ${staff.contractYears || 1}년치 연봉 ${formatWon(pay)}을 지급합니다.${role === "감독" ? (deputy ? `\n수석코치 ${deputy.name}이(가) 감독 대행을 맡고, 수석코치 자리는 공석이 됩니다.` : "\n감독 자리는 공석이 됩니다.") : "\n이 보직은 공석이 됩니다."}`)) return;
   parentTeam.releasePaidWon = (parentTeam.releasePaidWon || 0) + pay;
   const is2nd = ownerObj !== parentTeam;
+  const firedSub = staff.subRole || "";
   releaseCoachToMarket(ownerObj, staff, is2nd ? `${parentTeam.name} 2군` : parentTeam.name, "해고");
+  markRoleVacantIfUncovered(ownerObj, parentTeam, firedSub);
   if (deputy) {
     deputy.role = "감독"; deputy.interim = true;
     ownerObj.vacantRoles = [...new Set([...(ownerObj.vacantRoles || []), "수석코치"])];
@@ -5631,7 +5671,20 @@ function setCoachSubRole(role) {
   const { staff, parentTeam } = getActiveStaffRecord();
   if (!staff || !parentTeam.isUser) return;
   if (staff.role === "감독" || staff.role === GM_ROLE) return;
-  staff.subRole = role && role !== staff.role && SUB_ROLE_OPTIONS.includes(role) ? role : "";
+  const { ownerObj } = getActiveStaffRecord();
+  const is2nd = ownerObj !== parentTeam;
+  const prevSub = staff.subRole || "";
+  const next = role && role !== staff.role && SUB_ROLE_OPTIONS.includes(role) ? role : "";
+  if (next) {
+    const victims = (ownerObj.staffList || []).filter(x => x !== staff && x.role === next && x.role !== "감독");
+    if (victims.length) {
+      const pay = victims.reduce((a, v) => a + (v.salaryWon || 0) * Math.max(1, v.contractYears || 1), 0);
+      if (!confirm(`${staff.name}이(가) ${next}을(를) 겸임하면 기존 ${next} ${victims.map(v => v.name).join(", ")}은(는) 해고됩니다.\n남은 계약 연봉 ${formatWon(pay)}을 지급합니다. 진행할까요?`)) { renderStaffDetailPage(); return; }
+    }
+  }
+  staff.subRole = next;
+  dismissCoachesCoveredBySub(ownerObj, parentTeam, staff, is2nd);
+  if (prevSub && prevSub !== next) markRoleVacantIfUncovered(ownerObj, parentTeam, prevSub);
   saveToStorage();
   renderStaffDetailPage();
   notify(staff.subRole ? `${staff.name}: ${staff.role} 겸 ${staff.subRole}로 지정했어요. (${staff.subRole} 효과 ${Math.round(SUB_ROLE_EFF * 100)}%)` : `${staff.name}의 겸임을 해제했어요.`);
