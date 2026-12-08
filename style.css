@@ -1444,3 +1444,4 @@ td.role-cell .role-sub { font-size: 0.85em; opacity: 0.75; white-space: nowrap; 
 .cmp-tbl tbody th { text-align: left; color: var(--text-sub); font-weight: 500; position: sticky; left: 0; background: var(--panel, #151c2c); }
 .cmp-tbl tr.cmp-sec th { text-align: left; color: var(--team-2); font-weight: 700; padding-top: 12px; background: transparent; }
 .cmp-tbl td.cmp-best { color: var(--pos-green); font-weight: 800; }
+.my-rec td:first-child { text-align: left; min-width: 84px; line-height: 1.25; }

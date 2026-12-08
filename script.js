@@ -2669,7 +2669,7 @@ function addAllowedEst(p, o, e, st = p.stats) {
   st.bba = (st.bba || 0) + Math.max(0, Math.round(ip * 0.36 * (1.3 - ((p.control || 50) - 50) * 0.012) + (Math.random() - 0.5)));
 }
 // 타자 한 경기 기록 생성 (1군 간이 심 · 퓨처스 공용)
-function buildBatterLines(batters, oppSp, runs) {
+function buildBatterLines(batters, oppSp, runs, parkHr = 1) {
   const lines = batters.map((p, i) => {
     const pa = i < 3 ? rand(4, 5) : i < 6 ? rand(3, 5) : rand(3, 4);
     const L = { p, ab: 0, h: 0, hr: 0, bb: 0, so: 0, sb: 0, rbi: 0, r: 0, d2: 0, d3: 0, cs: 0 };
@@ -2679,7 +2679,7 @@ function buildBatterLines(batters, oppSp, runs) {
     const bbP = Math.max(0.03, Math.min(0.15, (0.08 + ((p.eye || 50) - 50) * 0.0018) * pm.bb));
     const soP = Math.max(0.08, Math.min(0.32, (0.19 - ((p.contact || 50) - 50) * 0.0025 + ((p.power || 50) - 50) * 0.001) * pm.k));
     const hitP = Math.max(0.22, Math.min(0.375, 0.315 + pm.babip + ((p.contact || 50) - 50) * 0.0024)); // 인플레이 타구 안타 확률
-    const hrP = Math.max(0.01, Math.min(0.26, (0.075 + ((p.power || 50) - 50) * 0.0038) * pm.hr));  // 안타 중 홈런 비율
+    const hrP = Math.max(0.01, Math.min(0.3, (0.075 + ((p.power || 50) - 50) * 0.0038) * pm.hr * parkHr));  // 안타 중 홈런 비율
     for (let k = 0; k < pa; k++) {
       const r = Math.random();
       if (r < bbP) { L.bb += 1; continue; }
@@ -2820,7 +2820,7 @@ function applyGameResult(ctx, scoreHome, scoreAway, box = null) {
 
     // 타석 단위로 결과 생성 (볼넷·삼진·안타·홈런·도루), 타점은 팀 득점에 맞춰 배분
     const oppSp = (sides.find(x => x.t === opp) || {}).starter;
-    const lines = buildBatterLines(batters, oppSp, runs);
+    const lines = buildBatterLines(batters, oppSp, runs, getParkFactor(ctx.homeTeam).hr / 100);
     lines.forEach(L => {
       const p = L.p;
       p.stats.r = (p.stats.r || 0) + L.r; p.stats.d2 = (p.stats.d2 || 0) + L.d2; p.stats.d3 = (p.stats.d3 || 0) + L.d3; p.stats.cs = (p.stats.cs || 0) + L.cs;
@@ -4434,6 +4434,8 @@ function renderRecordsTab() {
       ? list.map(a => `<div class="tx-item"><div><strong>${a.year}시즌</strong> MVP: ${esc(a.mvpName)} · 신인왕: ${esc(a.rookieName)}</div><div class="tx-meta">${esc(a.mvpVotes)}</div></div>`).join("")
       : `<div class="sub-info">아직 시상식 기록이 없습니다.</div>`);
   } else if (activeRecordsSubTab === "TEAM") {
+    box.innerHTML = myTeamRecordsHtml();
+  } else if (activeRecordsSubTab === "TEAM_RANK") {
     box.innerHTML = teamRecordsHtml();
   } else if (activeRecordsSubTab === "CAREER_TOP20") {
     box.innerHTML = careerTopHtml();
@@ -4717,11 +4719,12 @@ function renderTeamDetailPage() {
   ensureTeamRosterRulesState(team);
   setText("teamDetailModeBadge", state.advancedEditorEnabled ? "기본 + 심화 에디터" : "기본 에디터");
   setHtml("teamDetailSummary", `
-    <div><strong>${esc(team.name)}</strong> · 연고지: <strong>${esc(team.homeRegion)}</strong> (${esc(team.city)}) · 수용 ${team.stadiumCap.toLocaleString()}명</div>
+    <div><strong>${esc(team.name)}</strong> · 연고지: <strong>${esc(team.homeRegion)}</strong> (${esc(team.city)}) · 수용 ${team.stadiumCap.toLocaleString()}명 · ${parkFactorText(team)}</div>
     <div class="sub-info">선수 총연봉: ${formatWon(getTeamPayrollWon(team))} · 예산: ${formatWon(team.budgetWon)} · 팬 관심도: ${team.fanInterest ?? 50}</div>
   `);
   setVal("tBasicName", team.name);
   setVal("tBasicShort", team.shortName || teamShort(team));
+  { const pf = getParkFactor(team); setVal("tBasicParkR", pf.r); setVal("tBasicParkHr", pf.hr); }
   const st2 = getSecondTeamForFirstTeam(team);
   setVal("tBasic2Name", st2 ? st2.name : "");
   setVal("tBasic2City", st2 ? (st2.city || "") : "");
@@ -4859,6 +4862,8 @@ function saveTeamBasicEditor() {
   const region = getVal("tBasicHomeRegion", team.homeRegion);
   if (REGIONS.includes(region)) team.homeRegion = region;
   team.stadiumCap = clampInt(getVal("tBasicStadiumCap"), 5000, 50000, team.stadiumCap || 20000);
+  { const d = parkPresetFor(team), r = clampInt(getVal("tBasicParkR"), 80, 125, d.r), hr = clampInt(getVal("tBasicParkHr"), 60, 150, d.hr);
+    team.parkR = r === d.r ? undefined : r; team.parkHr = hr === d.hr ? undefined : hr; }
   team.colors = [1, 2, 3].map(i => normalizeHex(getVal(`tBasicColor${i}`)) || team.colors[i - 1]);
   const st2 = getSecondTeamForFirstTeam(team);
   if (st2) {
@@ -7480,7 +7485,66 @@ function playerRecordPanelHtml(p, team, open = false) {
   </details>`;
 }
 
-/* ==================== 기록실 · 팀 기록 ==================== */
+/* ==================== 기록실 · 팀 기록 (우리 팀 선수 기록 모아 보기) ====================
+   타자/투수 · 기간(올해 1군 · 올해 2군 · 직전 시즌 · 1군 통산) · 열 눌러 정렬 · 이름 누르면 선수 상세.
+   10개 구단 팀 기록·역대 순위는 [팀 순위] 탭 */
+let myRec = { type: "BAT", period: "CUR", sort: null, desc: true };
+function setMyRec(k, v) {
+  if (k === "sort") { if (myRec.sort === v) myRec.desc = !myRec.desc; else { myRec.sort = v; myRec.desc = !MYREC_LOWER.includes(v); } }
+  else { myRec[k] = v; if (k === "type") myRec.sort = null; }
+  renderRecordsTab();
+}
+const MYREC_LOWER = ["era", "whip"];
+function myRecStats(p, period) {
+  if (period === "CUR") return p.stats || {};
+  if (period === "FUT") return p.stats2 || {};
+  if (period === "LAST") { const l = (p.seasonLog || []).filter(e => e.league === "1군"); const last = l[l.length - 1]; return last && last.year === state.seasonYear - 1 ? last.stats : {}; }
+  return careerTotals(p, true);
+}
+function myTeamRecordsHtml() {
+  const team = getUserTeam();
+  const pitcherView = myRec.type === "PIT";
+  const z = s => ({ ...createEmptyStats(), ...(s || {}) });
+  const rows = team.roster.filter(p => isPitcherPos(p.pos) === pitcherView).map(p => ({ p, s: z(myRecStats(p, myRec.period)) }))
+    .filter(r => pitcherView ? r.s.g || r.s.ipOuts : r.s.g || r.s.ab);
+  const B = [
+    ["g", "경기", s => s.g, v => v], ["pa", "타석", s => s.ab + s.bb, v => v], ["ab", "타수", s => s.ab, v => v],
+    ["avg", "타율", s => s.ab ? s.h / s.ab : 0, v => rate3(v)], ["h", "안타", s => s.h, v => v], ["d2", "2루타", s => s.d2 || 0, v => v],
+    ["hr", "홈런", s => s.hr, v => v], ["rbi", "타점", s => s.rbi, v => v], ["r", "득점", s => s.r || 0, v => v], ["sb", "도루", s => s.sb || 0, v => v],
+    ["bb", "볼넷", s => s.bb || 0, v => v], ["so", "삼진", s => s.so, v => v],
+    ["obp", "출루율", s => (s.ab + s.bb) ? (s.h + s.bb) / (s.ab + s.bb) : 0, v => rate3(v)],
+    ["ops", "OPS", s => (s.ab + s.bb ? (s.h + s.bb) / (s.ab + s.bb) : 0) + (s.ab ? (s.h + (s.d2 || 0) + 2 * (s.d3 || 0) + 3 * s.hr) / s.ab : 0), v => rate3(v)]
+  ];
+  const P = [
+    ["g", "경기", s => s.g, v => v], ["gs", "선발", s => s.gs || 0, v => v], ["w", "승", s => s.w, v => v], ["l", "패", s => s.l, v => v],
+    ["sv", "세", s => s.sv, v => v], ["hld", "홀", s => s.hld || 0, v => v], ["ip", "이닝", s => s.ipOuts, v => ipText(v)],
+    ["era", "ERA", s => s.ipOuts ? s.er * 27 / s.ipOuts : 99, v => v === 99 ? "-" : v.toFixed(2)], ["k", "탈삼진", s => s.k, v => v],
+    ["bba", "볼넷", s => s.bba || 0, v => v], ["ha", "피안타", s => s.ha || 0, v => v], ["hra", "피홈런", s => s.hra || 0, v => v],
+    ["whip", "WHIP", s => s.ipOuts ? ((s.ha || 0) + (s.bba || 0)) * 3 / s.ipOuts : 99, v => v === 99 ? "-" : v.toFixed(2)]
+  ];
+  const cols = [...(pitcherView ? P : B), ["war", "WAR", (s, p) => calcWar(s, pitcherView, p.pos), v => warText(v)]];
+  const sortKey = myRec.sort || (pitcherView ? "ip" : "pa");
+  const col = cols.find(c => c[0] === sortKey) || cols[0];
+  rows.sort((a, b) => (myRec.desc ? -1 : 1) * (col[2](a.s, a.p) - col[2](b.s, b.p)));
+  // 합계 행
+  const tot = z({});
+  rows.forEach(r => Object.keys(tot).forEach(k => { tot[k] += r.s[k] || 0; }));
+  const th = c => `<th class="clickable-name ${sortKey === c[0] ? "highlight" : ""}" onclick="setMyRec('sort','${c[0]}')">${c[1]}${sortKey === c[0] ? (myRec.desc ? " ▾" : " ▴") : ""}</th>`;
+  const per = { CUR: `${state.seasonYear} 1군`, FUT: `${state.seasonYear} 2군(퓨처스)`, LAST: `${state.seasonYear - 1} 1군 (직전 시즌)`, CAREER: "1군 통산 (지금 우리 팀 선수)" }[myRec.period];
+  const table = rows.length ? `<div class="swipe-hint">← 표를 옆으로 밀어서 더 보기 →</div>
+    <div class="table-wrap swipe-table stats-wide"><table class="team-rec my-rec"><thead><tr><th>선수</th>${cols.map(th).join("")}</tr></thead><tbody>
+    ${rows.map(r => `<tr><td><span class="clickable-name" onclick="openPlayerDetailPage(${team.id}, ${team.roster.indexOf(r.p)}, 'records')">${esc(r.p.name)}</span><div class="sub-info">${r.p.pos} · ${r.p.level}</div></td>${cols.map(c => `<td>${c[3](c[2](r.s, r.p))}</td>`).join("")}</tr>`).join("")}
+    <tr class="is-user"><td>합계</td>${cols.map(c => `<td>${c[0] === "war" ? warText(rows.reduce((a, r) => a + calcWar(r.s, pitcherView, r.p.pos), 0)) : c[3](c[2](tot, rows[0].p))}</td>`).join("")}</tr>
+    </tbody></table></div>` : `<div class="sub-info">${per} 기록이 있는 ${pitcherView ? "투수" : "타자"}가 없습니다.</div>`;
+  return myRecTabsHtml(team) + `<div class="section-title">${esc(team.name)} ${pitcherView ? "투수" : "타자"} 기록 <span class="sub-info">(${per} · ${rows.length}명 · 열 이름을 누르면 정렬 · 이름을 누르면 선수 상세)</span></div>${table}`;
+}
+function myRecTabsHtml(team) {
+  const b = (k, v, l) => `<button class="${myRec[k] === v ? "btn-sm" : "btn-sub"}" onclick="setMyRec('${k}','${v}')">${l}</button>`;
+  return `<div class="filter-row mb-6">${b("type", "BAT", "타자")}${b("type", "PIT", "투수")}</div>
+    <div class="filter-row mb-8">${b("period", "CUR", "올해 1군")}${b("period", "FUT", "올해 2군")}${b("period", "LAST", "직전 시즌")}${b("period", "CAREER", "1군 통산")}</div>`;
+}
+
+/* ==================== 기록실 · 팀 순위 (10개 구단 팀 기록 · 역대 시즌 순위) ==================== */
 function teamSeasonStats(t) {
   const z = { ab: 0, h: 0, hr: 0, rbi: 0, r: 0, sb: 0, bb: 0, so: 0, d2: 0, d3: 0, ipOuts: 0, er: 0, k: 0, bba: 0, ha: 0, hra: 0, sv: 0, hld: 0 };
   (t.roster || []).forEach(p => { const s = p.stats || {}; Object.keys(z).forEach(k => { z[k] += s[k] || 0; }); });
@@ -7804,6 +7868,27 @@ function postseasonDayStep(options = {}) {
    점수는 감마-포아송(음이항) 분포로 뽑아 0점 완봉 · 두 자릿수 득점도 가끔 나옴.
    앞 라운드를 치르고 올라온 팀은 그 경기 수만큼 마운드 소모 페널티(경기당 0.3, 최대 4) → 쉬고 기다린 상위 시드가 유리.
    점수 분포·시드별 우승 확률은 커밋 메모 참고 (5위 팀 우승은 1% 안팎). */
+/* ---------- 구장별 파크팩터 (100 = 리그 평균) ----------
+   r: 득점(안타·장타 포함) · hr: 홈런. 구장 이름(team.city)으로 기본값을 찾고, 구단 편집에서 직접 바꿀 수 있음(team.parkR/parkHr).
+   기본값은 최근 KBO 구장 성향을 참고한 근사치 (잠실·고척 투수 친화, 라이온즈파크·문학 홈런 친화 등) */
+const PARK_FACTOR_PRESETS = [
+  ["고척", 96, 88], ["잠실", 92, 74], ["수원", 104, 110], ["위즈파크", 104, 110], ["문학", 103, 118], ["랜더스필드", 103, 118],
+  ["한화생명", 101, 104], ["이글스파크", 101, 104], ["라이온즈파크", 108, 126], ["챔피언스필드", 103, 100], ["사직", 98, 92], ["NC파크", 102, 106]
+];
+function parkPresetFor(team) {
+  const name = `${(team && (team.stadium || team.city)) || ""}`;
+  const hit = PARK_FACTOR_PRESETS.find(([k]) => name.includes(k));
+  return hit ? { r: hit[1], hr: hit[2] } : { r: 100, hr: 100 };
+}
+function getParkFactor(team) {
+  const d = parkPresetFor(team);
+  return {
+    r: Number.isFinite(team && team.parkR) ? team.parkR : d.r,
+    hr: Number.isFinite(team && team.parkHr) ? team.parkHr : d.hr
+  };
+}
+function parkFactorText(team) { const f = getParkFactor(team); return `파크팩터 득점 ${f.r} · 홈런 ${f.hr}`; }
+
 const REG_RUNS_PER_TEAM = 5.0; // 정규시즌 팀당 평균 득점 (KBO 최근 5점 안팎)
 // 팀 힘: 현재 전력 + 그날 선발. 포스트시즌은 정규시즌 승률도 반영(useRecord)
 function psTeamStrength(t, sp, useRecord = true) {
@@ -7839,7 +7924,8 @@ function quickGameScores(home, away, ctx, { base = REG_RUNS_PER_TEAM, tieKeep = 
   const sH = psTeamStrength(home, ctx.homeStarter, useRecord) - (worn ? psWornPenalty(home) : 0);
   const sA = psTeamStrength(away, ctx.awayStarter, useRecord) - (worn ? psWornPenalty(away) : 0);
   const d = sH - sA;
-  const muH = base * Math.exp(0.04 * d + 0.03), muA = base * Math.exp(-0.04 * d - 0.03);
+  const pf = getParkFactor(home).r / 100; // 두 팀 모두 홈 구장에서 경기
+  const muH = base * pf * Math.exp(0.04 * d + 0.03), muA = base * pf * Math.exp(-0.04 * d - 0.03);
   let sh = psRunsSample(muH), sa = psRunsSample(muA);
   if (sh === sa) {
     // 연장: 대부분 승부가 남 (정규시즌 약 8%는 11회 무승부, 포스트시즌 15회 무승부는 아주 드묾)
@@ -9454,6 +9540,7 @@ function liveMakeSide(team, batters, starter) {
 }
 
 function createLiveGame(ctx) {
+  livePark = getParkFactor(ctx.homeTeam);
   const g = {
     ctx,
     away: liveMakeSide(ctx.awayTeam, ctx.awayBatters, ctx.awayStarter),
@@ -9515,8 +9602,10 @@ function platoonMods(b, p) {
   return same ? { k: 1.05, hr: 0.94, bb: 0.97, babip: -0.004 } : { k: 0.97, hr: 1.04, bb: 1.02, babip: 0.003 };
 }
 // 타석 결과 확률
+let livePark = { r: 100, hr: 100 }; // 진행 중인 직접 지휘 경기의 홈 구장 파크팩터
 function liveOutcomeProbs(b, rec) {
   const p = rec.p;
+  const pkHr = livePark.hr / 100, pkHit = 1 + (livePark.r - 100) / 100 * 0.6;
   // 교체 권유를 무시하고 계속 던지면: 압도 중이면 아주 조금씩, 아니면 빠르게 무너짐
   const over = rec.overAt != null ? Math.max(0, rec.pitches - rec.overAt) * (rec.overDom ? 0.06 : 0.7) : 0;
   const pen = Math.max(0, rec.pitches - livePitchLimit(rec)) * 0.6 + over;
@@ -9524,10 +9613,10 @@ function liveOutcomeProbs(b, rec) {
   const pm = platoonMods(b, p);
   const bb = clampNum(0.079 * pm.bb * Math.exp((b.eye - 55) / 45 - (ct - 55) / 40), 0.03, 0.2);
   const k = clampNum(0.168 * pm.k * Math.exp((st - 55) / 38 - (b.avoidK - 55) / 38), 0.06, 0.38);
-  const hr = clampNum(0.020 * pm.hr * Math.exp((b.power - 55) / 22 - (mv - 55) / 40), 0.004, 0.09);
+  const hr = clampNum(0.020 * pm.hr * pkHr * Math.exp((b.power - 55) / 22 - (mv - 55) / 40), 0.004, 0.1);
   const hbp = 0.012;
   const bip = Math.max(0.2, 1 - bb - k - hr - hbp);
-  const babip = clampNum(0.315 + pm.babip + (b.contact - 55) * 0.0022 - (mv - 55) * 0.0015 + (b.speed - 55) * 0.0004, 0.22, 0.4);
+  const babip = clampNum((0.315 + pm.babip + (b.contact - 55) * 0.0022 - (mv - 55) * 0.0015 + (b.speed - 55) * 0.0004) * pkHit, 0.22, 0.4);
   const hits = bip * babip;
   const dShare = clampNum(0.2 + (b.gap - 55) * 0.003, 0.1, 0.35);
   const tShare = clampNum(0.02 + (b.speed - 55) * 0.0008, 0.003, 0.05);
@@ -10288,7 +10377,7 @@ function openLiveGame(ctx, onDone) {
   const temp = { 4: 15, 5: 21, 6: 25, 7: 28, 8: 29, 9: 24, 10: 17 }[month] + rand(-3, 3);
   const sky = ["맑음", "맑음", "구름 조금", "흐림"][rand(0, 3)];
   const windDir = ["좌측 외야로", "우측 외야로", "홈 쪽으로", "중앙 외야로"][rand(0, 3)];
-  g.pre = { attendance: typeof ctx.att === "number" ? ctx.att : Math.round(cap * fill / 10) * 10, temp, sky, wind: `${windDir} ${rand(1, 6)}m/s`, stadium: home.stadium || home.city || "홈구장" };
+  g.pre = { attendance: typeof ctx.att === "number" ? ctx.att : Math.round(cap * fill / 10) * 10, temp, sky, wind: `${windDir} ${rand(1, 6)}m/s`, stadium: home.stadium || home.city || "홈구장", park: parkFactorText(home) };
   livePush(g, `플레이볼! 선발 ${esc(g.away.pitchers[0].p.name)} vs ${esc(g.home.pitchers[0].p.name)}`);
   g.log[0].text = g.log[0].text.replace(/^1회초 /, "");
   byId("liveGameScreen").style.display = "flex";
@@ -10439,7 +10528,7 @@ function liveRenderPre(g) {
   const p = g.pre;
   return `
     <div class="lvp-bar"><span>${g.ctx.postseason ? `🍂 ${esc((PS_ROUNDS.find(d => d.key === g.ctx.seriesKey) || {}).name || "포스트시즌")} ${g.ctx.gameNo}차전` : formatGameDateLabel(state.seasonYear, state.gamesPlayed)} · ${esc(g.away.team.name)} @ ${esc(g.home.team.name)}</span>
-      <span class="sub-info">${esc(p.stadium)} · 관중 ${p.attendance.toLocaleString()}명 · ${esc(p.sky)} ${p.temp}°C · 바람 ${esc(p.wind)}</span></div>
+      <span class="sub-info">${esc(p.stadium)}${p.park ? ` (${esc(p.park)})` : ""} · 관중 ${p.attendance.toLocaleString()}명 · ${esc(p.sky)} ${p.temp}°C · 바람 ${esc(p.wind)}</span></div>
     <div class="lvp-grid">
       <div class="lvp-opts pd-panel">
         <div class="pd-panel-title">경기 옵션</div>
