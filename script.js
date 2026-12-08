@@ -2231,7 +2231,8 @@ function advanceNextSeasonYear() {
   state.seasonArchives.push({
     year: prevYear,
     champion: champion ? champion.name : "",
-    standings: sortedByStandings.map((t, i) => ({ rank: i + 1, name: t.name, w: t.w, l: t.l }))
+    standings: sortedByStandings.map((t, i) => ({ rank: i + 1, id: t.id, name: t.name, w: t.w, l: t.l, d: t.d || 0, ts: teamSeasonStats(t) })),
+    psChampionId: psChamp ? psChamp.id : null
   });
 
   // 구단주 목표 평가 (순위·포스트시즌 결과, 시즌 기록이 지워지기 전)
@@ -3680,6 +3681,7 @@ function renderRoster() {
   const startIdx = (rosterPage - 1) * ROSTER_PAGE_SIZE;
   const pageRows = filtered.slice(startIdx, startIdx + ROSTER_PAGE_SIZE);
   setText("rosterPageInfo", `${rosterPage} / ${totalPages} 페이지 (총 ${filtered.length}명)`);
+  renderCompareBar();
 
   setHtml("rosterBody", pageRows.map(({ p, idx }) => {
     const ovr = getPlayerOvrMetrics(p);
@@ -3709,6 +3711,7 @@ function renderRoster() {
         <td>${coreText}</td>
         <td>
           <button class="btn-xs" onclick="togglePlayerSquad(${team.id}, '${p.id}')">${p.level === "1군" ? "말소" : "등록"}</button>
+          <button class="btn-xs ${compareIds.includes(p.id) ? "is-on" : ""}" onclick="toggleCompare('${p.id}')">${compareIds.includes(p.id) ? "비교 ✓" : "비교"}</button>
           ${earlyReturnBtn}
         </td>
       </tr>
@@ -4430,6 +4433,8 @@ function renderRecordsTab() {
     box.innerHTML = `<div class="section-title">시즌별 수상자</div>` + (list.length > 0
       ? list.map(a => `<div class="tx-item"><div><strong>${a.year}시즌</strong> MVP: ${esc(a.mvpName)} · 신인왕: ${esc(a.rookieName)}</div><div class="tx-meta">${esc(a.mvpVotes)}</div></div>`).join("")
       : `<div class="sub-info">아직 시상식 기록이 없습니다.</div>`);
+  } else if (activeRecordsSubTab === "TEAM") {
+    box.innerHTML = teamRecordsHtml();
   } else if (activeRecordsSubTab === "CAREER_TOP20") {
     box.innerHTML = careerTopHtml();
   } else if (activeRecordsSubTab === "SEASON_TOP10") {
@@ -4930,6 +4935,7 @@ function renderPlayerProfileHtml(p, team) {
     <div class="pd-hero">
       <div class="pd-hero-name"><span class="pd-num">#${p.number}</span> ${esc(p.name)}${p.nickname ? ` <span class="pd-nick">"${esc(p.nickname)}"</span>` : ""}</div>
       <div class="pd-hero-sub">${posKorean(p)} | ${esc(team.name)} | ${handText(p)} | ${p.age}세 | ${p.heightCm || "-"}cm · ${p.weightKg || "-"}kg | 연봉 ${salaryText(p)}</div>
+      ${team.id !== -1 ? `<div class="mt-6"><button class="btn-xs" onclick="toggleCompare('${p.id}')">${compareIds.includes(p.id) ? "✓ 비교 목록에 있음" : "+ 선수 비교에 추가"}</button>${compareIds.length ? ` <button class="btn-xs" onclick="openCompare()">비교 보기 (${compareIds.length})</button>` : ""}</div>` : ""}
     </div>
     <div class="pd-tabs">${[["PROFILE", "프로필"], ["RATINGS", "능력치"], ["STATS", "기록"], ["CONTRACT", "계약"], ["EDITOR", "에디터"]].filter(([k]) => !(team.id === -1 && k === "EDITOR")).map(([k, l]) => `<button class="${pdTab === k ? "is-on" : ""}" onclick="setPdTab('${k}')">${l}</button>`).join("")}</div>`;
   if (pdTab === "EDITOR") return { header, body: "" };
@@ -6800,6 +6806,7 @@ function renderNegotiation() {
       <div class="sub-info">종합 ${m.current2080} (${m.currentStars}★) · ${keys}</div>
       <div>희망: ${entry.askBonusWon ? `계약금 <b>${negMoney(entry.askBonusWon)}</b> + ` : ""}연봉 <b>${negMoney(entry.askWon)}</b> × ${entry.askYears}년 <span class="sub-info">(총액 ${negMoney(askTotal)})</span>${isFA && (entry.interest || []).length ? ` <span class="res-loss">· 경쟁 구단 ${(entry.interest || []).length}곳</span>` : ""}</div>
     </div>
+    ${playerRecordPanelHtml(p, state.teams.find(t => t.roster.includes(p)) || null, false)}
     <div class="neg-row">${prestigeBadgeHtml(team)}</div>
     <div class="neg-row sub-info">${windowText}</div>
     <div class="neg-row sub-info">예산 여유 ${formatWon(room)} · 오늘 남은 제안 <b>${left}</b> / ${NEG_OFFERS_PER_DAY}</div>
@@ -7442,6 +7449,177 @@ function foreignResignHtml() {
   </div>`;
 }
 
+/* ==================== 선수 기록 패널 (연봉 협상 · 재계약/FA 협상 · 면담) ==================== */
+function recLineText(s, pitcher) {
+  s = { ...createEmptyStats(), ...(s || {}) };
+  if (pitcher) {
+    const o = s.ipOuts || 0;
+    return `${s.g}경기 ${s.w}승 ${s.l}패${s.sv ? ` ${s.sv}세` : ""}${s.hld ? ` ${s.hld}홀` : ""} · ${ipText(o)}이닝 · ERA ${per9(s.er, o)} · 탈삼진 ${s.k}${s.war != null ? ` · WAR ${warText(s.war)}` : ""}`;
+  }
+  const pa = s.ab + (s.bb || 0);
+  return `${s.g}경기 타율 ${s.ab ? rate3(s.h / s.ab) : "-"} · ${s.hr}홈런 · ${s.rbi}타점 · 출루율 ${pa ? rate3((s.h + s.bb) / pa) : "-"} · 도루 ${s.sb || 0}${s.war != null ? ` · WAR ${warText(s.war)}` : ""}`;
+}
+function playerRecordPanelHtml(p, team, open = false) {
+  if (!p) return "";
+  const pitcher = isPitcherPos(p.pos);
+  const log1 = (p.seasonLog || []).filter(x => x.league === "1군");
+  const last = log1[log1.length - 1];
+  const cur = p.stats || {};
+  const hasCur = cur.g || cur.ab || cur.ipOuts;
+  const tot = careerTotals(p, true);
+  const seasons = (p.careerSeasons || 0) + (hasCur ? 1 : 0);
+  const rows = seasonHistoryRows(p, team).filter(r => r.label === "통산" || (r.s && (r.s.g || r.s.ab || r.s.ipOuts)));
+  return `<details class="rec-panel mb-8" ${open ? "open" : ""}>
+    <summary>선수 기록 <span class="sub-info">· 직전 시즌 ${last ? last.year : "없음"} · 통산 ${seasons}시즌</span></summary>
+    <div class="rec-lines">
+      <div><span class="rec-tag">직전 시즌${last ? ` ${last.year}` : ""}</span> ${last ? recLineText(last.stats, pitcher) : "1군 기록 없음"}</div>
+      ${hasCur ? `<div><span class="rec-tag">${state.seasonYear} 진행 중</span> ${recLineText({ ...cur, war: calcWar(cur, pitcher, p.pos) }, pitcher)}</div>` : ""}
+      <div><span class="rec-tag">1군 통산</span> ${seasons ? recLineText(tot, pitcher) : "기록 없음"}</div>
+    </div>
+    ${rows.length > 1 ? statsTableHtml(rows, pitcher) : ""}
+  </details>`;
+}
+
+/* ==================== 기록실 · 팀 기록 ==================== */
+function teamSeasonStats(t) {
+  const z = { ab: 0, h: 0, hr: 0, rbi: 0, r: 0, sb: 0, bb: 0, so: 0, d2: 0, d3: 0, ipOuts: 0, er: 0, k: 0, bba: 0, ha: 0, hra: 0, sv: 0, hld: 0 };
+  (t.roster || []).forEach(p => { const s = p.stats || {}; Object.keys(z).forEach(k => { z[k] += s[k] || 0; }); });
+  return z;
+}
+function teamRateCols(z) {
+  const pa = z.ab + z.bb;
+  const obp = pa ? (z.h + z.bb) / pa : 0;
+  const slg = z.ab ? (z.h + z.d2 + 2 * z.d3 + 3 * z.hr) / z.ab : 0;
+  return { avg: z.ab ? z.h / z.ab : 0, ops: obp + slg, era: z.ipOuts ? z.er * 27 / z.ipOuts : 0, whip: z.ipOuts ? (z.ha + z.bba) * 3 / z.ipOuts : 0 };
+}
+let teamRecSort = "rank";
+function setTeamRecSort(k) { teamRecSort = k; renderRecordsTab(); }
+function teamRecordsHtml() {
+  const user = getUserTeam();
+  // 새 시즌 경기 전(오프시즌 포함)이면 직전 시즌 기록을 보여 줌
+  const lastArch = (state.seasonArchives || [])[(state.seasonArchives || []).length - 1];
+  const noGames = state.teams.every(t => !((t.w || 0) + (t.l || 0) + (t.d || 0)));
+  const usePrev = noGames && lastArch && (lastArch.standings || []).some(x => x.ts);
+  const rows = usePrev
+    ? lastArch.standings.map(x => { const t0 = state.teams.find(t => t.id === x.id) || { id: x.id, name: x.name }; return { t: { ...t0, w: x.w, l: x.l, d: x.d || 0 }, rank: x.rank, z: x.ts || teamSeasonStats({}), c: teamRateCols(x.ts || teamSeasonStats({})) }; })
+    : sortByWinPct(state.teams).map((t, i) => { const z = teamSeasonStats(t); return { t, rank: i + 1, z, c: teamRateCols(z) }; });
+  const cols = [
+    ["avg", "타율", r => r.c.avg, v => rate3(v), false], ["ops", "OPS", r => r.c.ops, v => rate3(v), false],
+    ["hr", "홈런", r => r.z.hr, v => v, false], ["r", "득점", r => r.z.r, v => v, false], ["sb", "도루", r => r.z.sb, v => v, false],
+    ["era", "ERA", r => r.c.era, v => v ? v.toFixed(2) : "-", true], ["whip", "WHIP", r => r.c.whip, v => v ? v.toFixed(2) : "-", true],
+    ["k", "탈삼진", r => r.z.k, v => v, false], ["sv", "세이브", r => r.z.sv, v => v, false]
+  ];
+  const col = cols.find(c => c[0] === teamRecSort);
+  const sorted = col ? rows.slice().sort((a, b) => col[4] ? col[2](a) - col[2](b) : col[2](b) - col[2](a)) : rows;
+  const best = {};
+  cols.forEach(c => { const vals = rows.map(c[2]).filter(v => v > 0); best[c[0]] = vals.length ? (c[4] ? Math.min(...vals) : Math.max(...vals)) : null; });
+  const th = (k, l) => `<th class="clickable-name ${teamRecSort === k ? "highlight" : ""}" onclick="setTeamRecSort('${k}')">${l}${teamRecSort === k ? " ▾" : ""}</th>`;
+  const cur = `<div class="section-title">${usePrev ? `${lastArch.year} 시즌 팀 기록 (직전 시즌)` : `${state.seasonYear} 시즌 팀 기록`} <span class="sub-info">(1군 · ${usePrev ? "시즌 종료 시점" : "현재 소속 선수 기준"} · 열 이름을 누르면 정렬)</span></div>
+    <div class="swipe-hint">← 표를 옆으로 밀어서 더 보기 →</div>
+    <div class="table-wrap swipe-table"><table class="team-rec"><thead><tr>${th("rank", "순위")}<th>구단</th><th>승-무-패</th>${cols.map(c => th(c[0], c[1])).join("")}</tr></thead><tbody>
+    ${sorted.map(r => `<tr class="${r.t.id === user.id ? "is-user" : ""}"><td>${r.rank}</td><td>${esc(r.t.roster ? teamShort(r.t) : r.t.name)}</td><td>${r.t.w}-${r.t.d || 0}-${r.t.l}</td>${cols.map(c => { const v = c[2](r); return `<td class="${best[c[0]] != null && v === best[c[0]] ? "money-pos" : ""}">${c[3](v)}</td>`; }).join("")}</tr>`).join("")}
+    </tbody></table></div>`;
+  const arch = (state.seasonArchives || []).slice().reverse();
+  const hist = arch.length ? arch.map(a => {
+    const st = a.standings || [];
+    const mine = st.find(x => x.id === user.id || x.name === user.name);
+    return `<details class="news-item"><summary><span class="news-head"><b>${a.year}</b> · 우승 ${esc(a.champion || "-")}${mine ? ` · <span class="highlight">우리 팀 ${mine.rank}위 (${mine.w}승 ${mine.l}패)</span>` : ""}</span></summary>
+      <div class="table-wrap"><table class="team-rec"><thead><tr><th>순위</th><th>구단</th><th>승-무-패</th><th>승률</th><th>타율</th><th>홈런</th><th>ERA</th></tr></thead><tbody>
+      ${st.map(x => { const c = x.ts ? teamRateCols(x.ts) : null; return `<tr class="${x.id === user.id || x.name === user.name ? "is-user" : ""}"><td>${x.rank}</td><td>${esc(x.name)}${a.psChampionId != null && x.id === a.psChampionId ? " 🏆" : ""}</td><td>${x.w}-${x.d || 0}-${x.l}</td><td>${rate3(x.w / Math.max(1, x.w + x.l))}</td><td>${c ? rate3(c.avg) : "-"}</td><td>${x.ts ? x.ts.hr : "-"}</td><td>${c && c.era ? c.era.toFixed(2) : "-"}</td></tr>`; }).join("")}
+      </tbody></table></div></details>`;
+  }).join("") : `<div class="sub-info">시즌이 끝나면 여기에 쌓입니다.</div>`;
+  const myRows = arch.map(a => (a.standings || []).find(x => x.id === user.id || x.name === user.name)).filter(Boolean);
+  const titles = arch.filter(a => a.champion === user.name).length;
+  const summary = myRows.length ? `<div class="sub-info mb-6">${esc(user.name)} 역대 ${myRows.length}시즌 · ${myRows.reduce((s, x) => s + x.w, 0)}승 ${myRows.reduce((s, x) => s + (x.d || 0), 0)}무 ${myRows.reduce((s, x) => s + x.l, 0)}패 · 우승 ${titles}회 · 최고 ${Math.min(...myRows.map(x => x.rank))}위</div>` : "";
+  return cur + `<div class="section-title mt-10">역대 시즌 순위</div>${summary}${hist}`;
+}
+
+/* ==================== 선수 비교 ====================
+   로스터 표의 [비교] 또는 선수 상세의 [+ 선수 비교에 추가]로 최대 4명까지 담고, 로스터 위 비교 막대에서 [비교 보기].
+   다른 구단 선수도 담을 수 있음 (경쟁 포지션 · 트레이드 대상 비교) */
+let compareIds = [];
+const COMPARE_MAX = 4;
+function findPlayerAnywhere(pid) {
+  for (const t of state.teams) { const p = t.roster.find(x => x.id === pid); if (p) return { p, t }; }
+  return null;
+}
+function toggleCompare(pid) {
+  if (compareIds.includes(pid)) compareIds = compareIds.filter(x => x !== pid);
+  else {
+    if (compareIds.length >= COMPARE_MAX) { notify(`선수 비교는 ${COMPARE_MAX}명까지 담을 수 있습니다.`); return; }
+    compareIds.push(pid);
+  }
+  if (byId("rosterBody")) renderRoster();
+  if (typeof detailCtx !== "undefined" && byId("view-player-detail") && byId("view-player-detail").classList.contains("active")) renderPlayerDetailPage();
+}
+function clearCompare() { compareIds = []; renderRoster(); }
+function renderCompareBar() {
+  let bar = byId("compareBar");
+  const host = byId("rosterSquadCounts");
+  if (!bar && host) { bar = document.createElement("div"); bar.id = "compareBar"; host.insertAdjacentElement("afterend", bar); }
+  if (!bar) return;
+  compareIds = compareIds.filter(id => findPlayerAnywhere(id));
+  if (!compareIds.length) { bar.className = "compare-bar is-empty"; bar.innerHTML = `<span class="sub-info">선수 비교: 표의 [비교]를 눌러 최대 ${COMPARE_MAX}명까지 담아 보세요. 다른 구단 선수도 됩니다.</span>`; return; }
+  bar.className = "compare-bar";
+  bar.innerHTML = `<span><b>선수 비교</b> ${compareIds.map(id => esc(findPlayerAnywhere(id).p.name)).join(" · ")}</span>
+    <span class="hstack"><button class="btn-xs" ${compareIds.length >= 2 ? "" : "disabled"} onclick="openCompare()">비교 보기 (${compareIds.length})</button><button class="btn-xs" onclick="clearCompare()">비우기</button></span>`;
+}
+function openCompare() {
+  const list = compareIds.map(findPlayerAnywhere).filter(Boolean);
+  if (list.length < 2) { notify("두 명 이상 담아야 비교할 수 있습니다."); return; }
+  const anyP = list.some(x => isPitcherPos(x.p.pos)), anyB = list.some(x => !isPitcherPos(x.p.pos));
+  // [라벨, 값 함수(숫자 또는 null), 표시 함수, 낮을수록 좋음]
+  const R = k => x => x.p[k] != null ? toScale20To80(x.p[k]) : null;
+  const S = x => ({ ...createEmptyStats(), ...(x.p.stats || {}) });
+  const L = x => { const l = (x.p.seasonLog || []).filter(e => e.league === "1군"); return l.length ? { ...createEmptyStats(), ...l[l.length - 1].stats } : null; };
+  const isP = x => isPitcherPos(x.p.pos);
+  const sections = [
+    ["기본", [
+      ["종합", x => getPlayerOvrMetrics(x.p).current2080, v => v],
+      ["잠재", x => getPlayerOvrMetrics(x.p).potential2080, v => v],
+      ["나이", x => x.p.age, v => `${v}세`, true],
+      ["연봉", x => x.p.salaryWon || 0, (v, x) => salaryText(x.p), true]
+    ]]
+  ];
+  if (anyB) sections.push(["타격·수비 능력 (20~80)", [["컨택", "contact"], ["삼진 회피", "avoidK"], ["파워", "power"], ["갭", "gap"], ["선구안", "eye"], ["주루", "speed"], ["수비 범위", "range"], ["포구", "glove"], ["송구", "arm"]].map(([l, k]) => [l, x => isP(x) ? null : R(k)(x), v => v])]);
+  if (anyP) sections.push(["투구 능력 (20~80)", [["구위", "stuff"], ["무브먼트", "movement"], ["제구", "control"], ["체력", "stamina"]].map(([l, k]) => [l, x => isP(x) ? R(k)(x) : null, v => v]).concat([["구속", x => isP(x) ? x.p.velocity || null : null, v => `${v}km`]])]);
+  const batRows = (tag, get) => [
+    [`${tag} 경기`, x => { const s = get(x); return s && !isP(x) ? s.g : null; }, v => v],
+    [`${tag} 타율`, x => { const s = get(x); return s && !isP(x) && s.ab ? s.h / s.ab : null; }, v => rate3(v)],
+    [`${tag} 홈런`, x => { const s = get(x); return s && !isP(x) ? s.hr : null; }, v => v],
+    [`${tag} 타점`, x => { const s = get(x); return s && !isP(x) ? s.rbi : null; }, v => v],
+    [`${tag} OPS`, x => { const s = get(x); if (!s || isP(x) || !s.ab) return null; const pa = s.ab + s.bb; return (s.h + s.bb) / pa + (s.h + (s.d2 || 0) + 2 * (s.d3 || 0) + 3 * s.hr) / s.ab; }, v => rate3(v)],
+    [`${tag} 도루`, x => { const s = get(x); return s && !isP(x) ? s.sb || 0 : null; }, v => v]
+  ];
+  const pitRows = (tag, get) => [
+    [`${tag} 경기`, x => { const s = get(x); return s && isP(x) ? s.g : null; }, v => v],
+    [`${tag} 이닝`, x => { const s = get(x); return s && isP(x) ? s.ipOuts : null; }, v => ipText(v)],
+    [`${tag} 승-패-세`, x => { const s = get(x); return s && isP(x) ? s.w : null; }, (v, x) => { const s = get(x); return `${s.w}-${s.l}-${s.sv}`; }],
+    [`${tag} ERA`, x => { const s = get(x); return s && isP(x) && s.ipOuts ? s.er * 27 / s.ipOuts : null; }, v => v.toFixed(2), true],
+    [`${tag} WHIP`, x => { const s = get(x); return s && isP(x) && s.ipOuts ? ((s.ha || 0) + (s.bba || 0)) * 3 / s.ipOuts : null; }, v => v.toFixed(2), true],
+    [`${tag} 탈삼진`, x => { const s = get(x); return s && isP(x) ? s.k : null; }, v => v]
+  ];
+  const warRow = (tag, get) => [`${tag} WAR`, x => { const s = get(x); return s ? calcWar(s, isP(x), x.p.pos) : null; }, v => warText(v)];
+  const recRows = (tag, get) => [...(anyB ? batRows(tag, get) : []), ...(anyP ? pitRows(tag, get) : []), warRow(tag, get)];
+  sections.push([`${state.seasonYear} 시즌`, recRows("올해", S)]);
+  sections.push(["직전 시즌", recRows("직전", L)]);
+  sections.push(["1군 통산", recRows("통산", x => ({ ...createEmptyStats(), ...careerTotals(x.p, true) }))]);
+  const body = sections.map(([title, rows]) => `<tr class="cmp-sec"><th colspan="${list.length + 1}">${title}</th></tr>` + rows.map(([label, fn, fmt, lower]) => {
+    const vals = list.map(x => { const v = fn(x); return v == null || Number.isNaN(v) ? null : v; });
+    const nums = vals.filter(v => v != null);
+    const best = nums.length > 1 ? (lower ? Math.min(...nums) : Math.max(...nums)) : null;
+    const allSame = nums.length > 1 && nums.every(v => v === nums[0]);
+    return `<tr><th>${label}</th>${vals.map((v, i) => `<td class="${best != null && !allSame && v === best ? "cmp-best" : ""}">${v == null ? "-" : fmt(v, list[i])}</td>`).join("")}</tr>`;
+  }).join("")).join("");
+  setText("actionModalTitle", `선수 비교 (${list.length}명)`);
+  setHtml("actionModalBody", `
+    <div class="table-wrap"><table class="cmp-tbl"><thead><tr><th></th>${list.map(x => `<th><span class="clickable-name" onclick="closeActionModal();openPlayerDetailPage(${x.t.id}, ${x.t.roster.indexOf(x.p)}, 'roster')">${esc(x.p.name)}</span><div class="sub-info">${esc(teamShort(x.t))} · ${x.p.pos} · ${x.p.level}</div></th>`).join("")}</tr></thead>
+    <tbody>${body}</tbody></table></div>
+    <div class="sub-info mt-6">초록 굵은 글씨가 가장 좋은 값입니다 (나이·연봉·ERA·WHIP는 낮을수록). 이름을 누르면 선수 상세로 갑니다.</div>
+    <button class="btn-sub btn-block mt-6" onclick="closeActionModal()">닫기</button>`);
+  byId("actionModalBackdrop").style.display = "flex";
+}
+
 /* ==================== 언해피(불만) ==================== */
 // 불만 지수(0~100)가 60을 넘으면 '언해피' → 구단에 트레이드 요청. 30 아래로 내려가면 풀림
 //   쌓이는 이유: 실력(55+)이 되는데 2군에 오래 있음 · 충성도 25 미만 · 팀 성적 부진(30세 이상 주전급) · 미계약 보류 · 재계약 요청 거절/무시
@@ -7494,14 +7672,36 @@ function unhappyRefuseText(p) {
   return `${p.name} 측: "${p.unhappyReason || "구단에 대한 불만"} 때문에 지금은 구단과 어떤 협상도 하지 않겠습니다." (언해피 · 협상 거부)`;
 }
 
+function meetChance(p, team) {
+  const pr = getTeamPrestige(team).score;
+  return Math.max(0.1, Math.min(0.75, 0.25 + (pr - 50) * 0.01 + (getLoyalty(p) - 30) * 0.005 + (p.level === "1군" ? 0.1 : 0)));
+}
+// [면담] 누르면 먼저 면담 화면: 불만 이유 · 충성도 · 성공 확률 · 직전 시즌/통산 기록을 보고 진행
 function meetUnhappyPlayer(pid) {
   const team = getUserTeam();
   const p = team.roster.find(x => x.id === pid);
   if (!p || !p.unhappy) return;
   if ((p.meetDay || -99) + 7 > calDay()) { notify(`${p.name}과(와)의 면담은 ${p.meetDay + 7 - calDay()}일 뒤에 다시 할 수 있습니다.`); return; }
+  const m = getPlayerOvrMetrics(p);
+  setText("actionModalTitle", `면담 · ${p.name}`);
+  setHtml("actionModalBody", `
+    <div class="neg-card">
+      <div><b>${esc(p.name)}</b> <span class="sub-info">${p.pos} · ${p.age}세 · 종합 ${m.current2080} · ${p.level} · 연봉 ${salaryText(p)}</span> <span class="fa-tag is-asia">😠 불만</span></div>
+      <div class="sub-info">불만 이유 <b>${esc(p.unhappyReason || "-")}</b> · 불만 지수 ${Math.round(p.unhappyMeter || 0)} · 충성도 ${getLoyalty(p)}</div>
+      <div>면담 성공 확률 <b>${Math.round(meetChance(p, team) * 100)}%</b> <span class="sub-info">(구단 명성·충성도·1군 여부 반영 · 실패하면 불만 +5 · 7일에 한 번)</span></div>
+    </div>
+    ${playerRecordPanelHtml(p, team, true)}
+    <button class="btn-main btn-block mt-6" onclick="doMeetUnhappyPlayer('${p.id}')">면담 진행</button>
+`);
+  byId("actionModalBackdrop").style.display = "flex";
+}
+function doMeetUnhappyPlayer(pid) {
+  const team = getUserTeam();
+  const p = team.roster.find(x => x.id === pid);
+  closeActionModal();
+  if (!p || !p.unhappy) return;
   p.meetDay = calDay();
-  const pr = getTeamPrestige(team).score;
-  const chance = Math.max(0.1, Math.min(0.75, 0.25 + (pr - 50) * 0.01 + (getLoyalty(p) - 30) * 0.005 + (p.level === "1군" ? 0.1 : 0)));
+  const chance = meetChance(p, team);
   if (Math.random() < chance) {
     p.unhappyMeter = 25;
     checkUnhappyState(p, team);
@@ -8891,6 +9091,7 @@ function renderSalaryTalkModal() {
       <div><b>${esc(p.name)}</b> <span class="sub-info">${p.pos} · ${p.age}세 · 종합 ${m.current2080}</span> ${x.tough ? `<span class="fa-tag is-asia">까다로운 성격</span>` : ""}</div>
       <div>선수 요구 <b>${formatWon(x.ask)}</b></div>
     </div>
+    ${playerRecordPanelHtml(p, team, true)}
     ${fairBreakdownHtml(p, team)}
     <div class="neg-row sub-info">오늘 남은 제안 <b>${left}</b> / ${NEG_OFFERS_PER_DAY} · ${x.status === "UNSIGNED" ? "<span class='res-loss'>미계약 보류선수 (계약 전 1군 불가)</span>" : isOffseason() ? `마감 1월 31일까지 D-${Math.max(0, SALARY_DEADLINE_DAY - state.offseason.day)}` : ""}</div>
     <div class="neg-offer">
