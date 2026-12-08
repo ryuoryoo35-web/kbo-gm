@@ -1736,6 +1736,7 @@ function migrateSaveState(rawParsed) {
     pickOwners: rawParsed.pickOwners && typeof rawParsed.pickOwners === "object" ? rawParsed.pickOwners : {},
     postseason: rawParsed.postseason && typeof rawParsed.postseason === "object" ? rawParsed.postseason : null,
     extensionRequests: Array.isArray(rawParsed.extensionRequests) ? rawParsed.extensionRequests.filter(r => r && r.player) : [],
+    foreignResignYear: parseInt(rawParsed.foreignResignYear, 10) || 0,
     rookiePool: Array.isArray(rawParsed.rookiePool) ? rawParsed.rookiePool : [],
     awardsHistory: Array.isArray(rawParsed.awardsHistory) ? rawParsed.awardsHistory : [],
     userGameHistory: Array.isArray(rawParsed.userGameHistory) ? rawParsed.userGameHistory : [],
@@ -3496,7 +3497,7 @@ function mailItems(user) {
   });
   (state.extensionRequests || []).forEach((e, i) => {
     const p = e.player || {};
-    items.push({ id: `ext_${p.id || i}`, kind: "CLUB", icon: "✍️", title: `재계약 요청 · ${p.name || ""}`, body: `${p.pos || ""} ${p.age ? p.age + "세" : ""} · 희망 연봉 ${e.askWon ? negMoney(e.askWon, p) : "-"}`, meta: "이적/FA → FA 시장에서 응답", go: "FA", sort: 2e9 });
+    items.push({ id: `ext_${p.id || i}`, kind: "CLUB", icon: "✍️", title: `${e.foreign ? "외국인 재계약 협상" : "재계약 요청"} · ${p.name || ""}`, body: `${p.pos || ""} ${p.age ? p.age + "세" : ""} · 희망 연봉 ${e.askWon ? negMoney(e.askWon, p) : "-"}`, meta: "이적/FA → FA 시장에서 응답", go: "FA", sort: 2e9 });
   });
   getSortedChronologicalNews().slice(0, 60).forEach((n, i) => {
     const club = /트레이드 제의|트레이드 요청|불만|재계약/.test(n.title) && n.title.includes(user.name);
@@ -6800,10 +6801,11 @@ function renderNegotiation() {
   const yearBtns = Array.from({ length: NEG_MAX_YEARS }, (_, k) => k + 1)
     .map(y => `<button class="${negCtx.years === y ? "btn-sm" : "btn-sub"}" onclick="negSetYears(${y})">${y}년</button>`).join("");
   const isExt = negCtx.source === "EXT";
-  setText("actionModalTitle", `${isExt ? "재계약" : isFA ? "FA" : "자유계약선수"} 협상 · ${p.name}`);
+  setText("actionModalTitle", `${isExt ? (entry.foreign ? "외국인 재계약" : "재계약") : isFA ? "FA" : "자유계약선수"} 협상 · ${p.name}`);
   setHtml("actionModalBody", `
     <div class="neg-card">
-      ${isExt ? `<div class="sub-info">충성도 <b>${getLoyalty(p)}</b> · 먼저 재계약을 요청한 선수라 덜 받고도 남으려 합니다 (홈 디스카운트)</div>` : ""}
+      ${isExt && entry.foreign ? `<div class="sub-info">외국인 재계약 · 지난 시즌 ${esc(foreignLastSeasonText(p))} · 현재 연봉 ${salaryText(p)} · 보류 마감 <b>${esc(entry.deadlineLabel || "")}</b>${entry.abroad ? ` · <span class="res-loss">${esc(entry.abroad)} 구단 관심</span>` : ""}</div>`
+        : isExt ? `<div class="sub-info">충성도 <b>${getLoyalty(p)}</b> · 먼저 재계약을 요청한 선수라 덜 받고도 남으려 합니다 (홈 디스카운트)</div>` : ""}
       <div><b>${esc(p.name)}</b> ${isFA ? `<span class="fa-tag is-asia">FA ${entry.grade || "B"}등급</span>` : ""} <span class="sub-info">${p.pos} · ${p.age}세 · ${esc(p.nationality || "")}</span></div>
       <div class="sub-info">종합 ${m.current2080} (${m.currentStars}★) · ${keys}</div>
       <div>희망: ${entry.askBonusWon ? `계약금 <b>${negMoney(entry.askBonusWon)}</b> + ` : ""}연봉 <b>${negMoney(entry.askWon)}</b> × ${entry.askYears}년 <span class="sub-info">(총액 ${negMoney(askTotal)})</span>${isFA && (entry.interest || []).length ? ` <span class="res-loss">· 경쟁 구단 ${(entry.interest || []).length}곳</span>` : ""}</div>
@@ -6812,7 +6814,7 @@ function renderNegotiation() {
     <div class="neg-row sub-info">${windowText}</div>
     <div class="neg-row sub-info">예산 여유 ${formatWon(room)} · 오늘 남은 제안 <b>${left}</b> / ${NEG_OFFERS_PER_DAY}</div>
     <div class="neg-offer">
-      ${negCtx.ctype ? negCtypeHtml(team, p, isExt) : ""}
+      ${negCtx.ctype ? negCtypeHtml(team, p, isExt, entry.foreign) : ""}
       <div class="neg-label">계약 기간</div>
       <div class="neg-years">${yearBtns}</div>
       <div class="neg-label mt-8">계약금</div>
@@ -6855,7 +6857,7 @@ function renderNegotiation() {
   `);
 }
 
-function negCtypeHtml(team, p, isExt) {
+function negCtypeHtml(team, p, isExt, foreignResign = false) {
   const aq = checkForeignType(team, p, "AQ"), fo = checkForeignType(team, p, "FO");
   const b = (t, chk) => `<button class="${negCtx.ctype === t ? "btn-sm" : "btn-sub"}" ${chk.ok ? "" : "disabled"} onclick="negSetCtype('${t}')">${contractTypeLabel(t)}</button>`;
   const notes = [];
@@ -6863,7 +6865,7 @@ function negCtypeHtml(team, p, isExt) {
   if (!aq.ok) notes.push(`AQ 불가: ${aq.reason}`);
   return `<div class="neg-label">계약 구분</div>
     <div class="neg-steps">${b("FO", fo)}${b("AQ", aq)}</div>
-    <div class="sub-info mb-6">${isExt ? `현재 ${foreignContractType(p)} · 바꾸면 다음 시즌 계약부터 적용<br>` : ""}AQ 조건: ${ASIA_QUOTA_NATIONS.join("·")} 국적 · 팀당 1명 · 연간 총액(계약금+연봉+옵션) ${negMoney(FOREIGN_RULES.asiaMaxSalaryWon)} 이하${notes.length ? `<br><span class="res-loss">${esc(notes.join(" / "))}</span>` : ""}</div>`;
+    <div class="sub-info mb-6">${isExt ? `현재 ${foreignContractType(p)} · 바꾸면 ${foreignResign ? "이번 재계약부터" : "다음 시즌 계약부터"} 적용<br>` : ""}AQ 조건: ${ASIA_QUOTA_NATIONS.join("·")} 국적 · 팀당 1명 · 연간 총액(계약금+연봉+옵션) ${negMoney(FOREIGN_RULES.asiaMaxSalaryWon)} 이하${notes.length ? `<br><span class="res-loss">${esc(notes.join(" / "))}</span>` : ""}</div>`;
 }
 
 // 구단(유저) 측 협상 포기
@@ -6905,7 +6907,9 @@ function negSubmit() {
   entry.lastRatio = ratio;
   const pr = getTeamPrestige(team).score;
   // 기한 전 조기 파기: 명성 낮을수록, 제안이 터무니없을수록 확률↑
-  const walkChance = Math.max(0, (55 - pr) * 0.005) + (ratio < 0.7 ? 0.15 : ratio < 0.8 ? 0.06 : 0.01);
+  // 외국인 재계약은 이미 우리 팀 선수라 명성 영향 없이, 터무니없는 제안에만 가끔 판을 깸
+  const walkChance = entry.foreign ? (ratio < 0.7 ? 0.1 : ratio < 0.8 ? 0.03 : 0)
+    : Math.max(0, (55 - pr) * 0.005) + (ratio < 0.7 ? 0.15 : ratio < 0.8 ? 0.06 : 0.01);
   if (Math.random() < walkChance) {
     negBreakOff(entry, pr < 45 ? "솔직히 이 구단과는 맞지 않는 것 같습니다. 협상을 그만두겠습니다. (선수 측 조기 파기)" : "이 조건이라면 더 이야기할 필요가 없겠네요. (선수 측 조기 파기)");
     pushLeagueNews("계약", { 팀: team.name, 선수: `${entry.player.name} 측 협상 파기`, 금액: "", 출신지역: "", 출신고: "", 출신대: "" });
@@ -6939,17 +6943,27 @@ function finishNegotiationSign(salaryWon, years, bonusWon = 0) {
   const { entry, source } = negCtx;
   if (source === "EXT") {
     const p = entry.player;
+    if (entry.foreign) {
+      // 외국인 재계약(오프시즌): 이번 시즌 계약으로 바로 적용. FO/AQ 변경도 이 계약부터
+      const ctype = negCtx.ctype || foreignContractType(p);
+      p.asiaQuota = ctype === "AQ";
+      p.salaryWon = salaryWon;
+      p.contract = { ctype, years, salary: salaryWon, bonus: bonusWon, option: contractOptionText(negCtx) || null, isFA: false, signedYear: state.seasonYear,
+        incentives: (negCtx.incentives || []).map(x => ({ ...x })), optYears: negCtx.optYears || 0, optOutAfter: negCtx.optOutAfter || 0, elapsed: 0, foreignResign: true };
+      p.underContract = false;
+    } else {
     // 다음 시즌부터 적용 (시즌 넘어갈 때 계약 교체)
     p.pendingContract = { ctype: negCtx.ctype || undefined, years, salary: salaryWon, bonus: bonusWon, option: contractOptionText(negCtx) || null, isFA: true,
       incentives: (negCtx.incentives || []).map(x => ({ ...x })), optYears: negCtx.optYears || 0, optOutAfter: negCtx.optOutAfter || 0, elapsed: 0 };
+    }
     p.loyalty = Math.min(100, getLoyalty(p) + 5);
     if (bonusWon) team.signingBonusWon = (team.signingBonusWon || 0) + bonusWon;
     ensureTeamBoardAndBudget(team);
     ownerReactBigContract(team, bonusWon + salaryWon * years, p.name);
     const i = state.extensionRequests.indexOf(entry);
     if (i >= 0) state.extensionRequests.splice(i, 1);
-    pushLeagueNews("계약", { 팀: team.name, 선수: `${p.name}(${p.pos}) ${years}${negCtx.optYears ? `+${negCtx.optYears}` : ""}년 재계약`, 금액: `총액 ${negMoney(bonusWon + salaryWon * years)}`, 출신지역: "", 출신고: "", 출신대: "" });
-    entry.negLog.push({ who: "them", text: `감사합니다! ${team.name}에서 계속 뛰겠습니다. (${years}년 · 계약금 ${negMoney(bonusWon)} + 연봉 ${negMoney(salaryWon)}, 다음 시즌부터)` });
+    pushLeagueNews("계약", { 팀: team.name, 선수: `${p.name}(${p.pos}) ${entry.foreign ? "외국인 " : ""}${years}${negCtx.optYears ? `+${negCtx.optYears}` : ""}년 재계약`, 금액: `총액 ${negMoney(bonusWon + salaryWon * years)}`, 출신지역: "", 출신고: "", 출신대: "" });
+    entry.negLog.push({ who: "them", text: `감사합니다! ${team.name}에서 계속 뛰겠습니다. (${entry.foreign ? `${contractTypeLabel(p.contract.ctype)} · ` : ""}${years}년 · 계약금 ${negMoney(bonusWon)} + 연봉 ${negMoney(salaryWon)}, ${entry.foreign ? `${state.seasonYear} 시즌부터` : "다음 시즌부터"})` });
     setHtml("actionModalBody", negLogHtml(entry.negLog));
     negCtx = null;
     saveNow();
@@ -7173,6 +7187,7 @@ function processExtensionRequestsWeekly() {
   // 만료
   state.extensionRequests = state.extensionRequests.filter(r => {
     if (!r.player || !team.roster.includes(r.player) || r.player.pendingContract) return false;
+    if (r.foreign) return true; // 외국인 재계약은 processForeignResignDaily에서 처리
     if (calDay() > r.expiresDay && r.negStartDay == null) {
       r.player.loyalty = Math.max(0, getLoyalty(r.player) - 10);
       bumpUnhappy(r.player, team, 20, "재계약 요청 무시");
@@ -7222,11 +7237,13 @@ function rejectExtension(idx) {
 
 function extensionRequestsHtml() {
   relinkExtensionRequests();
-  const list = state.extensionRequests || [];
-  if (!list.length) return "";
-  return `<div class="ext-box mb-8">
+  const all = state.extensionRequests || [];
+  const fx = foreignResignHtml();
+  if (!all.some(r => !r.foreign)) return fx;
+  return fx + `<div class="ext-box mb-8">
     <div class="section-title">재계약 요청 (충성도 높은 선수 · ${EXT_REQUEST_DAYS}일 안에 응답)</div>
-    ${list.map((r, i) => {
+    ${all.map((r, i) => {
+      if (r.foreign) return "";
       const p = r.player;
       const m = getPlayerOvrMetrics(p);
       const dl = negDeadlineDay(r);
@@ -7242,6 +7259,196 @@ function extensionRequestsHtml() {
       </div>`;
     }).join("")}
     <div class="sub-info">계약하면 다음 시즌부터 새 조건이 적용되고 FA 시장에 나가지 않습니다. 거절하면 충성도 -15, 무시하면 -10.</div>
+  </div>`;
+}
+
+/* ==================== 외국인 재계약 협상 (오프시즌) ====================
+   시즌이 끝나고 오프시즌이 열리면 계약이 끝난 외국인·아시아쿼터 선수와 재계약 협상 (보류 마감 12월 31일)
+   - 희망 조건: 현재 연봉 × (지난 시즌 성적 · 종합 능력치) · 잘한 선수는 계약금·2년 계약을 원하고, 일부는 해외(MLB·NPB) 구단 관심으로 더 요구
+   - 협상은 기존 협상 창(EXT)을 그대로 씀: 계약 구분 FO/AQ 변경 가능(이번 재계약부터 적용)
+   - 마감까지 합의 못 하거나 협상이 깨지거나 [재계약 포기]하면 팀을 떠나 자유계약선수가 됨
+   - AI 구단: 성적·능력치로 재계약 여부를 정하고, 놓치면 대체 외국인을 바로 영입 */
+const FOREIGN_RESIGN_DEADLINE_DAY = 30; // 오프시즌 30일째 = 12월 31일
+
+function needsForeignResign(p) {
+  return !!p && isForeignPlayer(p) && p.level !== "군보류" && !p.underContract && !p.pendingContract
+    && !(p.contract && p.contract.signedYear === state.seasonYear);
+}
+
+// 지난 시즌 성적 점수 (-1 ~ 1). 출전이 적으면 0
+function foreignSeasonScore(p) {
+  const s = p.lastStats || {};
+  if (isPitcherPos(p.pos)) {
+    const ip = (s.ipOuts || 0) / 3;
+    if (ip < 20) return 0;
+    const era = (s.er || 0) * 9 / ip;
+    return Math.max(-1, Math.min(1, (4.6 - era) / 2.2 + (ip >= 140 ? 0.15 : 0)));
+  }
+  const ab = s.ab || 0, pa = ab + (s.bb || 0);
+  if (pa < 120) return 0;
+  const obp = ((s.h || 0) + (s.bb || 0)) / pa;
+  const slg = ((s.h || 0) + (s.d2 || 0) + 2 * (s.d3 || 0) + 3 * (s.hr || 0)) / Math.max(1, ab);
+  return Math.max(-1, Math.min(1, (obp + slg - 0.78) / 0.18));
+}
+
+function foreignLastSeasonText(p) {
+  const s = p.lastStats || {};
+  if (isPitcherPos(p.pos)) {
+    const outs = s.ipOuts || 0;
+    if (!outs) return "기록 없음";
+    return `${s.g || 0}경기 ${s.w || 0}승 ${s.l || 0}패${s.sv ? ` ${s.sv}세` : ""} · ${Math.floor(outs / 3)}${outs % 3 ? `.${outs % 3}` : ""}이닝 · ERA ${((s.er || 0) * 27 / outs).toFixed(2)}`;
+  }
+  if (!s.ab) return "기록 없음";
+  return `${s.g || 0}경기 타율 ${((s.h || 0) / s.ab).toFixed(3).replace(/^0/, "")} · ${s.hr || 0}홈런 · ${s.rbi || 0}타점`;
+}
+
+function foreignResignAsk(p, team) {
+  const m = getPlayerOvrMetrics(p).current2080;
+  const sc = foreignSeasonScore(p);
+  const aq = foreignContractType(p) === "AQ";
+  const base = Math.max(p.salaryWon || 0, (aq ? 100000 : 300000) * USD_KRW);
+  let mult = 1 + sc * 0.35 + (m - 55) * 0.01 - ((p.age || 30) >= 34 ? 0.08 : 0);
+  // 잘한 선수 일부는 해외 리그 관심 → 더 요구
+  const abroad = !aq && sc > 0.3 && Math.random() < 0.35 ? (Math.random() < 0.6 ? "MLB" : "NPB") : null;
+  if (abroad) mult *= 1.12;
+  mult = Math.max(0.8, Math.min(1.75, mult));
+  let askWon = roundSalaryFor(p, base * mult);
+  let askBonusWon = sc > 0 && !aq ? roundSalaryFor(p, askWon * (0.1 + Math.random() * 0.12)) : 0;
+  if (aq) { askWon = Math.min(FOREIGN_RULES.asiaMaxSalaryWon, askWon); askBonusWon = 0; }
+  const askYears = !aq && sc > 0.5 && (p.age || 30) <= 31 && Math.random() < 0.5 ? 2 : 1;
+  return { askWon, askYears, askBonusWon, abroad, score: sc };
+}
+
+function startForeignResignTalks() {
+  if (!state || !Array.isArray(state.teams)) return;
+  state.foreignResignYear = state.seasonYear;
+  if (!Array.isArray(state.extensionRequests)) state.extensionRequests = [];
+  const day = state.offseason && state.offseason.active ? state.offseason.day || 0 : 0;
+  const left = Math.max(7, FOREIGN_RESIGN_DEADLINE_DAY - day);
+  const expiresDay = calDay() + left;
+  const deadlineLabel = offseasonDateLabel(day + left);
+  let mine = 0;
+  state.teams.forEach(t => {
+    t.roster.filter(needsForeignResign).forEach(p => {
+      const ask = foreignResignAsk(p, t);
+      if (!t.isUser) { aiForeignResign(t, p, ask); return; }
+      if (state.extensionRequests.some(r => r.player && r.player.id === p.id)) return;
+      const sc = ask.score;
+      const text = (sc > 0.3 ? "올 시즌 성적에 맞는 대우를 받고 싶습니다." : sc < -0.3 ? "아쉬운 시즌이었지만 한국에서 한 번 더 증명하고 싶습니다." : `${t.name}에서 계속 뛰고 싶습니다. 조건을 들어보겠습니다.`)
+        + (ask.abroad ? ` (솔직히 ${ask.abroad} 구단에서도 연락이 왔습니다.)` : "");
+      state.extensionRequests.push({
+        player: p, askWon: ask.askWon, askYears: ask.askYears, askBonusWon: ask.askBonusWon, abroad: ask.abroad,
+        source: "EXT", foreign: true, expiresDay, deadlineLabel,
+        personality: Math.max(0.9, Math.min(1.1, 1.04 - (getLoyalty(p) - 50) * 0.002 + (ask.abroad ? 0.04 : 0))),
+        mood: 0, negLog: [{ who: "them", text }]
+      });
+      mine++;
+    });
+  });
+  if (mine) {
+    const team = getUserTeam();
+    pushLeagueNews("계약", { 팀: team.name, 선수: `외국인 선수 ${mine}명 재계약 협상 시작 · 보류 마감 ${deadlineLabel}`, 금액: "", 출신지역: "", 출신고: "", 출신대: "" }, offseasonDateLabel(day));
+    notify(`외국인 선수 ${mine}명과 재계약 협상을 시작합니다.\n${deadlineLabel}까지 합의하지 못하면 팀을 떠나 자유계약선수가 됩니다.\n(이적/FA → FA 시장 · 외국인 재계약)`);
+  }
+}
+
+// AI 구단: 성적·능력치로 재계약 여부 결정, 떠나면 대체 외국인 영입
+function aiForeignResign(t, p, ask) {
+  const m = getPlayerOvrMetrics(p).current2080;
+  let keep = m >= 58 || ask.score > 0.25 ? 0.9 : m >= 50 || ask.score > -0.2 ? 0.6 : 0.2;
+  if ((p.age || 30) >= 35) keep -= 0.3;
+  const goAbroad = ask.abroad && Math.random() < 0.35;
+  if (!goAbroad && Math.random() < keep) {
+    const sal = roundSalaryFor(p, ask.askWon * (0.94 + Math.random() * 0.08));
+    p.salaryWon = sal;
+    p.contract = { ctype: foreignContractType(p), years: ask.askYears, salary: sal, bonus: ask.askBonusWon, option: null, isFA: false, signedYear: state.seasonYear, foreignResign: true };
+    if (ask.askBonusWon) t.signingBonusWon = (t.signingBonusWon || 0) + ask.askBonusWon;
+    pushLeagueNews("계약", { 팀: t.name, 선수: `${p.name}(${p.pos}) 외국인 재계약`, 금액: `총액 ${formatUsd(ask.askBonusWon + sal * ask.askYears)}`, 출신지역: "", 출신고: "", 출신대: "" });
+    return;
+  }
+  const oldLevel = p.level;
+  removePlayerFromTeam(t, p);
+  if (goAbroad) pushLeagueNews("계약", { 팀: t.name, 선수: `${p.name}(${p.pos}) ${ask.abroad} 진출로 재계약 불발`, 금액: "", 출신지역: "", 출신고: "", 출신대: "" });
+  else {
+    toFreeAgent(p, p.salaryWon);
+    if (state.freeAgentPool[0]) state.freeAgentPool[0].fromTeamId = t.id;
+    pushLeagueNews("계약", { 팀: t.name, 선수: `${p.name}(${p.pos}) 외국인 재계약 포기`, 금액: "", 출신지역: "", 출신고: "", 출신대: "" });
+  }
+  const cands = buildReplacementCandidates(t, p, getBudgetRoomWon(t) + (p.salaryWon || 0));
+  const c = cands[getBudgetRoomWon(t) > cands[0].askWon ? 0 : 1] || cands[0];
+  if (!c) return;
+  addPlayerToTeam(t, c.player, c.askWon);
+  c.player.contract = { ctype: p.asiaQuota ? "AQ" : "FO", years: 1, salary: c.askWon, option: null, signedYear: state.seasonYear };
+  if (oldLevel === "1군") { c.player.level = "1군"; c.player.squad = "FIRST"; }
+  ensureTeamLineup(t);
+  t.rating = calcTeamRating(t);
+  pushLeagueNews("영입", { 팀: t.name, 선수: `${c.player.name}(${c.player.pos}) 새 외국인`, 금액: formatUsd(c.askWon), 출신지역: "", 출신고: "", 출신대: "" });
+}
+
+// 협상 결렬·포기·마감 → 팀을 떠나 자유계약선수로
+function foreignResignLeave(team, r, why) {
+  const p = r.player;
+  removePlayerFromTeam(team, p);
+  toFreeAgent(p, p.salaryWon);
+  if (state.freeAgentPool[0]) state.freeAgentPool[0].fromTeamId = team.id;
+  ensureTeamBoardAndBudget(team);
+  pushLeagueNews("계약", { 팀: team.name, 선수: `${p.name}(${p.pos}) ${why}`, 금액: "", 출신지역: "", 출신고: "", 출신대: "" });
+}
+
+function processForeignResignDaily() {
+  const team = getUserTeam();
+  if (!team || !Array.isArray(state.extensionRequests)) return;
+  relinkExtensionRequests();
+  const gone = [];
+  state.extensionRequests = state.extensionRequests.filter(r => {
+    if (!r.foreign) return true;
+    if (!needsForeignResign(r.player)) return false; // 이미 계약함
+    const broke = r.userQuit || (r.lockedUntil && r.lockedUntil > 99999);
+    if (!broke && calDay() <= r.expiresDay) return true;
+    foreignResignLeave(team, r, broke ? "외국인 재계약 협상 결렬 → 자유계약선수" : "보류 마감까지 미합의 → 자유계약선수");
+    gone.push(r.player.name);
+    return false;
+  });
+  if (gone.length) notify(`외국인 재계약 불발: ${gone.join(", ")}\n팀을 떠나 자유계약선수 명단에 올랐습니다. 다른 구단이 데려가기 전에는 다시 영입할 수 있습니다.`);
+}
+
+function giveUpForeignResign(idx) {
+  relinkExtensionRequests();
+  const r = (state.extensionRequests || [])[idx];
+  if (!r || !r.foreign) return;
+  if (!confirm(`${r.player.name}과(와) 재계약하지 않고 내보낼까요?\n바로 자유계약선수 명단으로 갑니다.`)) return;
+  state.extensionRequests.splice(idx, 1);
+  foreignResignLeave(getUserTeam(), r, "외국인 재계약 포기 → 자유계약선수");
+  saveNow();
+  renderAll();
+}
+
+function foreignResignHtml() {
+  const list = (state.extensionRequests || []).map((r, i) => ({ r, i })).filter(x => x.r.foreign);
+  if (!list.length) return "";
+  const team = getUserTeam();
+  const regs = team.roster.filter(p => isForeignPlayer(p) && p.level !== "군보류");
+  return `<div class="ext-box mb-8">
+    <div class="section-title">외국인 재계약 협상 · 보류 마감 ${esc(list[0].r.deadlineLabel || "")} (D-${Math.max(0, list[0].r.expiresDay - calDay())})</div>
+    ${list.map(({ r, i }) => {
+      const p = r.player;
+      const m = getPlayerOvrMetrics(p);
+      const ct = foreignContractType(p);
+      const dl = negDeadlineDay(r);
+      const lock = negLockText(r);
+      return `<div class="fa-row">
+        <div class="fa-main">
+          <div><b>${esc(p.name)}</b> <span class="sub-info">${p.pos} · ${p.age}세 · ${esc(p.nationality || "")} · 종합 ${m.current2080}</span> <span class="fa-tag ${ct === "AQ" ? "is-asia" : "is-foreign"}">${ct}</span>${r.abroad ? ` <span class="fa-tag">${esc(r.abroad)} 관심</span>` : ""}</div>
+          <div class="sub-info">지난 시즌 ${esc(foreignLastSeasonText(p))}</div>
+          <div class="sub-info">현재 연봉 ${salaryText(p)} → 희망 ${r.askBonusWon ? `계약금 ${negMoney(r.askBonusWon, p)} + ` : ""}연봉 ${negMoney(r.askWon, p)} × ${r.askYears}년${dl != null ? ` · 협상 마감 D-${Math.max(0, dl - calDay())}` : ""}</div>
+        </div>
+        <div class="ext-act">
+          ${lock ? `<span class="sub-info">${lock}</span>` : `<button class="btn-main" onclick="openNegotiation('EXT', ${i})">협상</button>`}
+          <button class="btn-sub" onclick="giveUpForeignResign(${i})">재계약 포기</button>
+        </div>
+      </div>`;
+    }).join("")}
+    <div class="sub-info">합의하면 이번 시즌 계약이 바로 적용됩니다 (FO/AQ 변경 가능). 마감까지 합의하지 못하거나 협상이 깨지면 자유계약선수가 됩니다. 현재 외국인 보유 ${regs.length}명.</div>
   </div>`;
 }
 
@@ -7393,15 +7600,57 @@ function postseasonDayStep(options = {}) {
   const ctx = psPrepareCtx(s);
   const userIn = ctx.homeTeam.isUser || ctx.awayTeam.isUser;
   if (options.liveUser && userIn) return ctx;
-  // 빠른 결과: 전력 + 난수. 포스트시즌은 승부가 날 때까지(15회 무승부는 드묾)
+  // 빠른 결과: 전력(현재 전력 + 정규시즌 승률 + 선발) 차이로 기대 득점을 정하고, 실제 야구처럼 퍼진 점수 분포에서 뽑음
   const home = ctx.homeTeam, away = ctx.awayTeam;
-  let sh = Math.max(0, Math.round(3 + (home.rating - 50) * 0.08 + rand(0, 5)));
-  let sa = Math.max(0, Math.round(3 + (away.rating - 50) * 0.08 + rand(0, 5)));
-  if (sh === sa && Math.random() >= 0.03) {
-    if ((home.rating || 50) + 2 + rand(-12, 12) >= (away.rating || 50) + rand(-12, 12)) sh += 1; else sa += 1;
-  }
+  const [sh, sa] = psQuickScores(home, away, ctx);
   applyPostseasonResult(ctx, sh, sa);
   return null;
+}
+
+/* ---------- 포스트시즌 빠른 결과 ----------
+   예전: 점수 = 3 + 전력 × 0.08 + 0~5 난수 → 전력 차이가 거의 반영되지 않아(1위·5위 승률 차 2%p 안팎) 5위 팀 우승이 시즌마다 3% 꼴로 나오고,
+   점수도 늘 3~8점 사이의 박빙만 나옴.
+   지금: 팀 힘 = 현재 전력 + 정규시즌 승률 + 그날 선발 → 기대 득점(리그 평균 4.3점)을 팀 힘 차이만큼 올리고 내림.
+   점수는 감마-포아송(음이항) 분포로 뽑아 0점 완봉 · 두 자릿수 득점도 가끔 나옴.
+   앞 라운드를 치르고 올라온 팀은 그 경기 수만큼 마운드 소모 페널티(경기당 0.3, 최대 4) → 쉬고 기다린 상위 시드가 유리.
+   점수 분포·시드별 우승 확률은 커밋 메모 참고 (5위 팀 우승은 1% 안팎). */
+function psTeamStrength(t, sp) {
+  const games = (t.w || 0) + (t.l || 0);
+  const wp = games ? (t.w || 0) / games : 0.5;
+  const spOvr = sp ? toScale20To80(getPlayerOvrMetrics(sp).rawCurrentOvr) : 50;
+  return ((t.rating || 50) - 55) * 0.6 + (wp - 0.5) * 30 + (spOvr - 50) * 0.18;
+}
+function poissonSample(lambda) {
+  const L = Math.exp(-lambda);
+  let k = 0, prod = Math.random();
+  while (prod > L && k < 30) { k += 1; prod *= Math.random(); }
+  return k;
+}
+function psRunsSample(mu) {
+  // 감마(형태 6) × 포아송 → 평균 mu, 실제 경기 득점처럼 오른쪽으로 긴 분포
+  let g = 0;
+  for (let i = 0; i < 6; i++) g -= Math.log(Math.random() || 1e-9);
+  return poissonSample(mu * g / 6);
+}
+function psWornPenalty(t) {
+  const ps = state.postseason;
+  if (!ps || !Array.isArray(ps.series)) return 0;
+  const cur = ps.series[ps.series.length - 1];
+  const earlier = ps.series.filter(s => s !== cur).reduce((n, s) => n + s.games.filter(g => g.homeId === t.id || g.awayId === t.id).length, 0);
+  return Math.min(4, earlier * 0.3);
+}
+function psQuickScores(home, away, ctx) {
+  const sH = psTeamStrength(home, ctx.homeStarter) - psWornPenalty(home), sA = psTeamStrength(away, ctx.awayStarter) - psWornPenalty(away);
+  const d = sH - sA;
+  const muH = 4.3 * Math.exp(0.04 * d + 0.03), muA = 4.3 * Math.exp(-0.04 * d - 0.03);
+  let sh = psRunsSample(muH), sa = psRunsSample(muA);
+  if (sh === sa) {
+    // 연장: 대부분 승부가 나고, 15회 무승부는 아주 드묾
+    if (Math.random() < 0.02) return [sh, sa];
+    const pHome = 1 / (1 + Math.exp(-(0.08 * d + 0.06)));
+    if (Math.random() < pHome) sh += 1; else sa += 1;
+  }
+  return [sh, sa];
 }
 
 function applyPostseasonResult(ctx, scoreHome, scoreAway) {
@@ -8444,11 +8693,14 @@ function startOffseason() {
     t.rating = calcTeamRating(t);
   });
   pushLeagueNews("계약", { 팀: "KBO", 선수: `${state.seasonYear}시즌 연봉 협상 시작 · 마감 1월 31일`, 금액: "", 출신지역: "", 출신고: "", 출신대: "" }, offseasonDateLabel(0));
+  startForeignResignTalks();
 }
 
 function offseasonDayStep() {
   state.calendarDay = calDay() + 1;
   state.offseason.day += 1;
+  if (state.foreignResignYear !== state.seasonYear) startForeignResignTalks(); // 이전 버전 세이브: 오프시즌 도중이면 지금 시작
+  processForeignResignDaily();
   processFaMarketDaily();
   processNegotiationWindows();
   processDeficitDaily();
