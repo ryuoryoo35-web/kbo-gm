@@ -1455,3 +1455,7 @@ td.role-cell .role-sub { font-size: 0.85em; opacity: 0.75; white-space: nowrap; 
 .search-hit.is-user { border-color: rgba(176,127,74,.6); }
 .search-hit-name { font-weight: 700; }
 .front-hist th { width: 64px; white-space: nowrap; }
+.lu-savebar { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,.1); font-size: .9em; opacity: .85; }
+.lu-savebar.is-dirty { border-color: #e0a84a; background: rgba(224,168,74,.12); opacity: 1; }
+.lu-savebar .hstack { gap: 6px; }
+.lu-savebar button[disabled] { opacity: .45; }

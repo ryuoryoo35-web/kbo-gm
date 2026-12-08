@@ -2008,7 +2008,7 @@ function saveNow() {
       }
     });
     normalizeAllSalaries();
-    const serialized = JSON.stringify(state);
+    const serialized = withLineupSnapshot(() => JSON.stringify(state));
     lastSaveBytes = serialized.length;
     refreshSaveSizeLabel();
     return idbSetSave(serialized);
@@ -2485,6 +2485,58 @@ function prepareRookieDraftPool() {
 }
 
 /* ==================== 라인업(1군/2군 × 투수/야수·좌우완) & 시뮬레이션 ==================== */
+
+
+/* ==================== 라인업 수정 → [저장] (저장 안 하면 원래대로) ====================
+   라인업 탭에서 바꾼 내용은 화면에만 반영되고, [저장]을 눌러야 확정·세이브됨.
+   저장하지 않고 다른 탭으로 가거나 경기를 진행하거나 구단/1·2군을 바꾸면 원래대로 되돌림. */
+const LU_KEYS = ["lineups", "rotation", "rotationSize", "rotationIdx", "closerId", "setupId", "rpRoles"];
+let luDraft = null; // { target, snap }
+const luPick = t => { const o = {}; LU_KEYS.forEach(k => { o[k] = t[k] === undefined ? null : JSON.parse(JSON.stringify(t[k])); }); return o; };
+function luApply(t, snap) { LU_KEYS.forEach(k => { if (snap[k] === null) delete t[k]; else t[k] = JSON.parse(JSON.stringify(snap[k])); }); }
+function luDirty() { return !!(luDraft && JSON.stringify(luPick(luDraft.target)) !== JSON.stringify(luDraft.snap)); }
+function luBegin(target) {
+  if (luDraft && luDraft.target === target) return;
+  if (luDirty()) { luApply(luDraft.target, luDraft.snap); notify("저장하지 않은 라인업 변경을 취소하고 원래대로 되돌렸습니다."); }
+  luDraft = { target, snap: luPick(target) };
+}
+// 라인업 화면을 벗어날 때 / 경기 진행 전: 저장 안 한 변경은 원복
+function luDiscardIfDirty(reason) {
+  if (!luDraft) return false;
+  const dirty = luDirty();
+  if (dirty) luApply(luDraft.target, luDraft.snap);
+  luDraft = null;
+  if (dirty && reason) notify(`저장하지 않은 라인업 변경을 원래대로 되돌렸습니다. (${reason})`);
+  return dirty;
+}
+function saveLineupDraft() {
+  if (!luDraft) return;
+  luDraft.snap = luPick(luDraft.target);
+  saveNow();
+  renderLineup();
+  notify("라인업을 저장했습니다.");
+}
+function revertLineupDraft() {
+  if (!luDirty()) return;
+  luApply(luDraft.target, luDraft.snap);
+  renderLineup();
+}
+function refreshLineupSaveBar() {
+  const box = byId("lineupSaveBar");
+  if (!box) return;
+  const d = luDirty();
+  box.innerHTML = `<div class="lu-savebar${d ? " is-dirty" : ""}">
+    <span>${d ? "✏️ 저장 안 한 변경 있음 (나가면 원래대로)" : "✔ 저장된 라인업"}</span>
+    <span class="hstack"><button class="btn-sub btn-xs" onclick="revertLineupDraft()" ${d ? "" : "disabled"}>되돌리기</button><button class="btn-main btn-xs" onclick="saveLineupDraft()" ${d ? "" : "disabled"}>💾 저장</button></span>
+  </div>`;
+}
+// 세이브 파일에는 항상 '저장된' 라인업만 기록
+function withLineupSnapshot(fn) {
+  if (!luDirty()) return fn();
+  const cur = luPick(luDraft.target);
+  luApply(luDraft.target, luDraft.snap);
+  try { return fn(); } finally { luApply(luDraft.target, cur); setTimeout(refreshLineupSaveBar, 0); }
+}
 
 function getActiveLineupTargetTeam() {
   const levelSel = byId("lineupSquadLevelSelect");
@@ -3216,6 +3268,7 @@ function blockIfRosterShort() {
 
 function simDays(days, options = {}) {
   if (isSimulatingBatch || isFiredModalOpen()) return;
+  luDiscardIfDirty("저장하지 않고 경기 진행");
   if (blockIfRosterShort()) return;
   const untilSeasonEnd = Boolean(options.untilSeasonEnd);
   if (untilSeasonEnd && isRegularSeasonOver()) {
@@ -3286,6 +3339,7 @@ function simRestOfSeason() {
 
 // 화면 전환 공통 처리. 상세 페이지에서 돌아올 때도 상단 탭 강조가 맞게 따라감
 function showView(viewName) {
+  if (luDraft && !["lineup", "player-detail", "staff-detail"].includes(viewName)) luDiscardIfDirty("라인업 화면을 벗어남");
   document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === `view-${viewName}`));
   const tabBtn = document.querySelector(`.tab[data-tab="${viewName}"]`);
   if (tabBtn) {
@@ -4139,6 +4193,8 @@ function renderLineup() {
   lineupStatLevel = level;
   ensureTeamLineup(firstTeam);
   ensureLineupSlots(target);
+  luBegin(target);
+  refreshLineupSaveBar();
   const rotSize = [3, 4, 5, 6].includes(Number(target.rotationSize)) ? Number(target.rotationSize) : 5;
   setVal("rotationSizeSelect", String(rotSize));
 
