@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=5.23.3" />
+  <link rel="stylesheet" href="style.css?v=5.24.0" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -679,6 +679,33 @@
               <select id="tBasicHomeRegion"></select>
             </div>
           </div>
+          <div class="sub-sec-label">구단주 정보</div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="tOwnerName">구단주 이름</label>
+              <input type="text" id="tOwnerName" maxlength="12" />
+            </div>
+            <div class="field">
+              <label for="tOwnerBirthYear">출생 연도</label>
+              <input type="number" inputmode="numeric" id="tOwnerBirthYear" min="1930" max="2005" step="1" />
+            </div>
+            <div class="field">
+              <label for="tOwnerRegion">출신 지역</label>
+              <select id="tOwnerRegion"></select>
+            </div>
+            <div class="field">
+              <label for="tOwnerGoal">시즌 목표 (성향)</label>
+              <select id="tOwnerGoal"></select>
+            </div>
+            <div class="field">
+              <label for="tOwnerSpend">소비 성향</label>
+              <select id="tOwnerSpend"></select>
+            </div>
+            <div class="field">
+              <label for="tOwnerTrust">신뢰도 (0~100, 10 이하면 해임)</label>
+              <input type="number" inputmode="numeric" id="tOwnerTrust" min="0" max="100" step="1" />
+            </div>
+          </div>
           <div class="sub-sec-label">구단 대표 색상 (1·2·3 색상)</div>
           <div class="color-row">
             <div class="hex-field"><span class="hex-swatch" id="tBasicColorSw1"></span><input type="text" id="tBasicColor1" class="hex-input" maxlength="7" placeholder="#FFFFFF" aria-label="구단 색상 1" oninput="onHexColorInput(1)" /></div>
@@ -1113,6 +1140,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=5.23.3" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=5.24.0" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>

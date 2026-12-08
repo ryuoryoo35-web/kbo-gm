@@ -3449,7 +3449,7 @@ function renderFront() {
       finRow("시즌 목표", esc(ownerGoalLabel(team))),
       finRow("소비 성향", esc((OWNER_SPEND[o.spend] || {}).label || "-")),
       finRow("신뢰도", `${o.trust ?? 60} / 100 ${(o.trust ?? 60) >= 70 ? "😄" : (o.trust ?? 60) >= 40 ? "🙂" : "😠"}`, (o.trust ?? 60) >= 40 ? "money-pos" : "res-loss")
-    ]));
+    ]) + `<button class="btn-sub btn-block mt-6" onclick="openTeamDetailPage(${team.id}, 'front')">✏️ 구단주 정보 수정</button>`);
     const sup = calcOwnerSupportWon(team);
     const items = [
       ["기본 예산", team.baseBudgetWon || 0, ""],
@@ -4733,7 +4733,9 @@ function populateAllSelects() {
   void colOpts;
   setHtml("pBasicCollegeList", optionsHtml(["해외대 졸", ...schools.colleges].map(c => [c, c])));
   ["pBasicOrigin", "sBasicOrigin"].forEach(id => setHtml(id, natOpts));
-  ["pBasicBirthRegion", "sBasicBirthRegion", "tBasicHomeRegion"].forEach(id => setHtml(id, regionOpts));
+  ["pBasicBirthRegion", "sBasicBirthRegion", "tBasicHomeRegion", "tOwnerRegion"].forEach(id => setHtml(id, regionOpts));
+  setHtml("tOwnerGoal", optionsHtml(Object.entries(OWNER_GOALS).map(([k, g]) => [k, `${g.label} — ${g.desc}`])));
+  setHtml("tOwnerSpend", optionsHtml(Object.entries(OWNER_SPEND).map(([k, g]) => [k, `${g.label} — ${g.desc}`])));
   setHtml("pBasicBirthRegion", `<option value="-">- (해외)</option>` + regionOpts);
   setHtml("sBasicBirthRegion", `<option value="-">- (해외)</option>` + regionOpts);
   setHtml("sBasicCollegeList", optionsHtml(["해외대 졸", ...schools.colleges].map(c => [c, c])));
@@ -4814,6 +4816,9 @@ function renderTeamDetailPage() {
   setVal("tBasicCity", team.city || "");
   setVal("tBasicHomeRegion", team.homeRegion || "서울");
   setVal("tBasicStadiumCap", team.stadiumCap || 20000);
+  { const o = ensureOwnerProfile(team); ensureOwnerGoal(team);
+    setVal("tOwnerName", o.name || ""); setVal("tOwnerBirthYear", o.birthYear || 1965); setVal("tOwnerRegion", o.birthRegion || team.homeRegion || "서울");
+    setVal("tOwnerGoal", o.goal); setVal("tOwnerSpend", o.spend); setVal("tOwnerTrust", o.trust ?? 60); }
   team.colors.forEach((c, i) => { setVal(`tBasicColor${i + 1}`, String(c || "").toUpperCase()); onHexColorInput(i + 1); });
   renderRetiredChips(team);
 
@@ -4945,6 +4950,14 @@ function saveTeamBasicEditor() {
   const region = getVal("tBasicHomeRegion", team.homeRegion);
   if (REGIONS.includes(region)) team.homeRegion = region;
   team.stadiumCap = clampInt(getVal("tBasicStadiumCap"), 5000, 50000, team.stadiumCap || 20000);
+  { const o = ensureOwnerProfile(team);
+    const on = getVal("tOwnerName").trim().slice(0, 12); if (on) o.name = on;
+    o.birthYear = clampInt(getVal("tOwnerBirthYear"), 1930, 2005, o.birthYear || 1965);
+    const orr = getVal("tOwnerRegion", o.birthRegion); if (REGIONS.includes(orr)) o.birthRegion = orr;
+    const og = getVal("tOwnerGoal", o.goal); if (OWNER_GOALS[og]) o.goal = og;
+    const os = getVal("tOwnerSpend", o.spend); if (OWNER_SPEND[os]) o.spend = os;
+    o.trust = clampInt(getVal("tOwnerTrust"), 0, 100, o.trust ?? 60);
+    ensureOwnerGoal(team); }
   { const d = parkPresetFor(team), r = clampInt(getVal("tBasicParkR"), 80, 125, d.r), hr = clampInt(getVal("tBasicParkHr"), 60, 150, d.hr);
     team.parkR = r === d.r ? undefined : r; team.parkHr = hr === d.hr ? undefined : hr; }
   team.colors = [1, 2, 3].map(i => normalizeHex(getVal(`tBasicColor${i}`)) || team.colors[i - 1]);
