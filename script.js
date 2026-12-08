@@ -1017,6 +1017,7 @@ function migratePlayerRosterFields(player, idx = 0) {
 
 function ensurePlayerShape(player, idx, team = null) {
   player.id = player.id || `p_${idx}_${Math.random().toString(36).slice(2, 7)}`;
+  if (team) ensureCareerLog(player, team);
   player.pos = normalizePos(player.pos);
   if (!player.stats) player.stats = createEmptyStats();
   if (!player.nickname) player.nickname = "";
@@ -5055,6 +5056,7 @@ function renderPlayerProfileHtml(p, team) {
   if (pdTab === "PROFILE") {
     body = `<div class="pd-panels">
       ${pdPanel("개인 정보", personal)}
+      ${pdPanel("입단·이적 기록", careerLogHtml(p, team.id === -1 ? null : team))}
       ${pdPanel("상태", status)}
       ${pdPanel("능력치", other + `<div class="pd-bars-scroll">${core}${pitchesHtml ? `<div class="pd-sub-title">구종</div>${pitchesHtml}` : ""}</div>`)}
     </div>
@@ -6074,6 +6076,8 @@ function removePlayerFromTeam(team, p) {
 }
 
 function releasePlayerToWaivers(team, p) {
+  ensureCareerLog(p, team);
+  addCareerEvent(p, p.isForeign ? "방출 (자유계약 공시)" : "방출 (웨이버 공시)", team);
   const pay = calcReleasePayoutWon(p);
   team.releasePaidWon = (team.releasePaidWon || 0) + pay.total;
   removePlayerFromTeam(team, p);
@@ -6303,7 +6307,47 @@ function canSignPlayer(team, p, { viaWaiver = false } = {}) {
   return { ok: true, reason: "" };
 }
 
-function addPlayerToTeam(team, p, salaryWon) {
+/* ==================== 입단·이적 기록 (선수 커리어 이력) ==================== */
+function careerTeamName(team) { return team && team.name ? team.name : ""; }
+function addCareerEvent(p, text, team, year) {
+  if (!p) return;
+  if (!Array.isArray(p.careerLog)) p.careerLog = [];
+  p.careerLog.push({ y: year || (state ? state.seasonYear : 2026), text, team: careerTeamName(team) });
+  if (p.careerLog.length > 40) p.careerLog = p.careerLog.slice(-40);
+}
+function foreignSignText(p) { return p.asiaQuota || (p.contract && p.contract.ctype === "AQ") ? "아시아쿼터 자유계약" : "외국인선수 자유계약"; }
+// 이력이 없는 기존 선수(새 리그·예전 세이브)용 입단 기록을 한 번만 만들어 고정 저장
+function seedCareerLog(p, team) {
+  const log = [];
+  const y0 = p.startYear || (state ? state.seasonYear : 2026);
+  if (p.isForeign) {
+    if (team) log.push({ y: (p.contract && p.contract.signedYear) || y0, text: foreignSignText(p), team: careerTeamName(team) });
+  } else if (p.isDevelopmental) {
+    if (team) log.push({ y: y0, text: "육성선수 계약", team: careerTeamName(team) });
+  } else {
+    const h = regionSplitHash(`${p.id}|${p.name}`);
+    const pot = p.potential || 50;
+    const base = pot >= 75 ? 1 : pot >= 65 ? 2 : pot >= 55 ? 4 : 6;
+    const round = Math.max(1, Math.min(DRAFT_ROUNDS || 11, base + (h % 4) - 1));
+    const slot = 1 + (Math.floor(h / 7) % 10);
+    log.push({ y: y0, text: `신인드래프트 ${round}라운드 ${slot}순위`, team: careerTeamName(team) });
+    const c = p.contract || {};
+    if (team && c.isFA && c.signedYear && c.signedYear > y0) log.push({ y: c.signedYear, text: "FA 계약", team: careerTeamName(team) });
+  }
+  return log;
+}
+function ensureCareerLog(p, team) {
+  if (p && !Array.isArray(p.careerLog)) p.careerLog = seedCareerLog(p, team);
+  return p ? p.careerLog : [];
+}
+function careerLogHtml(p, team) {
+  const log = ensureCareerLog(p, team);
+  if (!log.length) return `<div class="sub-info">아직 기록이 없습니다.</div>`;
+  return `<table class="pd-kv career-log"><tbody>${log.map(e => `<tr><th>${e.y}년</th><td>${esc(e.text)}${e.team ? ` <span class="sub-info">· ${esc(e.team)}</span>` : ""}</td></tr>`).join("")}</tbody></table>`;
+}
+
+function addPlayerToTeam(team, p, salaryWon, via = null) {
+  if (!Array.isArray(p.careerLog)) p.careerLog = (p.isForeign || via === "육성선수 계약") ? [] : seedCareerLog(p, null);
   markForeignKboDebut(p);
   p.salaryWon = Math.max(MIN_SALARY_WON, salaryWon);
   p.loyalty = rand(30, 50);
@@ -6315,6 +6359,7 @@ function addPlayerToTeam(team, p, salaryWon) {
   p.number = pickAvailableNumberForStaffOrPlayer(team, p.number || rand(1, 99), p.id);
   p.recentPitchLog3d = [];
   team.roster.push(p);
+  addCareerEvent(p, via || (p.isForeign ? foreignSignText(p) : "자유계약"), team);
   const midSeason = (state.gamesPlayed || 0) > 0 && !isRegularSeasonOver();
   if (midSeason && p.asiaQuota) team.asiaSwapsLeft = Math.max(0, (team.asiaSwapsLeft ?? FOREIGN_RULES.asiaSwaps) - 1);
   else if (midSeason && isRegularForeign(p)) team.foreignSwapsLeft = Math.max(0, (team.foreignSwapsLeft ?? FOREIGN_RULES.regularSwaps) - 1);
@@ -6378,7 +6423,7 @@ function processWaiversDaily() {
       claimants.sort((a, b) => winPct(a.w, a.l) - winPct(b.w, b.l) || a.w - b.w);
       const to = claimants[0];
       if (to.isUser && w.userCtype) w.player.asiaQuota = w.userCtype === "AQ";
-      addPlayerToTeam(to, w.player, w.player.salaryWon);
+      addPlayerToTeam(to, w.player, w.player.salaryWon, w.player.isForeign ? null : "웨이버 영입");
       if (to.isUser && w.userCtype) w.player.contract.ctype = w.userCtype;
       // 계약을 넘겨받았으므로 방출 구단에 잔여 연봉 환급
       from.releasePaidWon = Math.max(0, (from.releasePaidWon || 0) - (w.payoutWon || 0));
@@ -7035,7 +7080,9 @@ function finishNegotiationSign(salaryWon, years, bonusWon = 0) {
       p.contract = { ctype, years, salary: salaryWon, bonus: bonusWon, option: contractOptionText(negCtx) || null, isFA: false, signedYear: state.seasonYear,
         incentives: (negCtx.incentives || []).map(x => ({ ...x })), optYears: negCtx.optYears || 0, optOutAfter: negCtx.optOutAfter || 0, elapsed: 0, foreignResign: true };
       p.underContract = false;
+      addCareerEvent(p, ctype === "AQ" ? "아시아쿼터 재계약" : "외국인선수 재계약", team);
     } else {
+    addCareerEvent(p, `비FA 다년계약 (${years}년)`, team);
     // 다음 시즌부터 적용 (시즌 넘어갈 때 계약 교체)
     p.pendingContract = { ctype: negCtx.ctype || undefined, years, salary: salaryWon, bonus: bonusWon, option: contractOptionText(negCtx) || null, isFA: true,
       incentives: (negCtx.incentives || []).map(x => ({ ...x })), optYears: negCtx.optYears || 0, optOutAfter: negCtx.optOutAfter || 0, elapsed: 0 };
@@ -7058,7 +7105,7 @@ function finishNegotiationSign(salaryWon, years, bonusWon = 0) {
   const idx = list.indexOf(entry);
   if (idx >= 0) list.splice(idx, 1);
   if (negCtx.ctype) entry.player.asiaQuota = negCtx.ctype === "AQ";
-  addPlayerToTeam(team, entry.player, salaryWon);
+  addPlayerToTeam(team, entry.player, salaryWon, source === "FA" && !entry.player.isForeign ? (entry.fromTeamId === team.id ? `FA 잔류 계약 (${years}년)` : `FA 계약 (${years}년)`) : null);
   entry.player.contract = { ctype: negCtx.ctype || undefined, years, salary: salaryWon, bonus: bonusWon, option: contractOptionText(negCtx) || null, isFA: years > 1, signedYear: state.seasonYear,
     incentives: (negCtx.incentives || []).map(x => ({ ...x })), optYears: negCtx.optYears || 0, optOutAfter: negCtx.optOutAfter || 0, elapsed: 0 };
   if (bonusWon) team.signingBonusWon = (team.signingBonusWon || 0) + bonusWon;
@@ -7293,6 +7340,7 @@ function processExtensionRequestsWeekly() {
         if (Math.random() < 0.5) {
           const sal = Math.round(ask.askWon * 0.95 / 1000000) * 1000000;
           p.pendingContract = { years: ask.askYears, salary: sal, bonus: ask.askBonusWon, isFA: true, option: null };
+          addCareerEvent(p, `비FA 다년계약 (${ask.askYears}년)`, t);
           t.signingBonusWon = (t.signingBonusWon || 0) + ask.askBonusWon;
           pushLeagueNews("계약", { 팀: t.name, 선수: `${p.name}(${p.pos}) ${ask.askYears}년 비FA 다년 재계약`, 금액: `총액 ${formatEokMan(ask.askBonusWon + sal * ask.askYears)}`, 출신지역: "", 출신고: "", 출신대: "" });
         }
@@ -7447,6 +7495,7 @@ function aiForeignResign(t, p, ask) {
     p.salaryWon = sal;
     p.contract = { ctype: foreignContractType(p), years: ask.askYears, salary: sal, bonus: ask.askBonusWon, option: null, isFA: false, signedYear: state.seasonYear, foreignResign: true };
     if (ask.askBonusWon) t.signingBonusWon = (t.signingBonusWon || 0) + ask.askBonusWon;
+    addCareerEvent(p, p.asiaQuota ? "아시아쿼터 재계약" : "외국인선수 재계약", t);
     pushLeagueNews("계약", { 팀: t.name, 선수: `${p.name}(${p.pos}) 외국인 재계약`, 금액: `총액 ${formatUsd(ask.askBonusWon + sal * ask.askYears)}`, 출신지역: "", 출신고: "", 출신대: "" });
     return;
   }
@@ -8295,6 +8344,7 @@ function draftAssign(pk, r) {
   r.draftedByTeamId = team.id;
   pk.rookieId = r.id;
   const p = makeRookiePlayer(team, r);
+  p.careerLog = [{ y: state.seasonYear, text: `신인드래프트 ${pk.round}라운드 ${pk.slot}순위`, team: team.name }];
   team.roster.push(p);
   ensurePlayerShape(p, team.roster.length - 1, team);
   if (team.isUser || pk.round <= 1) pushLeagueNews("영입", { 팀: team.name, 선수: `${pk.round}R ${pk.slot}순위 ${p.name}(${p.pos}, ${p.highSchool}${p.college ? "·" + p.college : ""})`, 금액: "신인 지명", 출신지역: p.birthRegion, 출신고: p.highSchool, 출신대: p.college || "없음" });
@@ -8667,6 +8717,8 @@ function movePlayerByTrade(from, to, p) {
   const firstNow = to.roster.filter(x => x.level === "1군").length;
   if (p.level === "1군" && firstNow >= getActiveFirstSquadLimit()) { p.level = "2군"; p.squad = "SECOND"; }
   p.recentPitchLog3d = [];
+  ensureCareerLog(p, from);
+  addCareerEvent(p, `트레이드 (${from.name}에서 이적)`, to);
   to.roster.push(p);
 }
 
@@ -9451,7 +9503,7 @@ function processFaMarketDaily() {
       if (!canSignPlayer(to, f.player).ok || isUnhappyWith(f.player, to.id)) { toFreeAgent(f.player, f.askWon); list.splice(i, 1); continue; }
     }
     const sal = Math.round(f.askWon * prestigePriceFactor(to) * (0.95 + Math.random() * 0.15) / 10000000) * 10000000;
-    addPlayerToTeam(to, f.player, sal);
+    addPlayerToTeam(to, f.player, sal, f.player.isForeign ? null : (to.id === f.fromTeamId ? `FA 잔류 계약 (${f.askYears}년)` : `FA 계약 (${f.askYears}년)`));
     f.player.contract = { years: f.askYears, salary: sal, bonus: f.askBonusWon || 0, option: null, isFA: f.askYears > 1, signedYear: state.seasonYear };
     if (f.askBonusWon) to.signingBonusWon = (to.signingBonusWon || 0) + f.askBonusWon;
     applyFaCompensation(f, to);
@@ -9532,7 +9584,7 @@ function offerTryoutContract(i) {
   if (Math.random() < tryoutAcceptChance(team, t)) {
     t.status = "SIGNED";
     const p = t.player;
-    addPlayerToTeam(team, p, MIN_SALARY_WON);
+    addPlayerToTeam(team, p, MIN_SALARY_WON, "육성선수 계약");
     p.isDevelopmental = true;
     p.level = "2군"; p.squad = "SECOND";
     p.startYear = state.seasonYear;
