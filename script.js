@@ -13,7 +13,7 @@ const RESERVE_LIST_LIMIT = 68; // 2026년 아시아쿼터 도입으로 소속선
 
 const REGIONS = [
   "서울", "부산", "대구", "광주", "대전", "인천",
-  "경기", "강원", "충청", "전라", "경상", "제주"
+  "경기", "강원", "충북", "충남", "전북", "전남", "경북", "경남", "제주"
 ];
 
 const NATIONALITIES = [
@@ -142,7 +142,7 @@ const DEFAULT_TEAM_PRESETS = [
   { name: "대구 라이온즈", city: "대구 삼성라이온즈파크", homeRegion: "대구", stadiumCap: 24000, wealthTier: "HIGH", colors: ["#074CA1", "#FFFFFF", "#C0C0C0"], retiredNumbers: [10, 22, 36], rivals: [4, 8] },
   { name: "광주 타이거즈", city: "광주 챔피언스필드", homeRegion: "광주", stadiumCap: 20500, wealthTier: "HIGH", colors: ["#06141F", "#EA0029", "#FFFFFF"], retiredNumbers: [7, 18], rivals: [5, 9] },
   { name: "부산 자이언츠", city: "부산 사직", homeRegion: "부산", stadiumCap: 24500, wealthTier: "MID", colors: ["#041E42", "#D00F31", "#6CACE4"], retiredNumbers: [11], rivals: [6, 9] },
-  { name: "창원 다이노스", city: "창원 NC파크", homeRegion: "경상", stadiumCap: 18000, wealthTier: "LOW", colors: ["#315288", "#AF917B", "#0077C8"], retiredNumbers: [], rivals: [7, 8] }
+  { name: "창원 다이노스", city: "창원 NC파크", homeRegion: "경남", stadiumCap: 18000, wealthTier: "LOW", colors: ["#315288", "#AF917B", "#0077C8"], retiredNumbers: [], rivals: [7, 8] }
 ];
 
 // 앞 28명(FIRST_SQUAD_LIMIT)이 개막 1군이 됨. 기존 순서는 1군에 중견수·우익수·지명타자가 한 명도 없었음
@@ -705,6 +705,87 @@ function getSecondTeamForFirstTeam(firstTeam) {
 }
 
 /* ==================== 학교·출신지역·능력치·로스터 마이그레이션 ==================== */
+
+/* v5.22.1: 광역 지역(경상/전라/충청) → 남/북도 분리 마이그레이션 */
+const OLD_REGION_SPLIT = {
+  "경상": ["경남", "경북"],
+  "전라": ["전남", "전북"],
+  "충청": ["충남", "충북"]
+};
+const REGION_CITY_HINTS = [
+  [/창원|마산|진해|김해|진주|양산|거제|통영|울산|부산/, "경남"],
+  [/대구|포항|구미|경주|안동|김천|영주|상주/, "경북"],
+  [/전주|군산|익산|정읍|남원/, "전북"],
+  [/목포|여수|순천|광양|나주/, "전남"],
+  [/청주|충주|제천/, "충북"],
+  [/천안|아산|공주|서산|논산|보령|당진/, "충남"]
+];
+function regionSplitHash(str) {
+  let h = 0;
+  const s = String(str || "");
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return Math.abs(h);
+}
+function splitOldRegion(old, hintText, seed) {
+  const opts = OLD_REGION_SPLIT[old];
+  if (!opts) return old;
+  const hint = String(hintText || "");
+  for (const [re, reg] of REGION_CITY_HINTS) {
+    if (re.test(hint) && opts.includes(reg)) return reg;
+  }
+  return opts[regionSplitHash(seed) % 2];
+}
+function normalizeRegionName(v, seed) {
+  let r = String(v || "").trim();
+  if (!r) return "";
+  const full = { "경상남도": "경남", "경상북도": "경북", "전라남도": "전남", "전라북도": "전북", "전북특별자치도": "전북", "충청남도": "충남", "충청북도": "충북", "강원도": "강원", "강원특별자치도": "강원", "경기도": "경기", "제주도": "제주", "제주특별자치도": "제주" };
+  if (full[r]) return full[r];
+  r = r.replace(/(특별시|광역시|특별자치시)$/, "");
+  if (r === "세종") return "충남";
+  if (r === "울산") return "경남";
+  if (OLD_REGION_SPLIT[r]) return splitOldRegion(r, seed, seed || r);
+  return r;
+}
+function migrateRegionSplit(raw) {
+  if (!raw || typeof raw !== "object") return;
+  const fixSchool = (school, newReg) => {
+    if (typeof school !== "string") return school;
+    for (const old of Object.keys(OLD_REGION_SPLIT)) {
+      if (school.startsWith(old)) return (newReg && OLD_REGION_SPLIT[old].includes(newReg) ? newReg : OLD_REGION_SPLIT[old][regionSplitHash(school) % 2]) + school.slice(old.length);
+    }
+    return school;
+  };
+  const walk = (node, depth) => {
+    if (!node || typeof node !== "object" || depth > 12) return;
+    if (Array.isArray(node)) { node.forEach(n => walk(n, depth + 1)); return; }
+    if (OLD_REGION_SPLIT[node.homeRegion]) {
+      node.homeRegion = splitOldRegion(node.homeRegion, `${node.city || ""} ${node.name || ""}`, node.name || node.id);
+    }
+    if (OLD_REGION_SPLIT[node.birthRegion]) {
+      node.birthRegion = splitOldRegion(node.birthRegion, node.highSchool, `${node.name || ""}|${node.id || ""}|${node.highSchool || ""}`);
+    }
+    if (typeof node.highSchool === "string") node.highSchool = fixSchool(node.highSchool, node.birthRegion);
+    Object.keys(node).forEach(k => {
+      if (k === "highSchoolsByRegion") return;
+      const v = node[k];
+      if (v && typeof v === "object") walk(v, depth + 1);
+    });
+  };
+  const hs = raw.schools && raw.schools.highSchoolsByRegion;
+  if (hs && typeof hs === "object") {
+    Object.keys(OLD_REGION_SPLIT).forEach(old => {
+      const list = Array.isArray(hs[old]) ? hs[old] : null;
+      if (!list) return;
+      OLD_REGION_SPLIT[old].forEach(nr => {
+        if (!Array.isArray(hs[nr]) || hs[nr].length === 0) {
+          hs[nr] = list.map(sc => (String(sc).startsWith(old) ? nr + String(sc).slice(old.length) : String(sc)));
+        }
+      });
+      delete hs[old];
+    });
+  }
+  walk(raw, 0);
+}
 
 function createDefaultSchools() {
   const highSchoolsByRegion = {};
@@ -1634,6 +1715,7 @@ function ensureTeamCapFields(team) {
 
 function migrateSaveState(rawParsed) {
   migrateStaffRoleNames(rawParsed);
+  migrateRegionSplit(rawParsed);
   const rules = ensureRulesShape(rawParsed.rules);
   const usedNames = new Set();
   const schools = (rawParsed.schools && rawParsed.schools.highSchoolsByRegion)
@@ -10950,7 +11032,7 @@ function buildPlayerFromRosterRow(row, team, idx, usedNames, seasonYear) {
       p.gap = Math.round((p.contact + p.power) / 2);
     }
   }
-  const reg = String(row["출신지역"] || "").trim();
+  const reg = normalizeRegionName(row["출신지역"], row["출신고"] || row["고교"] || row["이름"]);
   if (REGIONS.includes(reg) || reg === "-") p.birthRegion = reg;
   if (row["출신고교"]) p.highSchool = String(row["출신고교"]).trim();
   if (row["출신대학"] !== undefined && row["출신대학"] !== "") p.college = String(row["출신대학"]).trim();
@@ -11255,7 +11337,7 @@ function buildCoachFromRosterRow(row, team, idx, usedNames, seasonYear) {
   if (bd) s.birthDate = `${bd[1]}-${String(bd[2] || 1).padStart(2, "0")}-${String(bd[3] || 1).padStart(2, "0")}`;
   const nat = String(row["국적"] || "").trim();
   if (nat) s.nationality = /^(한국|대한민국|kor|korea)$/i.test(nat) ? "대한민국" : nat;
-  const reg = String(row["출신지역"] || "").trim();
+  const reg = normalizeRegionName(row["출신지역"], row["출신고"] || row["고교"] || row["이름"]);
   if (REGIONS.includes(reg) || reg === "-") s.birthRegion = reg;
   if (row["출신고교"]) s.highSchool = String(row["출신고교"]).trim();
   if (row["출신대학"] !== undefined) s.college = String(row["출신대학"] || "").trim() || null;
