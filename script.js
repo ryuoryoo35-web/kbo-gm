@@ -3360,7 +3360,7 @@ function mailItems(user) {
     const want = o.wantIds.map(pid => user.roster.find(p => p.id === pid)).filter(Boolean);
     const give = o.giveIds.map(pid => from.roster.find(p => p.id === pid)).filter(Boolean);
     const giveTxt = [...give.map(p => `${p.name}(${p.pos}·${p.age}세·종합 ${getPlayerOvrMetrics(p).current2080})`), ...(o.picks || []).map(k => pickLabel(parsePickKey(k)) + " 지명권"), ...(o.cash ? [`현금 ${formatEokMan(o.cash)}`] : [])].join(", ");
-    items.push({ id: o.id, kind: "TRADE", icon: "📨", title: `${from.name} 트레이드 제의`, body: `요청: ${want.map(p => p.name).join(", ")} → 제안: ${giveTxt || "-"}`, meta: `${Math.max(0, o.expiresDay - calDay())}일 남음`, offer: o, sort: 3e9 });
+    items.push({ id: o.id, kind: "TRADE", icon: "📨", title: `${gmLabel(from)}의 트레이드 제의`, body: `요청: ${want.map(p => p.name).join(", ")} → 제안: ${giveTxt || "-"}`, meta: `${Math.max(0, o.expiresDay - calDay())}일 남음`, offer: o, sort: 3e9 });
   });
   (state.extensionRequests || []).forEach((e, i) => {
     const p = e.player || {};
@@ -3411,7 +3411,7 @@ function negotiateTradeOffer(id) {
   if (!isTradeWindowOpen()) { notify("트레이드 마감이 지났습니다."); return; }
   tradeCtx = { teamId: o.fromTeamId, mine: o.wantIds.slice(), theirs: o.giveIds.slice(), cash: -(o.cash || 0), picksMine: [], picksTheirs: (o.picks || []).slice(), offerId: o.id };
   goMarketSub("TRADE");
-  notify(`${getTeamById(o.fromTeamId).name}의 제의를 불러왔습니다. 받을 선수·지명권·현금을 바꿔서 [트레이드 제안]을 누르면 됩니다.\n(먼저 제의한 구단이라 제의 조건보다 조금 더 요구해도 받아줄 수 있습니다. 원하던 선수를 빼면 관심이 사라집니다.)`);
+  notify(`${gmLabel(getTeamById(o.fromTeamId))}의 제의를 불러왔습니다. 받을 선수·지명권·현금을 바꿔서 [트레이드 제안]을 누르면 됩니다.\n(먼저 제의한 구단이라 제의 조건보다 조금 더 요구해도 받아줄 수 있습니다. 원하던 선수를 빼면 관심이 사라집니다.)`);
 }
 
 function renderOfficeWidgetsGrid(userTeam) {
@@ -7642,11 +7642,38 @@ function tradeCheck(user, other, mine, theirs) {
 }
 
 // AI 판단: 받는 가치 ≥ 주는 가치 × 1.05 면 수락
+/* ---------- AI 구단 단장: 트레이드 제의·수락 판단 ---------- */
+// 협상력(front)이 높으면 깐깐하게(수락 기준↑), 프로 스카우팅이 낮으면 우리 선수 가치를 잘못 볼 수 있음
+function getTeamGm(team) {
+  if (!team || team.isUser) return null;
+  let gm = (team.staffList || []).find(s => s.role === GM_ROLE);
+  if (!gm) { team.vacantRoles = (team.vacantRoles || []).filter(r => r !== GM_ROLE); syncGmSlot(team); gm = (team.staffList || []).find(s => s.role === GM_ROLE); }
+  if (gm) ensureCoachRatings(gm);
+  return gm;
+}
+function gmLabel(team) { const gm = getTeamGm(team); return gm ? `${team.name} ${gm.name} 단장` : team.name; }
+function gmTradeStyle(gm) {
+  const f = gm ? gm.ratings.front : 50, sp = gm ? gm.ratings.scoutPro : 50;
+  return {
+    thr: clampNum(1 + (f - 50) * 0.006, 0.9, 1.12),
+    style: f >= 56 ? "깐깐함" : f <= 45 ? "후한 편" : "보통",
+    eye: sp >= 56 ? "날카로움" : sp <= 45 ? "허술함" : "보통",
+    noise: Math.max(0, (70 - sp) / 50) * 0.15
+  };
+}
+// 단장의 판단 오차: 선수·단장마다 고정 (같은 선수는 늘 같은 쪽으로 착각)
+function gmValueBias(gm, p) {
+  if (!gm) return 1;
+  const key = `${gm.id || gm.name}|${p.id}`;
+  let h = 0; for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
+  return 1 + ((h % 1000) / 1000 - 0.5) * 2 * gmTradeStyle(gm).noise;
+}
 function tradeEvaluate(other, mine, theirs) {
   // 현금 1억 = 가치 8 (수전노 구단은 1.5배로 반김) · 지명권은 라운드·순번·구단주 목표에 따라
   const cashV = (tradeCtx.cash || 0) / 100000000 * 8 * (other.owner && other.owner.spend === "TIGHT" ? 1.5 : 1);
   const pkV = keys => keys.reduce((a, k) => a + pickValue(parsePickKey(k), other), 0);
-  const get = mine.reduce((a, p) => a + tradeValue(p, other), 0) + pkV(tradeCtx.picksMine) + Math.max(0, cashV);
+  const gm = getTeamGm(other);
+  const get = mine.reduce((a, p) => a + tradeValue(p, other) * gmValueBias(gm, p), 0) + pkV(tradeCtx.picksMine) + Math.max(0, cashV);
   const give = theirs.reduce((a, p) => a + tradeValue(p, other), 0) + pkV(tradeCtx.picksTheirs) + Math.max(0, -cashV);
   // 상대가 수전노면 연봉을 더 받아 오는 걸 싫어함
   const salDiff = (mine.reduce((a, p) => a + (p.salaryWon || 0), 0) - theirs.reduce((a, p) => a + (p.salaryWon || 0), 0)) / 100000000;
@@ -7655,7 +7682,8 @@ function tradeEvaluate(other, mine, theirs) {
   const offer = tradeCtx.offerId ? (state.tradeOffers || []).find(o => o.id === tradeCtx.offerId) : null;
   const interest = offer && offer.fromTeamId === other.id && offer.wantIds.every(id => mine.some(p => p.id === id)) ? (offer.interest || 1.3) : 1;
   const getI = (get + spendAdj) * interest;
-  return { get: getI, give, ratio: getI / Math.max(1, give * 1.05) };
+  const thr = gmTradeStyle(gm).thr;
+  return { get: getI, give, ratio: getI / Math.max(1, give * 1.05 * thr) };
 }
 
 // 트레이드 조언: 스카우트(프로 스카우팅 최고) → 없으면 수석코치가 우리 입장에서 한마디. 능력치 낮으면 판단이 빗나갈 수 있음
@@ -7711,12 +7739,12 @@ function proposeTrade() {
   other.tradeTalk = t;
   const nfs = getNfsIds(other);
   const blocked = theirs.filter(p => nfs.has(p.id));
-  if (blocked.length) { notify(`${other.name}: "${blocked.map(p => p.name).join(", ")}은(는) NFS(판매 불가) 선수입니다. 어떤 조건이어도 트레이드하지 않습니다."`); renderTradeMarket(); return; }
+  if (blocked.length) { notify(`${gmLabel(other)}: "${blocked.map(p => p.name).join(", ")}은(는) NFS(판매 불가) 선수입니다. 어떤 조건이어도 트레이드하지 않습니다."`); renderTradeMarket(); return; }
   const ev = tradeEvaluate(other, mine, theirs);
   if (ev.ratio >= 1) {
     const summary = tradeSummaryText(user, other, mine, theirs);
     executeTrade(user, other, mine, theirs, { cash: tradeCtx.cash || 0, picksA: tradeCtx.picksMine.slice(), picksB: tradeCtx.picksTheirs.slice() });
-    notify(`${other.name}이(가) 트레이드를 수락했습니다!\n${summary}`);
+    notify(`${gmLabel(other)}: "좋습니다, 그 조건이면 하겠습니다." 트레이드 성사!\n${summary}`);
     return;
   }
   if (ev.ratio >= 0.75 && mine.length < TRADE_MAX_EACH) {
@@ -7727,11 +7755,11 @@ function proposeTrade() {
     if (extra) {
       tradeCtx.counter = extra.p.id;
       renderTradeMarket();
-      notify(`${other.name} 역제안: "${extra.p.name}(${extra.p.pos}, ${extra.p.age}세)까지 넣어 주면 하겠습니다." 아래 [역제안 수락]을 누르면 바로 성사됩니다.`);
+      notify(`${gmLabel(other)} 역제안: "${extra.p.name}(${extra.p.pos}, ${extra.p.age}세)까지 넣어 주면 하겠습니다." 아래 [역제안 수락]을 누르면 바로 성사됩니다.`);
       return;
     }
   }
-  notify(`${other.name}이(가) 거절했습니다. ${ev.ratio >= 0.75 ? "조금만 더 얹어 주면 될 것 같습니다." : "가치 차이가 너무 큽니다."} (오늘 남은 제안 ${NEG_OFFERS_PER_DAY - t.count}회)`);
+  notify(`${gmLabel(other)}: "${ev.ratio >= 0.75 ? "조금만 더 얹어 주시면 생각해 보겠습니다." : "그 조건으로는 어렵습니다. 가치 차이가 너무 큽니다."}" (거절)` + `  (오늘 남은 제안 ${NEG_OFFERS_PER_DAY - t.count}회)`);
   renderTradeMarket();
 }
 
@@ -7879,7 +7907,7 @@ function generateTradeOffersWeekly() {
     if (state.tradeOffers.length >= 5 || state.tradeOffers.some(o => o.wantIds.includes(p.id))) return;
     const ai = state.teams.filter(t => !t.isUser);
     const from = ai[rand(0, ai.length - 1)];
-    const want = tradeValue(p, from);
+    const want = tradeValue(p, from) * gmValueBias(getTeamGm(from), p);
     if (want < 20) return;
     const nfs = getNfsIds(from);
     // OTB 선수는 시장에 나와 있어 상대가 조금 싸게 부름(90~105%), 아니면 105~125%를 맞춰서 제의
@@ -7907,8 +7935,8 @@ function generateTradeOffersWeekly() {
     if (!give.length && !picks.length && !cash) return;
     // interest: 먼저 제의한 구단은 그 선수를 원하므로 협상에서 제의 조건 + 약간(3%)까지는 받아줌
     const offered = got + (cash / 100000000) * 8;
-    state.tradeOffers.push({ id: `to_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, fromTeamId: from.id, wantIds: [p.id], giveIds: give.map(y => y.x.id), cash, picks, expiresDay: calDay() + TRADE_OFFER_DAYS, interest: Math.max(1, offered / Math.max(1, want)) * 1.05 * 1.03, day: calDay() });
-    pushLeagueNews("계약", { 팀: from.name, 선수: `${user.name}에 ${p.name} 트레이드 제의`, 금액: "", 출신지역: "", 출신고: "", 출신대: "" });
+    state.tradeOffers.push({ id: `to_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, fromTeamId: from.id, wantIds: [p.id], giveIds: give.map(y => y.x.id), cash, picks, expiresDay: calDay() + TRADE_OFFER_DAYS, interest: Math.max(1, offered / Math.max(1, want)) * 1.05 * 1.03 * gmTradeStyle(getTeamGm(from)).thr, day: calDay() });
+    pushLeagueNews("계약", { 팀: from.name, 선수: `${(getTeamGm(from) || {}).name || ""} 단장, ${user.name}에 ${p.name} 트레이드 제의`, 금액: "", 출신지역: "", 출신고: "", 출신대: "" });
   });
 }
 
@@ -7939,7 +7967,7 @@ function tradeOffersHtml() {
       const give = o.giveIds.map(pid => from.roster.find(p => p.id === pid)).filter(Boolean);
       const giveTxt = [...give.map(p => { const m = getPlayerOvrMetrics(p); return `${esc(p.name)}(${p.pos}·${p.age}세·종합 ${m.current2080}·${salaryText(p)})`; }), ...(o.picks || []).map(k => esc(pickLabel(parsePickKey(k))) + " 지명권"), ...(o.cash ? [`현금 ${formatEokMan(o.cash)}`] : [])].join(", ");
       return `<div class="fa-row"><div class="fa-main">
-        <div><b>${esc(from.name)}</b> <span class="sub-info">· ${Math.max(0, o.expiresDay - calDay())}일 남음</span></div>
+        <div><b>${esc(gmLabel(from))}</b> <span class="sub-info">· ${Math.max(0, o.expiresDay - calDay())}일 남음</span></div>
         <div class="sub-info">요청: <b>${want.map(p => `${esc(p.name)}${p.tradeTag === "OTB" ? " [OTB]" : ""}`).join(", ")}</b></div>
         <div class="sub-info">제안: ${giveTxt}</div>
       </div><div class="ext-act"><button class="btn-main" onclick="respondTradeOffer('${o.id}', true)">수락</button><button class="btn-sm" onclick="negotiateTradeOffer('${o.id}')">협상</button><button class="btn-sub" onclick="respondTradeOffer('${o.id}', false)">거절</button></div></div>`;
@@ -7990,6 +8018,7 @@ function renderTradeMarket() {
         </div>
         <div class="sub-info">연봉 변화 ${salIn - salOut >= 0 ? "+" : ""}${formatWon(salIn - salOut)}</div>
         <div class="sub-info">상대 반응 예상: ${mood || "양쪽에서 선수·지명권·현금을 넣으세요"} · 오늘 남은 제안 ${left}회 · 상대 구단주 ${esc(OWNER_GOALS[other.owner.goal].label)}/${esc(OWNER_SPEND[other.owner.spend].label)}</div>
+        ${(() => { const gm = getTeamGm(other); if (!gm) return ""; const st = gmTradeStyle(gm); return `<div class="sub-info">상대 단장 <b>${esc(gm.name)}</b> · 협상 스타일 <b>${st.style}</b> · 선수 보는 눈 <b>${st.eye}</b></div>`; })()}
         ${anyGive && anyGet ? tradeAdviceHtml(user, other, mine, theirs) : ""}
         <button class="btn-sub btn-block mt-6" ${ev ? "" : "disabled"} onclick="tradeWhatItTakes()">🔎 바로 합의하려면?</button>
         ${tradeCtx.hints ? `<div class="trade-hints">${tradeCtx.hints.nfs ? `<div class="res-loss">NFS(판매 불가) 선수가 포함돼 있어 어떤 대가로도 합의할 수 없습니다.</div>`
