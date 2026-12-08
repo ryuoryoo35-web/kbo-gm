@@ -285,6 +285,36 @@ function normalizeAllSalaries() {
   (state.secondTeams || []).forEach(st => (st.staffList || []).forEach(fixS));
   (state.coachFA || []).forEach(x => { fixS(x.staff); x.askWon = Math.round((x.askWon || 0) / 1000000) * 1000000; });
 }
+/* 심화 에디터 연봉: 원화(만원) 또는 외화(만 달러) 입력 → 원으로 저장 (외화는 환율 자동 적용) */
+function advSalarySet(k, won, usd) {
+  setVal(`${k}AdvSalaryCur`, usd ? "USD" : "KRW");
+  setVal(`${k}AdvSalaryMan`, usd ? Math.round(won / USD_KRW / 10000 * 10) / 10 : Math.max(3300, Math.round(won / 10000)));
+  advSalaryHint(k);
+}
+function advSalaryWon(k) {
+  const v = parseFloat(getVal(`${k}AdvSalaryMan`));
+  const usd = getVal(`${k}AdvSalaryCur`) === "USD";
+  const won = Number.isFinite(v) ? (usd ? v * 10000 * USD_KRW : v * 10000) : 0;
+  return Math.max(MIN_SALARY_WON, Math.round(won));
+}
+function advSalaryCurChange(k) {
+  // 통화를 바꾸면 같은 금액이 되도록 숫자를 환산
+  const v = parseFloat(getVal(`${k}AdvSalaryMan`));
+  if (Number.isFinite(v)) {
+    const toUsd = getVal(`${k}AdvSalaryCur`) === "USD";
+    setVal(`${k}AdvSalaryMan`, toUsd ? Math.round(v / USD_KRW * 10) / 10 : Math.round(v * USD_KRW));
+  }
+  advSalaryHint(k);
+}
+function advSalaryHint(k) {
+  const v = parseFloat(getVal(`${k}AdvSalaryMan`));
+  const usd = getVal(`${k}AdvSalaryCur`) === "USD";
+  const won = advSalaryWon(k);
+  const raw = Number.isFinite(v) ? (usd ? v * 10000 * USD_KRW : v * 10000) : 0;
+  setHtml(`${k}AdvSalaryHint`, !Number.isFinite(v) ? `최소 ${formatEokMan(MIN_SALARY_WON)}`
+    : `${usd ? `${v.toLocaleString()}만 달러 → <b>${formatEokMan(won)}</b> (1달러 = ${USD_KRW.toLocaleString()}원)` : `<b>${formatEokMan(won)}</b> ≈ ${formatUsd(won)}`}${raw < MIN_SALARY_WON ? ` · 최저 연봉 ${formatEokMan(MIN_SALARY_WON)}로 저장` : ""}`);
+}
+
 // 외국인 선수 연봉은 달러 표기 (1달러 = 1,350원 기준, 내부 값은 원)
 const USD_KRW = 1350;
 function isForeignPlayer(p) { return !!(p && (p.isForeign || (p.nationality && p.nationality !== "대한민국"))); }
@@ -5007,7 +5037,7 @@ function renderPlayerDetailPage() {
     setVal("pAdvNumber", p.number);
     setVal("pAdvPos", normalizePos(p.pos));
     setVal("pAdvSquad", p.level === "1군" ? "1군" : p.level === "IL" ? "IL" : p.level === "군보류" ? "군보류" : "2군");
-    setVal("pAdvSalaryMan", Math.max(3300, Math.round(p.salaryWon / 10000)));
+    advSalarySet("p", p.salaryWon, isForeignPlayer(p));
     setVal("pAdvMilitary", p.military || "미필");
     setVal("pAdvMilBranch", p.militaryBranch || "상무");
     setVal("pAdvMilEndYear", p.militaryEndYear || "");
@@ -5101,8 +5131,7 @@ function savePlayerAdvancedEditor() {
   if (!isPitcherPos(p.pos)) p.role = "";
   p.level = targetLevel;
   p.squad = targetLevel === "1군" ? "FIRST" : "SECOND";
-  const salMan = parseInt(getVal("pAdvSalaryMan"), 10);
-  p.salaryWon = roundSalaryFor(p, Math.max(3300, Number.isNaN(salMan) ? 3300 : salMan) * 10000);
+  p.salaryWon = roundSalaryFor(p, advSalaryWon("p"));
 
   // 병역: 복무중이면 군보류(로스터 한도 제외), 복무가 끝나면 2군으로
   const milVal = getVal("pAdvMilitary", p.military);
@@ -5283,7 +5312,7 @@ function renderStaffDetailPage() {
   if (advBox) advBox.style.display = state.advancedEditorEnabled ? "block" : "none";
   if (state.advancedEditorEnabled) {
     setVal("sAdvRole", staff.role);
-    setVal("sAdvSalaryMan", Math.max(3300, Math.round(staff.salaryWon / 10000)));
+    advSalarySet("s", staff.salaryWon, !!(staff.nationality && staff.nationality !== "대한민국"));
     setVal("sAdvYears", String(staff.contractYears || 1));
     setVal("sAdvAutoExtend", String(Boolean(staff.autoExtend)));
     setVal("sAdvSkill", staff.skill || 60);
@@ -5342,8 +5371,7 @@ function saveStaffAdvancedEditor() {
     ownerObj.staffList.forEach(s => { if (s !== staff && s.role === "감독") s.role = "수석코치"; });
   }
   staff.role = nextRole;
-  const salMan = parseInt(getVal("sAdvSalaryMan"), 10);
-  staff.salaryWon = Math.round(Math.max(3300, Number.isNaN(salMan) ? 3300 : salMan) / 100) * 1000000;
+  staff.salaryWon = Math.round(advSalaryWon("s") / 1000000) * 1000000;
   staff.contractYears = clampInt(getVal("sAdvYears"), 1, 5, 1);
   staff.autoExtend = getVal("sAdvAutoExtend") === "true";
   staff.skill = clampInt(getVal("sAdvSkill"), 20, 99, 60);

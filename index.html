@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=5.18.3" />
+  <link rel="stylesheet" href="style.css?v=5.18.4" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -855,8 +855,12 @@
               </div>
             </div>
             <div class="field">
-              <label for="pAdvSalaryMan">연봉 (만원 · 최소 3,300)</label>
-              <input type="number" inputmode="numeric" id="pAdvSalaryMan" min="3300" step="100" />
+              <label for="pAdvSalaryMan">연봉 (원화 만원 · 외화 만 달러)</label>
+              <div class="hstack">
+                <select id="pAdvSalaryCur" aria-label="연봉 통화" onchange="advSalaryCurChange('p')"><option value="KRW">원화 (만원)</option><option value="USD">외화 (만 달러)</option></select>
+                <input type="number" inputmode="decimal" id="pAdvSalaryMan" class="flex-1" min="0" step="any" oninput="advSalaryHint('p')" />
+              </div>
+              <div class="sub-info" id="pAdvSalaryHint"></div>
             </div>
           </div>
 
@@ -1013,8 +1017,12 @@
               </select>
             </div>
             <div class="field">
-              <label for="sAdvSalaryMan">연봉 (만원 · 최소 3,300)</label>
-              <input type="number" inputmode="numeric" id="sAdvSalaryMan" min="3300" step="100" placeholder="100만원 단위로 저장" />
+              <label for="sAdvSalaryMan">연봉 (원화 만원 · 외화 만 달러)</label>
+              <div class="hstack">
+                <select id="sAdvSalaryCur" aria-label="연봉 통화" onchange="advSalaryCurChange('s')"><option value="KRW">원화 (만원)</option><option value="USD">외화 (만 달러)</option></select>
+                <input type="number" inputmode="decimal" id="sAdvSalaryMan" class="flex-1" min="0" step="any" oninput="advSalaryHint('s')" />
+              </div>
+              <div class="sub-info" id="sAdvSalaryHint"></div>
             </div>
             <div class="field">
               <label for="sAdvYears">계약 기간 (년)</label>
@@ -1084,6 +1092,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=5.18.3" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=5.18.4" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>
