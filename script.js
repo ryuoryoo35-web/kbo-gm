@@ -5023,7 +5023,7 @@ function renderPlayerProfileHtml(p, team) {
     <div class="pd-hero">
       <div class="pd-hero-name"><span class="pd-num">#${p.number}</span> ${esc(p.name)}${p.nickname ? ` <span class="pd-nick">"${esc(p.nickname)}"</span>` : ""}</div>
       <div class="pd-hero-sub">${posKorean(p)} | ${esc(team.name)} | ${handText(p)} | ${p.age}세 | ${p.heightCm || "-"}cm · ${p.weightKg || "-"}kg | 연봉 ${salaryText(p)}</div>
-      ${team.id !== -1 ? `<div class="mt-6"><button class="btn-xs" onclick="toggleCompare('${p.id}')">${compareIds.includes(p.id) ? "✓ 비교 목록에 있음" : "+ 선수 비교에 추가"}</button>${compareIds.length ? ` <button class="btn-xs" onclick="openCompare()">비교 보기 (${compareIds.length})</button>` : ""}</div>` : ""}
+      ${team.id !== -1 ? `<div class="mt-6">${team.isUser ? `<button class="btn-xs btn-danger-xs" onclick="releaseUserPlayer('${p.id}', true)">✂️ 방출</button> ` : ""}<button class="btn-xs" onclick="toggleCompare('${p.id}')">${compareIds.includes(p.id) ? "✓ 비교 목록에 있음" : "+ 선수 비교에 추가"}</button>${compareIds.length ? ` <button class="btn-xs" onclick="openCompare()">비교 보기 (${compareIds.length})</button>` : ""}</div>` : ""}
     </div>
     <div class="pd-tabs">${[["PROFILE", "프로필"], ["RATINGS", "능력치"], ["STATS", "기록"], ["CONTRACT", "계약"], ["EDITOR", "에디터"]].filter(([k]) => !(team.id === -1 && k === "EDITOR")).map(([k, l]) => `<button class="${pdTab === k ? "is-on" : ""}" onclick="setPdTab('${k}')">${l}</button>`).join("")}</div>`;
   if (pdTab === "EDITOR") return { header, body: "" };
@@ -6098,20 +6098,42 @@ function releasePlayerToWaivers(team, p) {
 }
 
 // 내 선수 방출 (자유계약 탭)
-function releaseUserPlayer() {
+let releaseFromDetail = false;
+function releaseUserPlayer(playerId = null, fromDetail = false) {
   const team = getUserTeam();
-  const p = team.roster.find(x => x.id === getVal("releasePlayerSelect"));
+  const p = team.roster.find(x => x.id === (playerId || getVal("releasePlayerSelect")));
   if (!p) { notify("방출할 선수를 고르세요."); return; }
+  releaseFromDetail = fromDetail;
   if (p.isForeign) { openForeignReleaseModal(p); return; }
   const pay = calcReleasePayoutWon(p);
-  const msg = `${p.name}(${p.pos})을(를) 웨이버 공시합니다.\n\n` +
-    `지급할 잔여 연봉: ${formatWon(pay.total)}` +
-    (pay.futureYears ? `\n · 이번 시즌 잔여 ${formatWon(pay.thisSeason)}\n · FA 잔여 ${pay.futureYears}년 일시불 ${formatWon(pay.future)}` : "") +
-    `\n\n예산에서 바로 차감되고, 7일 안에 다른 구단이 데려가면 돌려받습니다. 계속할까요?`;
-  if (!confirm(msg)) return;
-  releasePlayerToWaivers(team, p);
+  const roomAfter = getBudgetRoomWon(team) + (p.salaryWon || 0) - pay.total;
+  setText("actionModalTitle", "선수 방출");
+  setHtml("actionModalBody", `
+    <div class="mb-8" style="font-size:1.05em">정말 <b>${esc(p.name)}</b> (${posKorean(p)} · ${p.age}세 · 종합 ${getPlayerOvrMetrics(p).current2080}) 선수를 방출하시겠습니까?</div>
+    <div class="sub-info mb-6">웨이버 공시 후 ${WAIVER_DAYS}일 안에 다른 구단이 데려가면 지급한 잔여 연봉을 돌려받습니다. 아무도 데려가지 않으면 자유계약선수가 됩니다.</div>
+    <table class="pd-kv mb-8"><tbody>
+      <tr><th>지급할 잔여 연봉</th><td><b>${formatWon(pay.total)}</b></td></tr>
+      ${pay.futureYears ? `<tr><th>내역</th><td>이번 시즌 잔여 ${formatWon(pay.thisSeason)} · FA 잔여 ${pay.futureYears}년 일시불 ${formatWon(pay.future)}</td></tr>` : ""}
+      <tr><th>방출 후 예산 여유</th><td>${formatWon(roomAfter)}</td></tr>
+    </tbody></table>
+    <button class="btn-main btn-block" onclick="confirmReleaseUserPlayer('${p.id}')">방출하기</button>`);
+  byId("actionModalBackdrop").style.display = "flex";
+}
+function afterUserRelease() {
+  const back = releaseFromDetail;
+  releaseFromDetail = false;
   saveNow();
+  if (back) closeDetailPage();
   renderAll();
+}
+function confirmReleaseUserPlayer(pid) {
+  const team = getUserTeam();
+  const p = team.roster.find(x => x.id === pid);
+  closeActionModal();
+  if (!p) return;
+  releasePlayerToWaivers(team, p);
+  notify(`${p.name} 선수를 웨이버 공시했습니다.`);
+  afterUserRelease();
 }
 
 /* ---------- 외국인·아시아쿼터 방출 → 대체 선수 ---------- */
@@ -6172,7 +6194,7 @@ function openForeignReleaseModal(p) {
   pendingForeignRelease = { playerId: p.id, roomAfter, candidates: null, canReplace: !midSeason || swapsLeft > 0 };
   setText("actionModalTitle", `${p.asiaQuota ? "아시아쿼터" : "외국인"} 선수 방출`);
   setHtml("actionModalBody", `
-    <div class="mb-8"><b>${esc(p.name)}</b> (${p.pos} · ${p.age}세 · 종합 ${getPlayerOvrMetrics(p).current2080}) 웨이버 공시</div>
+    <div class="mb-8" style="font-size:1.05em">정말 <b>${esc(p.name)}</b> (${p.pos} · ${p.age}세 · 종합 ${getPlayerOvrMetrics(p).current2080}) 선수를 방출하시겠습니까?</div>
     <div class="sub-info">지급할 잔여 연봉 ${formatWon(pay.total)}${pay.futureYears ? ` (FA 잔여 ${pay.futureYears}년 일시불 포함)` : ""}</div>
     <div class="sub-info mb-10">방출 후 잔여 예산 <b>${formatWon(roomAfter)}</b> · ${midSeason ? `이번 시즌 ${p.asiaQuota ? "아시아쿼터" : "외국인"} 교체 남은 횟수 <b>${swapsLeft}</b>회` : "비시즌이라 교체 횟수 차감 없음"}</div>
     <div class="fr-choice">
@@ -6193,8 +6215,7 @@ function foreignReleaseChoose(replace) {
     releasePlayerToWaivers(team, p);
     pendingForeignRelease = null;
     closeActionModal();
-    saveNow();
-    renderAll();
+    afterUserRelease();
     notify(`${p.name}을(를) 방출했습니다. 대체 선수는 영입하지 않았습니다.\n(외국인 자리가 비어 있으니 나중에 자유계약선수에서 영입할 수 있습니다.)`);
     return;
   }
@@ -6239,8 +6260,7 @@ function foreignReleaseSign(i) {
   pushLeagueNews("영입", { 팀: team.name, 선수: `${c.player.name}(${c.player.pos}) 대체 외국인`, 금액: formatWon(c.askWon), 출신지역: "", 출신고: "", 출신대: "" });
   pendingForeignRelease = null;
   closeActionModal();
-  saveNow();
-  renderAll();
+  afterUserRelease();
   notify(`${p.name} 방출, ${c.player.name} 영입 완료 (연봉 ${formatWon(c.askWon)}).${oldLevel === "1군" ? "\n1군에 바로 등록했습니다." : ""}${extra}`);
 }
 

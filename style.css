@@ -1447,3 +1447,4 @@ td.role-cell .role-sub { font-size: 0.85em; opacity: 0.75; white-space: nowrap; 
 .my-rec td:first-child { text-align: left; min-width: 84px; line-height: 1.25; }
 
 .career-log th { width: 64px; white-space: nowrap; }
+.btn-xs.btn-danger-xs { color: #ff8a8a; border-color: rgba(255,120,120,.5); }
