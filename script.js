@@ -814,15 +814,47 @@ function ensureLeagueSchools() {
   return state.schools;
 }
 
+// 자동 생성 학교명("서울제일고3", "경남고2")은 사용자 입력이 아니므로 후보에서 뺌
+const AUTO_SCHOOL_RE = /(제일고\d+|고\d+)$/;
+let usedSchoolCache = null;
+// 지금 리그에 입력돼 있는 학교 이름(선수·코치·FA·은퇴 선수) 모음. 같은 날 여러 번 생성할 때는 캐시 사용
+function collectUsedSchools() {
+  const key = state ? `${state.seasonYear}|${state.gamesPlayed}|${(state.offseason && state.offseason.day) || 0}|${(state.teams || []).reduce((a, t) => a + (t.roster || []).length, 0)}` : "";
+  if (usedSchoolCache && usedSchoolCache.key === key) return usedSchoolCache;
+  const hs = {}, col = new Set();
+  const add = x => {
+    if (!x || typeof x !== "object") return;
+    const h = String(x.highSchool || "").trim();
+    if (h && h !== "해외" && !AUTO_SCHOOL_RE.test(h) && REGIONS.includes(x.birthRegion)) (hs[x.birthRegion] = hs[x.birthRegion] || new Set()).add(h);
+    const c = String(x.college || "").trim();
+    if (c && c !== "해외대 졸") col.add(c);
+  };
+  if (state) {
+    (state.teams || []).forEach(t => { (t.roster || []).forEach(add); (t.staffList || []).forEach(add); });
+    (state.secondTeams || []).forEach(t => (t.staffList || []).forEach(add));
+    ["freeAgents", "freeAgentPool", "waivers", "coachFA"].forEach(k => (state[k] || []).forEach(e => add(e && (e.player || e.staff))));
+    (state.retiredPlayers || []).forEach(add);
+  }
+  const all = new Set(); Object.values(hs).forEach(set => set.forEach(x => all.add(x)));
+  usedSchoolCache = { key, hs: Object.fromEntries(Object.entries(hs).map(([k, v]) => [k, [...v]])), all: [...all], col: [...col] };
+  return usedSchoolCache;
+}
 function pickHighSchoolForRegion(region) {
   const schools = ensureLeagueSchools();
   const r = REGIONS.includes(region) ? region : REGIONS[rand(0, REGIONS.length - 1)];
+  // 1순위: 같은 지역 출신 선수·코치에게 입력된 학교 / 2순위: 리그 전체에 입력된 학교 / 없으면 기본 목록
+  const used = collectUsedSchools();
+  const same = used.hs[r] || [];
+  if (same.length) return same[rand(0, same.length - 1)];
+  if (used.all.length >= 5) return used.all[rand(0, used.all.length - 1)];
   const list = schools.highSchoolsByRegion[r];
   return list[rand(0, list.length - 1)];
 }
 
 function pickCollegeRandomly(isCollegeGrad = false) {
   if (!isCollegeGrad) return null;
+  const used = collectUsedSchools();
+  if (used.col.length) return used.col[rand(0, used.col.length - 1)];
   const schools = ensureLeagueSchools();
   return schools.colleges[rand(0, schools.colleges.length - 1)];
 }
