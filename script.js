@@ -2511,6 +2511,9 @@ function luDiscardIfDirty(reason) {
 }
 function saveLineupDraft() {
   if (!luDraft) return;
+  const t = luDraft.target, miss = [];
+  ["RHP", "LHP"].forEach(k => ((t.lineups || {})[k] || []).forEach((sl, i) => { if (sl && sl.playerId && !sl.pos) miss.push(`대 ${k} ${i + 1}번`); }));
+  if (miss.length) { notify(`수비 위치가 비어 있는 타순이 있어 저장할 수 없습니다.\n${miss.join(", ")}\n\n-- 포지션 선택 --으로 비워 둔 자리에 포지션을 지정해 주세요.`); return; }
   luDraft.snap = luPick(luDraft.target);
   saveNow();
   renderLineup();
@@ -4066,7 +4069,7 @@ function renderBatterLineupTables(firstTeam, batters, slots, batterItems, posIte
     return `<tr>
       <td>${idx + 1}</td><td>${p ? p.bats : ""}</td>
       <td class="ta-left"><select aria-label="${idx + 1}번 타자" onchange="updateBatterSlot(${idx}, this.value, null)"><option value="">-- 선수 선택 --</option>${optionsHtml(batterItems, slot.playerId)}</select></td>
-      <td><select class="pos-select" aria-label="${idx + 1}번 수비 위치" onchange="updateBatterSlot(${idx}, null, this.value)">${optionsHtml(posItems, slot.pos)}</select></td>
+      <td><select class="pos-select" aria-label="${idx + 1}번 수비 위치" onchange="updateBatterSlot(${idx}, null, this.value)"><option value="" ${slot.pos ? "" : "selected"}>-- 포지션 선택 --</option>${optionsHtml(posItems, slot.pos)}</select></td>
       <td>${s ? avg(s) : ""}</td><td>${s ? s.hr : ""}</td><td>${s ? s.rbi : ""}</td>
     </tr>`;
   }).join("")}</tbody></table></div>`);
@@ -4270,7 +4273,9 @@ function updateBatterSlot(idx, nextPlayerId, nextPos) {
     cur.playerId = "";
   }
 
-  if (nextPos !== null) {
+  if (nextPos === "") {
+    cur.pos = ""; // 위치 비우기: 다른 타순에 이 위치를 줄 수 있게
+  } else if (nextPos !== null) {
     const dupPosIdx = slots.findIndex((s, i) => i !== idx && s.pos === nextPos);
     if (dupPosIdx !== -1) {
       notify(`수비 위치 ${nextPos}는 이미 다른 타순에 배정되어 있습니다(중복 불가).`);
@@ -4282,6 +4287,7 @@ function updateBatterSlot(idx, nextPlayerId, nextPos) {
 
   slots[idx] = cur;
   saveToStorage();
+  refreshLineupSaveBar();
 }
 
 function updateManualRestPlayers() {
