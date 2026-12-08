@@ -7619,9 +7619,20 @@ function playerRecordPanelHtml(p, team, open = false) {
 /* ==================== 기록실 · 팀 기록 (우리 팀 선수 기록 모아 보기) ====================
    타자/투수 · 기간(올해 1군 · 올해 2군 · 직전 시즌 · 1군 통산) · 열 눌러 정렬 · 이름 누르면 선수 상세.
    10개 구단 팀 기록·역대 순위는 [팀 순위] 탭 */
-let myRec = { type: "BAT", period: "CUR", sort: null, desc: true };
+let myRec = { type: "BAT", period: "CUR", sort: null, desc: true, qual: false };
+// 규정타석·규정이닝 (KBO: 1군 팀 경기수×3.1타석 / ×1이닝, 퓨처스 ×2.7 / ×0.8, 통산 3000타석 / 1000이닝)
+function myRecQualLine(team, period) {
+  if (period === "CAREER") return { pa: 3000, outs: 3000, label: "통산 3000타석 · 1000이닝" };
+  let g, paM = 3.1, ipM = 1;
+  if (period === "CUR") g = (team.w || 0) + (team.l || 0) + (team.d || 0);
+  else if (period === "FUT") { g = Math.max(0, ...team.roster.map(p => (p.stats2 && p.stats2.g) || 0)); paM = 2.7; ipM = 0.8; }
+  else g = SEASON_GAMES;
+  const pa = Math.floor(g * paM), outs = Math.floor(g * ipM) * 3;
+  return { pa, outs, label: `팀 ${g}경기 기준 규정타석 ${pa} · 규정이닝 ${outs / 3}` };
+}
 function setMyRec(k, v) {
   if (k === "sort") { if (myRec.sort === v) myRec.desc = !myRec.desc; else { myRec.sort = v; myRec.desc = !MYREC_LOWER.includes(v); } }
+  else if (k === "qual") myRec.qual = !myRec.qual;
   else { myRec[k] = v; if (k === "type") myRec.sort = null; }
   renderRecordsTab();
 }
@@ -7638,6 +7649,12 @@ function myTeamRecordsHtml() {
   const z = s => ({ ...createEmptyStats(), ...(s || {}) });
   const rows = team.roster.filter(p => isPitcherPos(p.pos) === pitcherView).map(p => ({ p, s: z(myRecStats(p, myRec.period)) }))
     .filter(r => pitcherView ? r.s.g || r.s.ipOuts : r.s.g || r.s.ab);
+  const qline = myRecQualLine(team, myRec.period);
+  const totalRows = rows.length;
+  if (myRec.qual) {
+    const keep = rows.filter(r => pitcherView ? (r.s.ipOuts || 0) >= qline.outs : (r.s.ab + r.s.bb) >= qline.pa);
+    rows.length = 0; keep.forEach(r => rows.push(r));
+  }
   const B = [
     ["g", "경기", s => s.g, v => v], ["pa", "타석", s => s.ab + s.bb, v => v], ["ab", "타수", s => s.ab, v => v],
     ["avg", "타율", s => s.ab ? s.h / s.ab : 0, v => rate3(v)], ["h", "안타", s => s.h, v => v], ["d2", "2루타", s => s.d2 || 0, v => v],
@@ -7662,16 +7679,17 @@ function myTeamRecordsHtml() {
   rows.forEach(r => Object.keys(tot).forEach(k => { tot[k] += r.s[k] || 0; }));
   const th = c => `<th class="clickable-name ${sortKey === c[0] ? "highlight" : ""}" onclick="setMyRec('sort','${c[0]}')">${c[1]}${sortKey === c[0] ? (myRec.desc ? " ▾" : " ▴") : ""}</th>`;
   const per = { CUR: `${state.seasonYear} 1군`, FUT: `${state.seasonYear} 2군(퓨처스)`, LAST: `${state.seasonYear - 1} 1군 (직전 시즌)`, CAREER: "1군 통산 (지금 우리 팀 선수)" }[myRec.period];
+  const qualTxt = myRec.qual ? `${pitcherView ? "규정이닝" : "규정타석"} 이상 ${rows.length}명 / 전체 ${totalRows}명` : `${rows.length}명`;
   const table = rows.length ? `<div class="swipe-hint">← 표를 옆으로 밀어서 더 보기 →</div>
     <div class="table-wrap swipe-table stats-wide"><table class="team-rec my-rec"><thead><tr><th>선수</th>${cols.map(th).join("")}</tr></thead><tbody>
     ${rows.map(r => `<tr><td><span class="clickable-name" onclick="openPlayerDetailPage(${team.id}, ${team.roster.indexOf(r.p)}, 'records')">${esc(r.p.name)}</span><div class="sub-info">${r.p.pos} · ${r.p.level}</div></td>${cols.map(c => `<td>${c[3](c[2](r.s, r.p))}</td>`).join("")}</tr>`).join("")}
     <tr class="is-user"><td>합계</td>${cols.map(c => `<td>${c[0] === "war" ? warText(rows.reduce((a, r) => a + calcWar(r.s, pitcherView, r.p.pos), 0)) : c[3](c[2](tot, rows[0].p))}</td>`).join("")}</tr>
-    </tbody></table></div>` : `<div class="sub-info">${per} 기록이 있는 ${pitcherView ? "투수" : "타자"}가 없습니다.</div>`;
-  return myRecTabsHtml(team) + `<div class="section-title">${esc(team.name)} ${pitcherView ? "투수" : "타자"} 기록 <span class="sub-info">(${per} · ${rows.length}명 · 열 이름을 누르면 정렬 · 이름을 누르면 선수 상세)</span></div>${table}`;
+    </tbody></table></div>` : `<div class="sub-info">${myRec.qual && totalRows ? `${per} ${pitcherView ? "규정이닝" : "규정타석"}을 채운 ${pitcherView ? "투수" : "타자"}가 없습니다. (${qline.label})` : `${per} 기록이 있는 ${pitcherView ? "투수" : "타자"}가 없습니다.`}</div>`;
+  return myRecTabsHtml(team) + `<div class="section-title">${esc(team.name)} ${pitcherView ? "투수" : "타자"} 기록 <span class="sub-info">(${per} · ${qualTxt} · 열 이름을 누르면 정렬 · 이름을 누르면 선수 상세)</span></div>${myRec.qual ? `<div class="sub-info mb-6">${myRec.period === "CAREER" ? (pitcherView ? "통산 1000이닝 이상" : "통산 3000타석 이상") : qline.label.replace(pitcherView ? /규정타석 \d+ · / : / · 규정이닝 [\d.]+/, "")}</div>` : ""}${table}`;
 }
 function myRecTabsHtml(team) {
   const b = (k, v, l) => `<button class="${myRec[k] === v ? "btn-sm" : "btn-sub"}" onclick="setMyRec('${k}','${v}')">${l}</button>`;
-  return `<div class="filter-row mb-6">${b("type", "BAT", "타자")}${b("type", "PIT", "투수")}</div>
+  return `<div class="filter-row mb-6">${b("type", "BAT", "타자")}${b("type", "PIT", "투수")}<button class="${myRec.qual ? "btn-sm" : "btn-sub"}" onclick="setMyRec('qual')">${myRec.qual ? "✓ " : ""}${myRec.type === "PIT" ? "규정이닝" : "규정타석"} 이상만</button></div>
     <div class="filter-row mb-8">${b("period", "CUR", "올해 1군")}${b("period", "FUT", "올해 2군")}${b("period", "LAST", "직전 시즌")}${b("period", "CAREER", "1군 통산")}</div>`;
 }
 
