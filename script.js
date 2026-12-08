@@ -2494,11 +2494,11 @@ const LU_KEYS = ["lineups", "rotation", "rotationSize", "rotationIdx", "closerId
 let luDraft = null; // { target, snap }
 const luPick = t => { const o = {}; LU_KEYS.forEach(k => { o[k] = t[k] === undefined ? null : JSON.parse(JSON.stringify(t[k])); }); return o; };
 function luApply(t, snap) { LU_KEYS.forEach(k => { if (snap[k] === null) delete t[k]; else t[k] = JSON.parse(JSON.stringify(snap[k])); }); }
-function luDirty() { return !!(luDraft && JSON.stringify(luPick(luDraft.target)) !== JSON.stringify(luDraft.snap)); }
+function luDirty() { return !!(luDraft && luDraft.snap && JSON.stringify(luPick(luDraft.target)) !== JSON.stringify(luDraft.snap)); }
 function luBegin(target) {
   if (luDraft && luDraft.target === target) return;
   if (luDirty()) { luApply(luDraft.target, luDraft.snap); notify("저장하지 않은 라인업 변경을 취소하고 원래대로 되돌렸습니다."); }
-  luDraft = { target, snap: luPick(target) };
+  luDraft = { target, snap: null }; // 화면을 다 그린 뒤(자동 보정 반영 후) 기준점을 잡음
 }
 // 라인업 화면을 벗어날 때 / 경기 진행 전: 저장 안 한 변경은 원복
 function luDiscardIfDirty(reason) {
@@ -4195,6 +4195,9 @@ function renderLineup() {
   ensureLineupSlots(target);
   luBegin(target);
   refreshLineupSaveBar();
+  { const nP = rosterSource.filter(p => isPitcherPos(p.pos)).length, nB = rosterSource.length - nP;
+    setText("btnSubLineupPitcher", `투수진 관리 (${level} 투수 ${nP}명)`);
+    setText("btnSubLineupBatter", `야수진 라인업 (${level} 야수 ${nB}명)`); }
   const rotSize = [3, 4, 5, 6].includes(Number(target.rotationSize)) ? Number(target.rotationSize) : 5;
   setVal("rotationSizeSelect", String(rotSize));
 
@@ -4235,6 +4238,8 @@ function renderLineup() {
     setHtml("restPlayer1Select", optionsHtml(firstItems, rest1));
     setHtml("restPlayer2Select", optionsHtml(firstItems, rest2));
   }
+  if (luDraft && luDraft.target === target && !luDraft.snap) luDraft.snap = luPick(target);
+  refreshLineupSaveBar();
 }
 
 function setRotationSlot(idx, pid) {
