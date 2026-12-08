@@ -29,10 +29,19 @@ const PITCHER_SPECIFIC_ROLES = ["선발", "롱릴리프", "셋업", "마무리",
 
 const SECOND_REQUIRED_COACH_ROLES = ["감독", "투수코치", "타격코치"];
 const ALL_STAFF_ROLES = [
-  "감독", "수석코치", "투수코치", "타격코치", "1루 주루코치",
-  "작전코치", "수비코치", "배터리코치", "재활코치", "멘탈코치", "전력분석코치", "트레이너", "스카우터",
-  "3루 주루코치", "불펜코치", "투수 보조 코치", "타격 보조 코치"
+  "감독", "수석코치", "투수코치", "타격코치", "1루 주루코치", "3루 주루코치",
+  "작전코치", "수비코치", "외야 수비코치", "배터리코치", "재활코치", "멘탈코치", "전력분석코치", "트레이너", "스카우터",
+  "불펜코치", "투수 보조 코치", "타격 보조 코치"
 ];
+// 표시 순서: 보직 목록 순 (단장 맨 앞, 인스트럭터 맨 뒤)
+function staffRoleOrder(role) {
+  if (role === GM_ROLE) return -1;
+  const i = ALL_STAFF_ROLES.indexOf(role);
+  return i >= 0 ? i : (role === INSTRUCTOR_ROLE ? 90 : 80);
+}
+function sortedStaffEntries(list) {
+  return (list || []).map((s, i) => ({ s, i })).sort((a, b) => staffRoleOrder(a.s.role) - staffRoleOrder(b.s.role) || a.i - b.i);
+}
 // 인스트럭터: 2군에만, 팀당 1명 (필수 아님 · 코치 시장에서 영입) → 25세 이하 2군 선수 성장
 const INSTRUCTOR_ROLE = "인스트럭터";
 // 예전 보직 이름 → 새 이름
@@ -1377,7 +1386,7 @@ const COACH_RATING_GROUPS = [
 ];
 const COACH_ROLE_FOCUS = {
   "감독": ["rookies", "vets", "players"], "수석코치": ["players", "vets"], "투수코치": ["pitch"], "배터리코치": ["pitch", "field"],
-  "타격코치": ["hit"], "작전코치": ["hit", "players"], "1루 주루코치": ["field"], "3루 주루코치": ["field", "players"], "수비코치": ["field"],
+  "타격코치": ["hit"], "작전코치": ["hit", "players"], "1루 주루코치": ["field"], "3루 주루코치": ["field", "players"], "수비코치": ["field"], "외야 수비코치": ["field"],
   "불펜코치": ["pitch", "recover"], "투수 보조 코치": ["pitch", "rookies"], "타격 보조 코치": ["hit", "rookies"], "인스트럭터": ["rookies", "hit", "pitch"],
   "재활코치": ["heal", "recover"], "멘탈코치": ["players", "rookies"], "전력분석코치": ["hit", "pitch", "scoutPro"],
   "트레이너": ["heal", "recover"], "스카우터": ["scoutPro", "scoutAma", "scoutIntl"], "단장": ["front", "players", "scoutPro"]
@@ -1460,7 +1469,7 @@ function retiredPlayerSpecialty(p) {
   if (run >= 65) return Math.random() < 0.5 ? "1루 주루코치" : "3루 주루코치";
   const field = ((p.glove || 50) + (p.range || 50)) / 2;
   const hit = ((p.contact || 50) + (p.power || 50) + (p.eye || 50)) / 3;
-  if (["SS", "2B", "CF"].includes(pos) && field >= hit) return "수비코치";
+  if (["SS", "2B", "CF"].includes(pos) && field >= hit) return pos === "CF" ? "외야 수비코치" : "수비코치";
   if ((p.eye || 50) >= 65 && (p.contact || 50) < 60) return "작전코치";
   return "타격코치";
 }
@@ -3322,7 +3331,7 @@ function renderFront() {
       <tr class="fin-total"><td class="ta-left"><b>합계 (보장)</b></td><td></td><td></td>${totals.map(t => `<td><b>${t ? formatWon(t) : "-"}</b></td>`).join("")}</tr></tbody></table></div>`);
   } else if (activeFrontSubTab === "STAFF") {
     const ageOf = s => s.birthDate ? state.seasonYear - parseInt(s.birthDate.slice(0, 4), 10) : "-";
-    const tbl = (title, list, is2nd) => `<div class="section-title">${title}</div><div class="table-wrap"><table class="staff-tbl staff-tbl-front"><thead><tr><th>보직</th><th>이름</th><th>나이</th><th>국적</th><th>역량</th><th>연봉</th><th>계약만료</th>${team.isUser ? "<th></th>" : ""}</tr></thead><tbody>${list.map((s, i) => `
+    const tbl = (title, list, is2nd) => `<div class="section-title">${title}</div><div class="table-wrap"><table class="staff-tbl staff-tbl-front"><thead><tr><th>보직</th><th>이름</th><th>나이</th><th>국적</th><th>역량</th><th>연봉</th><th>계약만료</th>${team.isUser ? "<th></th>" : ""}</tr></thead><tbody>${sortedStaffEntries(list).map(({ s, i }) => `
       <tr><td class="role-cell">${roleCellHtml(s)}</td><td><span class="clickable-name" onclick="detailCtx.staffReturn='front';openStaffDetailPage(${team.id}, ${i}, ${is2nd})">${esc(s.name)}</span></td><td>${ageOf(s)}</td><td>${esc(s.nationality || "대한민국")}</td><td>${toScale20To80(s.skill)}</td><td>${formatWon(s.salaryWon)}</td><td>${s.contractYears ? state.seasonYear + s.contractYears - 1 : "-"}</td>${team.isUser ? `<td><button class="btn-xs btn-fire" onclick="fireStaffFromFront(${team.id}, ${i}, ${is2nd})">해고</button></td>` : ""}</tr>`).join("")}</tbody></table></div>`;
     setHtml("frontStaffBox", tbl(`${esc(team.name)} (1군)`, team.staffList || [], false) + `<div class="mt-10"></div>` + tbl(`${esc((st && st.name) || "2군")}`, (st && st.staffList) || [], true));
   }
@@ -4632,8 +4641,8 @@ function renderTeamDetailPage() {
 
   const st = getSecondTeamForFirstTeam(team);
   const allStaff = [
-    ...(team.staffList || []).map((s, i) => ({ s, i, is2nd: false })),
-    ...((st && st.staffList) || []).map((s, i) => ({ s, i, is2nd: true }))
+    ...sortedStaffEntries(team.staffList).map(({ s, i }) => ({ s, i, is2nd: false })),
+    ...sortedStaffEntries(st && st.staffList).map(({ s, i }) => ({ s, i, is2nd: true }))
   ];
   setHtml("teamStaffListBox", allStaff.map(({ s, i, is2nd }) => `
     <div class="tx-item is-clickable" role="button" tabindex="0" onclick="detailCtx.staffReturn=null;openStaffDetailPage(${team.id}, ${i}, ${is2nd})">
