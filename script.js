@@ -29,7 +29,7 @@ const PITCHER_SPECIFIC_ROLES = ["선발", "롱릴리프", "셋업", "마무리",
 
 const SECOND_REQUIRED_COACH_ROLES = ["감독", "투수코치", "타격코치"];
 const ALL_STAFF_ROLES = [
-  "감독", "수석코치", "투수코치", "타격코치", "1루 주루코치", "3루 주루코치",
+  "감독", "수석코치", "야수 총괄 코치", "투수코치", "타격코치", "1루 주루코치", "3루 주루코치",
   "작전코치", "수비코치", "외야 수비코치", "배터리코치", "재활코치", "멘탈코치", "전력분석코치", "트레이너", "스카우터",
   "불펜코치", "투수 보조 코치", "타격 보조 코치"
 ];
@@ -1211,6 +1211,11 @@ function getPlayerGrowthMultiplier(player, team = null) {
     // 보조 코치(35%) · 불펜코치(구원투수, 35%)
     const asst = staffForRole(team, isPitcherPos(player.pos) ? "투수 보조 코치" : "타격 보조 코치", ck);
     if (asst) mult += (ensureCoachRatings(asst.s)[ck] - 50) * 0.004 * 0.35 * asst.eff;
+    // 야수 총괄 코치: 야수 전체 (타격·수비 평균, 35%)
+    if (!isPitcherPos(player.pos)) {
+      const fc = staffForRole(team, "야수 총괄 코치", "hit");
+      if (fc) { const rr = ensureCoachRatings(fc.s); mult += ((rr.hit + rr.field) / 2 - 50) * 0.004 * 0.35 * fc.eff; }
+    }
     if (isPitcherPos(player.pos) && player.pos !== "SP") {
       const pen = staffForRole(team, "불펜코치", "pitch");
       if (pen) mult += (ensureCoachRatings(pen.s).pitch - 50) * 0.004 * 0.35 * pen.eff;
@@ -1467,7 +1472,7 @@ const COACH_RATING_GROUPS = [
   ["단장 능력", ["front"]]
 ];
 const COACH_ROLE_FOCUS = {
-  "감독": ["rookies", "vets", "players"], "수석코치": ["players", "vets"], "투수코치": ["pitch"], "배터리코치": ["pitch", "field"],
+  "감독": ["rookies", "vets", "players"], "수석코치": ["players", "vets"], "야수 총괄 코치": ["hit", "field", "players"], "투수코치": ["pitch"], "배터리코치": ["pitch", "field"],
   "타격코치": ["hit"], "작전코치": ["hit", "players"], "1루 주루코치": ["field"], "3루 주루코치": ["field", "players"], "수비코치": ["field"], "외야 수비코치": ["field"],
   "불펜코치": ["pitch", "recover"], "투수 보조 코치": ["pitch", "rookies"], "타격 보조 코치": ["hit", "rookies"], "인스트럭터": ["rookies", "hit", "pitch"],
   "재활코치": ["heal", "recover"], "멘탈코치": ["players", "rookies"], "전력분석코치": ["hit", "pitch", "scoutPro"],
