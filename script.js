@@ -3179,8 +3179,35 @@ function isFiredModalOpen() {
 }
 
 // days: 진행할 경기일 수. options.untilSeasonEnd면 우천 순연 잔여 일정까지 모두 끝날 때까지 진행
+/* 최소 경기 진행 인원: 군보류·육성선수 제외 보류선수 기준 (1군 출장 27명을 채울 수 있어야 함) */
+const MIN_PLAYABLE = { total: 27, pitchers: 11, fielders: 14, catchers: 2 };
+function rosterShortage(team, excludeId = null) {
+  const ok = team.roster.filter(p => p.id !== excludeId && p.level !== "군보류" && !p.isDevelopmental);
+  const pit = ok.filter(p => isPitcherPos(p.pos)).length;
+  const fld = ok.length - pit;
+  const cat = ok.filter(p => p.pos === "C").length;
+  const lack = [];
+  if (ok.length < MIN_PLAYABLE.total) lack.push(`전체 ${ok.length}/${MIN_PLAYABLE.total}명`);
+  if (pit < MIN_PLAYABLE.pitchers) lack.push(`투수 ${pit}/${MIN_PLAYABLE.pitchers}명`);
+  if (fld < MIN_PLAYABLE.fielders) lack.push(`야수 ${fld}/${MIN_PLAYABLE.fielders}명`);
+  if (cat < MIN_PLAYABLE.catchers) lack.push(`포수 ${cat}/${MIN_PLAYABLE.catchers}명`);
+  return lack.length ? lack : null;
+}
+function rosterShortageText(lack) {
+  return `최소 경기 진행 선수가 필요합니다.\n\n부족: ${lack.join(" · ")}\n(군보류·육성선수 제외, 최소 ${MIN_PLAYABLE.total}명 · 투수 ${MIN_PLAYABLE.pitchers}명 · 야수 ${MIN_PLAYABLE.fielders}명 · 포수 ${MIN_PLAYABLE.catchers}명)\n\n이적/FA 탭에서 FA·자유계약·웨이버 선수를 영입하거나 육성선수 입단 테스트로 인원을 채운 뒤 진행하세요.`;
+}
+// 오프시즌(경기 없음)에는 진행 허용. 시즌·포스트시즌 중에는 인원이 모자라면 진행 불가
+function blockIfRosterShort() {
+  if (isOffseason()) return false;
+  const lack = rosterShortage(getUserTeam());
+  if (!lack) return false;
+  notify(rosterShortageText(lack));
+  return true;
+}
+
 function simDays(days, options = {}) {
   if (isSimulatingBatch || isFiredModalOpen()) return;
+  if (blockIfRosterShort()) return;
   const untilSeasonEnd = Boolean(options.untilSeasonEnd);
   if (untilSeasonEnd && isRegularSeasonOver()) {
     notify("정규시즌이 끝났습니다. [플레이 볼!]/[+7일]로 포스트시즌과 오프시즌을 진행하세요.");
@@ -3225,6 +3252,7 @@ function simDays(days, options = {}) {
       step += 1;
       // 경질 모달이 뜨면 남은 일정은 멈춤
       if (isFiredModalOpen()) { finish(); return; }
+      if (!isOffseason() && rosterShortage(getUserTeam())) { finish(); blockIfRosterShort(); return; }
       if (untilSeasonEnd) {
         if (isRegularSeasonOver() || step > 400) { totalDays = step; break; }
         totalDays = step + Math.max(1, remainingEstimate());
@@ -6129,6 +6157,7 @@ function releaseUserPlayer(playerId = null, fromDetail = false) {
       ${pay.futureYears ? `<tr><th>내역</th><td>이번 시즌 잔여 ${formatWon(pay.thisSeason)} · FA 잔여 ${pay.futureYears}년 일시불 ${formatWon(pay.future)}</td></tr>` : ""}
       <tr><th>방출 후 예산 여유</th><td>${formatWon(roomAfter)}</td></tr>
     </tbody></table>
+    ${(() => { const lack = rosterShortage(team, p.id); return lack ? `<div class="cap-alert mb-8">⚠️ 방출하면 최소 경기 진행 인원보다 모자랍니다 (${lack.join(" · ")}). 인원을 채우기 전까지 경기를 진행할 수 없습니다.</div>` : ""; })()}
     <button class="btn-main btn-block" onclick="confirmReleaseUserPlayer('${p.id}')">방출하기</button>`);
   byId("actionModalBackdrop").style.display = "flex";
 }
