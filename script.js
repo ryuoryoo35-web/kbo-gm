@@ -4840,14 +4840,12 @@ function populateAllSelects() {
   const natOpts = optionsHtml(NATIONALITIES.map(n => [n, n]));
   const regionOpts = optionsHtml(REGIONS.map(r => [r, r]));
   void colOpts;
-  setHtml("pBasicCollegeList", optionsHtml(["해외대 졸", ...schools.colleges].map(c => [c, c])));
   ["pBasicOrigin", "sBasicOrigin"].forEach(id => setHtml(id, natOpts));
   ["pBasicBirthRegion", "sBasicBirthRegion", "tBasicHomeRegion", "tOwnerRegion"].forEach(id => setHtml(id, regionOpts));
   setHtml("tOwnerGoal", optionsHtml(Object.entries(OWNER_GOALS).map(([k, g]) => [k, `${g.label} — ${g.desc}`])));
   setHtml("tOwnerSpend", optionsHtml(Object.entries(OWNER_SPEND).map(([k, g]) => [k, `${g.label} — ${g.desc}`])));
   setHtml("pBasicBirthRegion", `<option value="-">- (해외)</option>` + regionOpts);
   setHtml("sBasicBirthRegion", `<option value="-">- (해외)</option>` + regionOpts);
-  setHtml("sBasicCollegeList", optionsHtml(["해외대 졸", ...schools.colleges].map(c => [c, c])));
 }
 
 function syncSchoolSelectsByRegion(regionSelectId, hsSelectId, selectedSchool = null) {
