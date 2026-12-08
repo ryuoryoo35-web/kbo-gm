@@ -2293,6 +2293,7 @@ function advanceNextSeasonYear() {
       if (p.pendingContract) {
         const pc = p.pendingContract;
         p.contract = { ...pc, years: pc.years + 1, signedYear: state.seasonYear };
+        if (pc.ctype) p.asiaQuota = pc.ctype === "AQ";
         p.salaryWon = pc.salary;
         delete p.pendingContract;
       }
@@ -6155,15 +6156,21 @@ function foreignReleaseSign(i) {
   notify(`${p.name} 방출, ${c.player.name} 영입 완료 (연봉 ${formatWon(c.askWon)}).${oldLevel === "1군" ? "\n1군에 바로 등록했습니다." : ""}${extra}`);
 }
 
-function toggleWaiverClaim(idx) {
+function toggleWaiverClaim(idx, ctype = "") {
   const w = (state.waivers || [])[idx];
   const team = getUserTeam();
   if (!w || w.fromTeamId === team.id) return;
   if (w.claims.includes(team.id)) {
     w.claims = w.claims.filter(id => id !== team.id);
+    w.userCtype = "";
   } else {
-    const check = canSignPlayer(team, w.player, { viaWaiver: true });
+    let check;
+    if (ctype && isForeignPlayer(w.player)) {
+      check = checkForeignType(team, w.player, ctype);
+      if (check.ok && ctype === "AQ" && (w.player.salaryWon || 0) > FOREIGN_RULES.asiaMaxSalaryWon) check = { ok: false, reason: `승계 연봉이 아시아쿼터 상한(${formatUsd(FOREIGN_RULES.asiaMaxSalaryWon)})을 넘어 AQ로는 클레임할 수 없습니다.` };
+    } else check = canSignPlayer(team, w.player, { viaWaiver: true });
     if (!check.ok) { notify(check.reason); return; }
+    w.userCtype = ctype || "";
     w.claims.push(team.id);
   }
   saveToStorage();
@@ -6178,6 +6185,17 @@ function contractTypeLabel(t) { return t === "AQ" ? "아시아쿼터 계약 (AQ)
 function aqNationOk(p) { return ASIA_QUOTA_NATIONS.includes(p.nationality); }
 function checkForeignType(team, p, t) {
   if (t === "AQ" && !aqNationOk(p)) return { ok: false, reason: `아시아쿼터는 ${ASIA_QUOTA_NATIONS.join("·")} 국적 선수만 가능합니다.` };
+  // 우리 팀 선수 재계약: 본인을 뺀 다음 시즌 구성으로 보유 한도만 확인
+  if ((team.roster || []).some(x => x.id === p.id)) {
+    const nextType = x => (x.pendingContract && x.pendingContract.ctype) || foreignContractType(x);
+    const others = team.roster.filter(x => x.id !== p.id && isForeignPlayer(x) && x.level !== "군보류");
+    if (t === "AQ") {
+      if (others.some(x => nextType(x) === "AQ")) return { ok: false, reason: "아시아쿼터 선수는 팀당 1명까지만 보유할 수 있습니다." };
+      return { ok: true, reason: "" };
+    }
+    if (others.filter(x => nextType(x) === "FO").length >= FOREIGN_RULES.regularMax) return { ok: false, reason: "외국인 선수(FO)는 팀당 3명까지만 보유할 수 있습니다." };
+    return { ok: true, reason: "" };
+  }
   return canSignPlayer(team, { ...p, asiaQuota: t === "AQ" });
 }
 function aqYearTotalWon(ctx) { return (ctx.bonusWon || 0) + (ctx.offerWon || 0) + incentiveMaxPerYear(ctx.incentives || []); }
@@ -6270,12 +6288,14 @@ function processWaiversDaily() {
       const avg = same.length ? same.reduce((a, x) => a + getPlayerOvrMetrics(x).rawCurrentOvr, 0) / same.length : 50;
       if (getPlayerOvrMetrics(w.player).rawCurrentOvr >= avg && Math.random() < 0.6) w.claims.push(t.id);
     });
-    const claimants = w.claims.map(id => getTeamById(id)).filter(t => canSignPlayer(t, w.player).ok);
+    const claimants = w.claims.map(id => getTeamById(id)).filter(t => t.isUser && w.userCtype ? checkForeignType(t, w.player, w.userCtype).ok : canSignPlayer(t, w.player).ok);
     const from = getTeamById(w.fromTeamId);
     if (claimants.length) {
       claimants.sort((a, b) => winPct(a.w, a.l) - winPct(b.w, b.l) || a.w - b.w);
       const to = claimants[0];
+      if (to.isUser && w.userCtype) w.player.asiaQuota = w.userCtype === "AQ";
       addPlayerToTeam(to, w.player, w.player.salaryWon);
+      if (to.isUser && w.userCtype) w.player.contract.ctype = w.userCtype;
       // 계약을 넘겨받았으므로 방출 구단에 잔여 연봉 환급
       from.releasePaidWon = Math.max(0, (from.releasePaidWon || 0) - (w.payoutWon || 0));
       ensureTeamBoardAndBudget(from);
@@ -6352,7 +6372,7 @@ function setFreeAgentFilter(f) {
 
 function freeAgentRowHtml(p, extra, button, openFn = "") {
   const m = getPlayerOvrMetrics(p);
-  const tag = p.asiaQuota ? `<span class="fa-tag is-asia">아시아쿼터</span>` : p.isForeign ? `<span class="fa-tag is-foreign">외국인</span>` : "";
+  const tag = isForeignPlayer(p) && aqNationOk(p) ? `<span class="fa-tag is-asia">FO/AQ 선택</span>` : p.asiaQuota ? `<span class="fa-tag is-asia">아시아쿼터</span>` : p.isForeign ? `<span class="fa-tag is-foreign">외국인</span>` : "";
   const keys = isPitcherPos(p.pos)
     ? `구위 ${toScale20To80(p.stuff)} · 제구 ${toScale20To80(p.control)} · 변화 ${toScale20To80(p.movement)}`
     : `컨택 ${toScale20To80(p.contact)} · 파워 ${toScale20To80(p.power)} · 선구 ${toScale20To80(p.eye)}`;
@@ -6383,7 +6403,10 @@ function renderFreeAgentMarket() {
   const waivers = (state.waivers || []).map((w, i) => {
     const mine = w.fromTeamId === team.id;
     const claimed = w.claims.includes(team.id);
-    const btn = mine ? `<span class="sub-info">내가 방출</span>` : `<button class="btn-sm ${claimed ? "is-on" : ""}" onclick="toggleWaiverClaim(${i})">${claimed ? "클레임 취소" : "클레임"}</button>`;
+    const pick = !mine && !claimed && isForeignPlayer(w.player) && aqNationOk(w.player);
+    const btn = mine ? `<span class="sub-info">내가 방출</span>`
+      : pick ? `<div class="ext-act"><button class="btn-sm" onclick="toggleWaiverClaim(${i}, 'FO')">FO로 클레임</button><button class="btn-sm" onclick="toggleWaiverClaim(${i}, 'AQ')">AQ로 클레임</button></div>`
+      : `<button class="btn-sm ${claimed ? "is-on" : ""}" onclick="toggleWaiverClaim(${i})">${claimed ? `클레임 취소${w.userCtype ? ` (${w.userCtype})` : ""}` : "클레임"}</button>`;
     return freeAgentRowHtml(w.player, `원소속 ${esc(getTeamById(w.fromTeamId).name)} · 연봉 ${salaryText(w.player)} 승계 · 남은 ${w.daysLeft}일`, btn, `openFaPlayerPage('WAIVER', ${i})`);
   }).join("") || `<div class="sub-info">웨이버 공시 중인 선수가 없습니다.</div>`;
 
@@ -6833,7 +6856,6 @@ function renderNegotiation() {
 }
 
 function negCtypeHtml(team, p, isExt) {
-  if (isExt) return `<div class="neg-label">계약 구분</div><div class="sub-info mb-6"><b>${contractTypeLabel(negCtx.ctype)}</b> (재계약은 현재 구분 유지)</div>`;
   const aq = checkForeignType(team, p, "AQ"), fo = checkForeignType(team, p, "FO");
   const b = (t, chk) => `<button class="${negCtx.ctype === t ? "btn-sm" : "btn-sub"}" ${chk.ok ? "" : "disabled"} onclick="negSetCtype('${t}')">${contractTypeLabel(t)}</button>`;
   const notes = [];
@@ -6841,7 +6863,7 @@ function negCtypeHtml(team, p, isExt) {
   if (!aq.ok) notes.push(`AQ 불가: ${aq.reason}`);
   return `<div class="neg-label">계약 구분</div>
     <div class="neg-steps">${b("FO", fo)}${b("AQ", aq)}</div>
-    <div class="sub-info mb-6">AQ 조건: ${ASIA_QUOTA_NATIONS.join("·")} 국적 · 팀당 1명 · 연간 총액(계약금+연봉+옵션) ${negMoney(FOREIGN_RULES.asiaMaxSalaryWon)} 이하${notes.length ? `<br><span class="res-loss">${esc(notes.join(" / "))}</span>` : ""}</div>`;
+    <div class="sub-info mb-6">${isExt ? `현재 ${foreignContractType(p)} · 바꾸면 다음 시즌 계약부터 적용<br>` : ""}AQ 조건: ${ASIA_QUOTA_NATIONS.join("·")} 국적 · 팀당 1명 · 연간 총액(계약금+연봉+옵션) ${negMoney(FOREIGN_RULES.asiaMaxSalaryWon)} 이하${notes.length ? `<br><span class="res-loss">${esc(notes.join(" / "))}</span>` : ""}</div>`;
 }
 
 // 구단(유저) 측 협상 포기
