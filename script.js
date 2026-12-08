@@ -6970,6 +6970,8 @@ function renderNegotiation() {
       <div class="neg-amount sm">${negMoney(negCtx.bonusWon)}</div>
       <div class="neg-steps">
         ${usd ? `<button class="btn-sub" onclick="negSetBonus(-${USD_KRW * 5})">-5만$</button>
+        <button class="btn-sub" onclick="negSetBonus(-${USD_KRW})">-1만$</button>
+        <button class="btn-sub" onclick="negSetBonus(${USD_KRW})">+1만$</button>
         <button class="btn-sub" onclick="negSetBonus(${USD_KRW * 5})">+5만$</button>` : `<button class="btn-sub" onclick="negSetBonus(-1000)">-1000만</button>
         <button class="btn-sub" onclick="negSetBonus(1000)">+1000만</button>`}
       </div>
