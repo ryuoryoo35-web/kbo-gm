@@ -7651,6 +7651,47 @@ function playerRecordPanelHtml(p, team, open = false) {
   </details>`;
 }
 
+
+/* ==================== 선수 검색 (상단 🔍 · 이름/별명 → 바로 선수 페이지) ==================== */
+let playerSearchQuery = "";
+function openPlayerSearch() {
+  setText("actionModalTitle", "🔍 선수 검색");
+  setHtml("actionModalBody", `
+    <input type="search" id="playerSearchInput" class="search-input" placeholder="선수 이름 또는 별명 (2글자 이상 권장)" value="${esc(playerSearchQuery)}" oninput="playerSearchQuery=this.value; renderPlayerSearchResults()" autocomplete="off" />
+    <div class="sub-info mt-6">10개 구단 · FA · 자유계약 · 웨이버 선수를 찾습니다. 이름을 누르면 선수 페이지로 이동합니다.</div>
+    <div id="playerSearchResults" class="mt-8"></div>`);
+  byId("actionModalBackdrop").style.display = "flex";
+  renderPlayerSearchResults();
+  setTimeout(() => { const i = byId("playerSearchInput"); if (i) { i.focus(); i.select(); } }, 50);
+}
+function playerSearchPool() {
+  const out = [];
+  state.teams.forEach(t => t.roster.forEach((p, i) => out.push({ p, where: t.name, user: t.isUser, open: `openPlayerDetailPage(${t.id}, ${i}, '__RET__')` })));
+  (state.freeAgents || []).forEach((e, i) => e && e.player && out.push({ p: e.player, where: "FA (무소속)", open: `openFaPlayerPage('FA', ${i})` }));
+  (state.freeAgentPool || []).forEach((e, i) => e && e.player && out.push({ p: e.player, where: "자유계약 (무소속)", open: `openFaPlayerPage('POOL', ${i})` }));
+  (state.waivers || []).forEach((e, i) => e && e.player && out.push({ p: e.player, where: "웨이버 공시", open: `openFaPlayerPage('WAIVER', ${i})` }));
+  return out;
+}
+function renderPlayerSearchResults() {
+  const box = byId("playerSearchResults");
+  if (!box) return;
+  const q = String(playerSearchQuery || "").trim().toLowerCase();
+  if (!q) { box.innerHTML = `<div class="sub-info">검색어를 입력하세요.</div>`; return; }
+  const cur = document.querySelector(".view.active");
+  const ret = cur && cur.id !== "view-player-detail" ? cur.id.replace(/^view-/, "") : "roster";
+  const hits = playerSearchPool().filter(x => String(x.p.name || "").toLowerCase().includes(q) || String(x.p.nickname || "").toLowerCase().includes(q));
+  hits.sort((a, b) => (String(b.p.name).toLowerCase().startsWith(q) - String(a.p.name).toLowerCase().startsWith(q)) || ((b.user ? 1 : 0) - (a.user ? 1 : 0)) || String(a.p.name).localeCompare(String(b.p.name), "ko"));
+  if (!hits.length) { box.innerHTML = `<div class="sub-info">"${esc(playerSearchQuery.trim())}"에 맞는 선수가 없습니다.</div>`; return; }
+  const shown = hits.slice(0, 40);
+  box.innerHTML = `<div class="sub-info mb-6">${hits.length}명${hits.length > shown.length ? ` (앞의 ${shown.length}명만 표시 · 더 자세히 입력하세요)` : ""}</div>
+    <div class="search-results">${shown.map(x => {
+      const m = getPlayerOvrMetrics(x.p);
+      return `<button class="search-hit${x.user ? " is-user" : ""}" onclick="closeActionModal(); ${x.open.replace("__RET__", ret)}">
+        <span class="search-hit-name">${esc(x.p.name)}${x.p.nickname ? ` <span class="sub-info">"${esc(x.p.nickname)}"</span>` : ""}</span>
+        <span class="sub-info">${posKorean(x.p)} · ${x.p.age}세 · 종합 ${m.current2080} · ${esc(x.where)}${x.p.level && !/무소속|웨이버/.test(x.where) ? ` (${x.p.level})` : ""}</span>
+      </button>`;
+    }).join("")}</div>`;
+}
 /* ==================== 기록실 · 팀 기록 (우리 팀 선수 기록 모아 보기) ====================
    타자/투수 · 기간(올해 1군 · 올해 2군 · 직전 시즌 · 1군 통산) · 열 눌러 정렬 · 이름 누르면 선수 상세.
    10개 구단 팀 기록·역대 순위는 [팀 순위] 탭 */
