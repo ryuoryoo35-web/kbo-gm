@@ -9885,9 +9885,21 @@ function liveRenderPre(g) {
     </div>`;
 }
 const LIVE_FIELD_XY = { C: [50, 93], "1B": [72, 60], "2B": [61, 44], SS: [39, 44], "3B": [28, 60], LF: [17, 26], CF: [50, 13], RF: [83, 26] };
+// 이름표 색: 팀 주색 배경 + 강조색 테두리, 글자색은 밝기에 맞춰 자동
+function liveTagStyle(team, mode) {
+  if (!team || !Array.isArray(team.colors)) return "";
+  const main = team.colors[0], acc = teamAccentColor(team);
+  const ink = c => relLuminance(c) > 0.4 ? "#111" : "#fff";
+  if (mode === "run") return `background:${acc};color:${ink(acc)};border:2px solid ${main};`;
+  if (mode === "bat") return `background:${main};color:${ink(main)};border:2px solid #fff;`;
+  if (mode === "p") return `background:${main};color:${ink(main)};border:2px solid ${acc};box-shadow:0 0 0 2px rgba(0,0,0,.35),0 1px 3px rgba(0,0,0,.4);`;
+  return `background:${main};color:${ink(main)};border:1.5px solid ${acc};`;
+}
 function liveFieldHtml(g) {
   const fld = liveFieldSide(g);
   const rec = liveCurRec(fld);
+  const batTeam = liveBatSide(g).team;
+  const fs = liveTagStyle(fld.team, "fld"), ps = liveTagStyle(fld.team, "p"), rs = liveTagStyle(batTeam, "run"), bs = liveTagStyle(batTeam, "bat");
   const tags = [];
   const seen = new Set();
   fld.order.forEach(p => {
@@ -9895,12 +9907,12 @@ function liveFieldHtml(g) {
     if (!LIVE_FIELD_XY[pos] || seen.has(pos)) return;
     seen.add(pos);
     const [x, y] = LIVE_FIELD_XY[pos];
-    tags.push(`<div class="lvf-tag" style="left:${x}%;top:${y}%"><b>${esc(p.name)}</b><span>${posKorean({ pos })} 수비 ${toScale20To80(pos === "C" ? (p.catcherAbility || 50) : ((p.glove || 50) + (p.range || 50)) / 2)}</span></div>`);
+    tags.push(`<div class="lvf-tag" style="left:${x}%;top:${y}%;${fs}"><b>${esc(p.name)}</b><span>${posKorean({ pos })} 수비 ${toScale20To80(pos === "C" ? (p.catcherAbility || 50) : ((p.glove || 50) + (p.range || 50)) / 2)}</span></div>`);
   });
-  tags.push(`<div class="lvf-tag is-p" style="left:50%;top:66%"><b>${esc(rec.p.name)}</b><span>${liveThrow(rec.p)}투 · ${rec.pitches}구</span></div>`);
+  tags.push(`<div class="lvf-tag is-p" style="left:50%;top:66%;${ps}"><b>${esc(rec.p.name)}</b><span>${liveThrow(rec.p)}투 · ${rec.pitches}구</span></div>`);
   const RB = [[67, 70], [50, 54], [33, 70]];
-  g.bases.forEach((r, i) => { if (r) tags.push(`<div class="lvf-run" style="left:${RB[i][0]}%;top:${RB[i][1]}%">${esc(r.p.name)}</div>`); });
-  if (!g.over) { const b = liveCurBatter(g); tags.push(`<div class="lvf-run is-bat" style="left:50%;top:84%">${esc(b.name)}</div>`); }
+  g.bases.forEach((r, i) => { if (r) tags.push(`<div class="lvf-run" style="left:${RB[i][0]}%;top:${RB[i][1]}%;${rs}">${esc(r.p.name)}</div>`); });
+  if (!g.over) { const b = liveCurBatter(g); tags.push(`<div class="lvf-run is-bat" style="left:50%;top:84%;${bs}">${esc(b.name)}</div>`); }
   return `<div class="lv-field"><div class="lvf-grass"></div><div class="lvf-diamond"></div>${tags.join("")}</div>`;
 }
 function liveScoreboard(g) {
