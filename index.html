@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=5.18.5" />
+  <link rel="stylesheet" href="style.css?v=5.19.0" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -1017,6 +1017,10 @@
               </select>
             </div>
             <div class="field">
+              <label for="sAdvSubRole">겸임 보직 (효과 60%)</label>
+              <select id="sAdvSubRole"><option value="">없음</option><option value="수석코치">수석코치</option><option value="투수코치">투수코치</option><option value="타격코치">타격코치</option><option value="주루코치">주루코치</option><option value="작전코치">작전코치</option><option value="수비코치">수비코치</option><option value="배터리코치">배터리코치</option><option value="재활코치">재활코치</option><option value="멘탈코치">멘탈코치</option><option value="전력분석코치">전력분석코치</option><option value="트레이너">트레이너</option><option value="스카우트">스카우트</option></select>
+            </div>
+            <div class="field">
               <label for="sAdvSalaryMan">연봉 (원화 만원 · 외화 만 달러)</label>
               <div class="sal-row">
                 <input type="number" inputmode="decimal" id="sAdvSalaryMan" min="0" step="any" oninput="advSalaryHint('s')" placeholder="금액 입력" />
@@ -1092,6 +1096,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=5.18.5" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=5.19.0" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>
