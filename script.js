@@ -90,16 +90,16 @@ function onSimTitleChange(value) {
 }
 
 const DEFAULT_TEAM_PRESETS = [
-  { name: "서울 히어로즈", city: "서울 고척", homeRegion: "서울", stadiumCap: 16000, wealthTier: "MID", colors: ["#7c1d28", "#d4af37", "#1e293b"], retiredNumbers: [1, 20], rivals: [1, 2] },
-  { name: "잠실 트윈스", city: "서울 잠실", homeRegion: "서울", stadiumCap: 25000, wealthTier: "HIGH", colors: ["#c8102e", "#111827", "#e2e8f0"], retiredNumbers: [9, 33, 41], rivals: [0, 3] },
-  { name: "잠실 베어스", city: "서울 잠실", homeRegion: "서울", stadiumCap: 25000, wealthTier: "HIGH", colors: ["#111827", "#2563eb", "#f8fafc"], retiredNumbers: [21, 54], rivals: [0, 4] },
-  { name: "수원 위즈", city: "수원 KT위즈파크", homeRegion: "경기", stadiumCap: 20000, wealthTier: "MID", colors: ["#0f172a", "#dc2626", "#cbd5e1"], retiredNumbers: [], rivals: [1, 5] },
-  { name: "인천 랜더스", city: "인천 문학", homeRegion: "인천", stadiumCap: 23000, wealthTier: "HIGH", colors: ["#b91c1c", "#eab308", "#0f172a"], retiredNumbers: [14, 26], rivals: [2, 6] },
-  { name: "대전 이글스", city: "대전 한화생명", homeRegion: "대전", stadiumCap: 20000, wealthTier: "MID", colors: ["#ea580c", "#1e293b", "#f8fafc"], retiredNumbers: [23, 35, 52], rivals: [3, 7] },
-  { name: "대구 라이온즈", city: "대구 삼성라이온즈파크", homeRegion: "대구", stadiumCap: 24000, wealthTier: "HIGH", colors: ["#0284c7", "#1e3a8a", "#e2e8f0"], retiredNumbers: [10, 22, 36], rivals: [4, 8] },
-  { name: "광주 타이거즈", city: "광주 챔피언스필드", homeRegion: "광주", stadiumCap: 20500, wealthTier: "HIGH", colors: ["#991b1b", "#111827", "#fbbf24"], retiredNumbers: [7, 18], rivals: [5, 9] },
-  { name: "부산 자이언츠", city: "부산 사직", homeRegion: "부산", stadiumCap: 24500, wealthTier: "MID", colors: ["#1e3a8a", "#e11d48", "#f8fafc"], retiredNumbers: [11], rivals: [6, 9] },
-  { name: "창원 다이노스", city: "창원 NC파크", homeRegion: "경상", stadiumCap: 18000, wealthTier: "LOW", colors: ["#1d4ed8", "#854d0e", "#cbd5e1"], retiredNumbers: [], rivals: [7, 8] }
+  { name: "서울 히어로즈", city: "서울 고척", homeRegion: "서울", stadiumCap: 16000, wealthTier: "MID", colors: ["#570514", "#B07F4A", "#FFFFFF"], retiredNumbers: [1, 20], rivals: [1, 2] },
+  { name: "잠실 트윈스", city: "서울 잠실", homeRegion: "서울", stadiumCap: 25000, wealthTier: "HIGH", colors: ["#C40037", "#000000", "#A5ACAF"], retiredNumbers: [9, 33, 41], rivals: [0, 3] },
+  { name: "잠실 베어스", city: "서울 잠실", homeRegion: "서울", stadiumCap: 25000, wealthTier: "HIGH", colors: ["#1A1748", "#EB1D25", "#FFFFFF"], retiredNumbers: [21, 54], rivals: [0, 4] },
+  { name: "수원 위즈", city: "수원 KT위즈파크", homeRegion: "경기", stadiumCap: 20000, wealthTier: "MID", colors: ["#000000", "#ED2024", "#A7A9AC"], retiredNumbers: [], rivals: [1, 5] },
+  { name: "인천 랜더스", city: "인천 문학", homeRegion: "인천", stadiumCap: 23000, wealthTier: "HIGH", colors: ["#CE0E2D", "#FFFFFF", "#FFB81C"], retiredNumbers: [14, 26], rivals: [2, 6] },
+  { name: "대전 이글스", city: "대전 한화생명", homeRegion: "대전", stadiumCap: 20000, wealthTier: "MID", colors: ["#FC4E00", "#07111F", "#000000"], retiredNumbers: [23, 35, 52], rivals: [3, 7] },
+  { name: "대구 라이온즈", city: "대구 삼성라이온즈파크", homeRegion: "대구", stadiumCap: 24000, wealthTier: "HIGH", colors: ["#074CA1", "#FFFFFF", "#C0C0C0"], retiredNumbers: [10, 22, 36], rivals: [4, 8] },
+  { name: "광주 타이거즈", city: "광주 챔피언스필드", homeRegion: "광주", stadiumCap: 20500, wealthTier: "HIGH", colors: ["#06141F", "#EA0029", "#FFFFFF"], retiredNumbers: [7, 18], rivals: [5, 9] },
+  { name: "부산 자이언츠", city: "부산 사직", homeRegion: "부산", stadiumCap: 24500, wealthTier: "MID", colors: ["#041E42", "#D00F31", "#6CACE4"], retiredNumbers: [11], rivals: [6, 9] },
+  { name: "창원 다이노스", city: "창원 NC파크", homeRegion: "경상", stadiumCap: 18000, wealthTier: "LOW", colors: ["#315288", "#AF917B", "#0077C8"], retiredNumbers: [], rivals: [7, 8] }
 ];
 
 // 앞 28명(FIRST_SQUAD_LIMIT)이 개막 1군이 됨. 기존 순서는 1군에 중견수·우익수·지명타자가 한 명도 없었음
@@ -4389,11 +4389,20 @@ function runManualBoardReview(teamId) {
 
 /* ==================== 상세 페이지 & 모달 & 테마 ==================== */
 
+// 예전 기본 색 (세이브에 그대로 남아 있으면 새 구단 색으로 교체 · 직접 바꾼 색은 유지)
+const OLD_TEAM_COLORS = [["#7c1d28", "#d4af37", "#1e293b"], ["#c8102e", "#111827", "#e2e8f0"], ["#111827", "#2563eb", "#f8fafc"], ["#0f172a", "#dc2626", "#cbd5e1"], ["#b91c1c", "#eab308", "#0f172a"], ["#ea580c", "#1e293b", "#f8fafc"], ["#0284c7", "#1e3a8a", "#e2e8f0"], ["#991b1b", "#111827", "#fbbf24"], ["#1e3a8a", "#e11d48", "#f8fafc"], ["#1d4ed8", "#854d0e", "#cbd5e1"]];
 function ensureTeamColors(team, idx = 0) {
   const preset = DEFAULT_TEAM_PRESETS[idx] || {};
   if (!Array.isArray(team.colors) || team.colors.length < 3) {
     team.colors = [...(preset.colors || ["#2563eb", "#38bdf8", "#f59e0b"])];
   }
+  const old = OLD_TEAM_COLORS[idx];
+  if (old && preset.colors && team.colors.every((c, i) => String(c).toLowerCase() === old[i])) team.colors = [...preset.colors];
+}
+// 강조색: 보조색이 흰색에 가깝거나 너무 어두우면 주색을 밝혀서 사용
+function teamAccentColor(t) {
+  const sec = t.colors[1], lum = relLuminance(sec);
+  return lum > 0.85 || lum < 0.02 ? liftColor(t.colors[0], 0.28) : liftColor(sec, 0.28);
 }
 
 function relLuminance(hex) {
@@ -4426,7 +4435,7 @@ function applyThemeFromState() {
   ensureTeamColors(t, t.id);
   // 어두운 배경 위에서 안 보이는 구단색은 밝기를 끌어올려 사용 (세이브의 원래 색은 그대로)
   document.documentElement.style.setProperty("--team-1", liftColor(t.colors[0], 0.035));
-  document.documentElement.style.setProperty("--team-2", liftColor(t.colors[1], 0.28));
+  document.documentElement.style.setProperty("--team-2", teamAccentColor(t));
   document.documentElement.style.setProperty("--team-3", t.colors[2]);
 }
 
