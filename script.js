@@ -1820,6 +1820,8 @@ function migrateSaveState(rawParsed) {
     postseason: rawParsed.postseason && typeof rawParsed.postseason === "object" ? rawParsed.postseason : null,
     extensionRequests: Array.isArray(rawParsed.extensionRequests) ? rawParsed.extensionRequests.filter(r => r && r.player) : [],
     foreignResignYear: parseInt(rawParsed.foreignResignYear, 10) || 0,
+    frontHistory: rawParsed.frontHistory && typeof rawParsed.frontHistory === "object" ? rawParsed.frontHistory : { fin: [], hr: [], mil: [] },
+    frontTrack: rawParsed.frontTrack || null,
     rookiePool: Array.isArray(rawParsed.rookiePool) ? rawParsed.rookiePool : [],
     awardsHistory: Array.isArray(rawParsed.awardsHistory) ? rawParsed.awardsHistory : [],
     userGameHistory: Array.isArray(rawParsed.userGameHistory) ? rawParsed.userGameHistory : [],
@@ -2303,6 +2305,7 @@ function evaluateBoardForTeam(team, options = { showAlert: false }) {
 
 function advanceNextSeasonYear() {
   const prevYear = parseInt(state.seasonYear || 2026, 10);
+  try { snapshotFinanceYear(prevYear); } catch (_) {}
   const sortedByStandings = [...state.teams].sort((a, b) => (b.w / Math.max(1, b.w + b.l)) - (a.w / Math.max(1, a.w + a.l)));
   const psChamp = state.postseason && state.postseason.year === prevYear && state.postseason.champion != null ? getTeamById(state.postseason.champion) : null;
   const champion = psChamp || sortedByStandings[0];
@@ -3060,6 +3063,7 @@ function simulateFuturesDay() {
 }
 
 function runSingleDayStep(options = {}) {
+  try { trackFrontChanges(); } catch (_) {}
   let liveCtx = null;
   normalizeAllSalaries();
   if (state.coachMarketPending) { state.coachMarketPending = false; processCoachMarketFill(); }
@@ -3451,6 +3455,7 @@ function finRow(label, val, cls = "", sign = "") {
 function finTable(title, rows) { return `<div class="section-title">${title}</div><table class="fin-table">${rows.join("")}</table>`; }
 function renderFront() {
   const team = getUserTeam();
+  try { trackFrontChanges(); } catch (_) {}
   renderOffice();
   showSubPanels("frontPanel_", ["FIN", "SAL", "STAFF", "MIL"], activeFrontSubTab);
   markSubTab("front", activeFrontSubTab);
@@ -3507,6 +3512,7 @@ function renderFront() {
       finRow("코칭스태프 연봉", formatWon(staffPay), "res-loss", "-"),
       finRow("<b>지출 합계</b>", `<b>${formatWon(payroll + staffPay)}</b>`, "res-loss", "=")
     ]) + `<div class="sub-info mt-6">입장 수입은 시즌이 끝나면 다음 시즌 예산에 최대 ±5% 반영돼요.</div>`);
+    setHtml("frontFinHistoryBox", frontFinanceHistoryHtml());
   } else if (activeFrontSubTab === "SAL") {
     const y0 = state.seasonYear;
     const years = Array.from({ length: 6 }, (_, i) => y0 + i);
@@ -3528,7 +3534,10 @@ function renderFront() {
     const ageOf = s => s.birthDate ? state.seasonYear - parseInt(s.birthDate.slice(0, 4), 10) : "-";
     const tbl = (title, list, is2nd) => `<div class="section-title">${title}</div><div class="table-wrap"><table class="staff-tbl staff-tbl-front"><thead><tr><th>보직</th><th>이름</th><th>나이</th><th>국적</th><th>역량</th><th>연봉</th><th>계약만료</th>${team.isUser ? "<th></th>" : ""}</tr></thead><tbody>${sortedStaffEntries(list).map(({ s, i }) => `
       <tr><td class="role-cell">${roleCellHtml(s)}</td><td><span class="clickable-name" onclick="detailCtx.staffReturn='front';openStaffDetailPage(${team.id}, ${i}, ${is2nd})">${esc(s.name)}</span></td><td>${ageOf(s)}</td><td>${esc(s.nationality || "대한민국")}</td><td>${toScale20To80(s.skill)}</td><td>${formatWon(s.salaryWon)}</td><td>${s.contractYears ? state.seasonYear + s.contractYears - 1 : "-"}</td>${team.isUser ? `<td><button class="btn-xs btn-fire" onclick="fireStaffFromFront(${team.id}, ${i}, ${is2nd})">해고</button></td>` : ""}</tr>`).join("")}</tbody></table></div>`;
-    setHtml("frontStaffBox", tbl(`${esc(team.name)} (1군)`, team.staffList || [], false) + `<div class="mt-10"></div>` + tbl(`${esc((st && st.name) || "2군")}`, (st && st.staffList) || [], true));
+    setHtml("frontStaffBox", tbl(`${esc(team.name)} (1군)`, team.staffList || [], false) + `<div class="mt-10"></div>` + tbl(`${esc((st && st.name) || "2군")}`, (st && st.staffList) || [], true)
+      + frontEventsHistoryHtml("STAFF", "📒 연도별 인사 기록", "인사 기록이 없습니다. (코치 영입·해고·교체·재계약·계약 만료가 자동으로 쌓입니다)"));
+  } else if (activeFrontSubTab === "MIL") {
+    setHtml("frontMilHistoryBox", frontEventsHistoryHtml("MIL", "📒 연도별 병역 기록", "병역 기록이 없습니다. (입대·전역과 시즌 종료 시점 복무 현황이 쌓입니다)"));
   }
 }
 
@@ -5729,6 +5738,7 @@ function markRoleVacantIfUncovered(ownerObj, parentTeam, role) {
   ownerObj.vacantRoles = [...new Set([...(ownerObj.vacantRoles || []), role])];
 }
 function releaseCoachToMarket(ownerObj, s, fromName, reason = "계약 만료") {
+  pendingStaffLeaveReasons[`${s.name}|${s.role}`] = reason;
   ownerObj.staffList = (ownerObj.staffList || []).filter(x => x !== s);
   s.prevRole = s.role;
   s.interim = false;
@@ -7721,6 +7731,114 @@ function renderPlayerSearchResults() {
       </button>`;
     }).join("")}</div>`;
 }
+
+/* ==================== 프런트 연도별 기록 (인사 · 재정 · 병역) ==================== */
+let pendingStaffLeaveReasons = {};
+let frontHistYear = { FIN: null, STAFF: null, MIL: null };
+function ensureFrontHistory() {
+  if (!state.frontHistory || typeof state.frontHistory !== "object") state.frontHistory = {};
+  ["fin", "hr", "mil"].forEach(k => { if (!Array.isArray(state.frontHistory[k])) state.frontHistory[k] = []; });
+  return state.frontHistory;
+}
+function frontDateText() {
+  try { const d = getCurrentSeasonDate(); return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; } catch (_) { return ""; }
+}
+function frontLog(kind, team, text) {
+  const h = ensureFrontHistory();
+  h[kind].push({ year: state.seasonYear, date: isOffseason() ? "비시즌" : frontDateText(), teamId: team.id, text });
+  if (h[kind].length > 1500) h[kind] = h[kind].slice(-1500);
+}
+function userStaffSnapshot(team) {
+  const out = {};
+  const st = getSecondTeamForFirstTeam(team);
+  [[team, "1군"], [st, "2군"]].forEach(([obj, lvl]) => ((obj && obj.staffList) || []).forEach(x => {
+    out[`${x.name}|${lvl}`] = { name: x.name, role: x.role, lvl, sal: x.salaryWon || 0, yrs: x.contractYears || 1 };
+  }));
+  return out;
+}
+// 이전 기록과 비교해 코치 영입·이탈, 선수 입대·전역을 자동 기록 (어느 경로로 바뀌어도 잡힘)
+function trackFrontChanges() {
+  if (!state || !state.teams) return;
+  const team = getUserTeam();
+  if (!team) return;
+  const staffNow = userStaffSnapshot(team);
+  const milNow = {};
+  team.roster.forEach(p => { milNow[p.id] = { m: p.military, name: p.name, pos: p.pos, branch: p.militaryBranch || "상무", end: p.militaryEndYear || null }; });
+  const prev = state.frontTrack;
+  if (prev && prev.teamId === team.id) {
+    Object.entries(staffNow).forEach(([k, v]) => {
+      const o = prev.staff[k];
+      if (!o) frontLog("hr", team, `영입 · ${v.lvl} ${v.role} ${v.name} (${v.yrs}년 · 연 ${formatWon(v.sal)})`);
+      else if (o.role !== v.role) frontLog("hr", team, `보직 변경 · ${v.lvl} ${v.name}: ${o.role} → ${v.role}`);
+      else if (v.yrs > o.yrs) frontLog("hr", team, `재계약 · ${v.lvl} ${v.role} ${v.name} (+${v.yrs - o.yrs}년 · 연 ${formatWon(v.sal)})`);
+    });
+    Object.entries(prev.staff).forEach(([k, o]) => {
+      if (staffNow[k]) return;
+      const why = pendingStaffLeaveReasons[`${o.name}|${o.role}`] || "이탈";
+      frontLog("hr", team, `${why} · ${o.lvl} ${o.role} ${o.name}`);
+    });
+    Object.entries(milNow).forEach(([id, v]) => {
+      const o = prev.mil[id];
+      if (o && o.m !== "복무중" && v.m === "복무중") frontLog("mil", team, `입대 · ${v.name}(${v.pos}) ${v.branch}${v.end ? ` · ${v.end} 전역 예정` : ""}`);
+      if (o && o.m === "복무중" && v.m !== "복무중") frontLog("mil", team, `전역 · ${v.name}(${v.pos}) ${o.branch} · 팀 복귀`);
+    });
+  }
+  pendingStaffLeaveReasons = {};
+  state.frontTrack = { teamId: team.id, staff: staffNow, mil: milNow };
+}
+function financeRows(team) {
+  const st = getSecondTeamForFirstTeam(team);
+  const staffAll = [...(team.staffList || []), ...((st && st.staffList) || [])];
+  const gate = ensureSeasonGate(team);
+  const sup = calcOwnerSupportWon(team);
+  return {
+    baseBudget: team.baseBudgetWon || 0, support: sup, ownerBonus: team.ownerBonusWon || 0,
+    capPenalty: team.capPenaltyDeductedWon || 0, releasePaid: team.releasePaidWon || 0, signingBonus: team.signingBonusWon || 0,
+    incentivePaid: team.incentivePaidWon || 0, tradeCash: team.tradeCashWon || 0, deficitCarry: team.deficitCarryWon || 0,
+    budget: team.budgetWon || 0, payroll: getTeamPayrollWon(team), staffPay: staffAll.reduce((a, x) => a + (x.salaryWon || 0), 0),
+    gate: gate.revenueWon || 0, homeGames: gate.homeGames || 0, room: getBudgetRoomWon(team)
+  };
+}
+function snapshotFinanceYear(year) {
+  const h = ensureFrontHistory();
+  const team = getUserTeam();
+  h.fin = h.fin.filter(f => !(f.year === year && f.teamId === team.id));
+  const arch = { w: team.w || 0, l: team.l || 0, d: team.d || 0 };
+  h.fin.push({ year, teamId: team.id, team: team.name, ...financeRows(team), ...arch, trust: team.owner ? team.owner.trust : null, fan: team.fanInterest ?? 50 });
+  // 그해 마지막 복무 현황도 같이 남김
+  h.mil.push({ year, teamId: team.id, date: "시즌 종료", text: `복무중 ${team.roster.filter(p => p.military === "복무중").map(p => `${p.name}(${p.militaryBranch || "상무"})`).join(", ") || "없음"} · 미필 ${team.roster.filter(p => p.military === "미필").length}명`, summary: true });
+}
+function setFrontHistYear(kind, y) { frontHistYear[kind] = y; renderFront(); }
+function frontYearChips(kind, years) {
+  const cur = frontHistYear[kind] && years.includes(frontHistYear[kind]) ? frontHistYear[kind] : years[0];
+  return { cur, html: `<div class="filter-row mb-8">${years.map(y => `<button class="${y === cur ? "btn-sm" : "btn-sub"}" onclick="setFrontHistYear('${kind}', ${y})">${y}${y === state.seasonYear ? " (올해)" : ""}</button>`).join("")}</div>` };
+}
+function frontEventsHistoryHtml(kind, title, emptyText) {
+  const team = getUserTeam();
+  const key = kind === "STAFF" ? "hr" : "mil";
+  const list = ensureFrontHistory()[key].filter(e => e.teamId === team.id);
+  const years = [...new Set([state.seasonYear, ...list.map(e => e.year)])].sort((a, b) => b - a);
+  if (!frontHistYear[kind] && !list.some(e => e.year === state.seasonYear) && list.length) frontHistYear[kind] = Math.max(...list.map(e => e.year));
+  const { cur, html } = frontYearChips(kind, years);
+  const rows = list.filter(e => e.year === cur).reverse();
+  return `<div class="section-title mt-10">${title}</div>${html}${rows.length ? `<div class="table-wrap"><table class="pd-kv front-hist"><tbody>${rows.map(e => `<tr><th>${esc(e.date || "")}</th><td>${e.summary ? `<span class="sub-info">${esc(e.text)}</span>` : esc(e.text)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="sub-info">${cur}년 ${emptyText}</div>`}`;
+}
+function frontFinanceHistoryHtml() {
+  const team = getUserTeam();
+  const list = ensureFrontHistory().fin.filter(f => f.teamId === team.id);
+  const rows = [{ ...financeRows(team), year: state.seasonYear, w: team.w || 0, l: team.l || 0, d: team.d || 0, fan: team.fanInterest ?? 50, trust: team.owner ? team.owner.trust : null, live: true }, ...list.slice().sort((a, b) => b.year - a.year)];
+  const cols = [
+    ["성적", f => `${f.w}승${f.d ? ` ${f.d}무` : ""} ${f.l}패`], ["운영 예산", f => formatWon(f.budget)], ["선수 연봉", f => formatWon(f.payroll)],
+    ["코치 연봉", f => formatWon(f.staffPay)], ["예산 여유", f => `<span class="${f.room >= 0 ? "money-pos" : "res-loss"}">${formatWon(f.room)}</span>`],
+    ["입장 수입", f => formatWon(f.gate)], ["구단주 지원", f => formatWon(f.support)], ["계약금", f => formatWon(f.signingBonus)],
+    ["방출 연봉", f => formatWon(f.releasePaid)], ["캡 제재", f => formatWon(f.capPenalty)], ["팬 관심", f => f.fan], ["구단주 신뢰", f => f.trust ?? "-"]
+  ];
+  return `<div class="section-title">📒 연도별 재정 기록 <span class="sub-info">(올해는 현재 기준 · 지난 시즌은 시즌 종료 시점)</span></div>
+    <div class="swipe-hint">← 표를 옆으로 밀어서 더 보기 →</div>
+    <div class="table-wrap swipe-table stats-wide"><table class="team-rec"><thead><tr><th>연도</th>${cols.map(c => `<th>${c[0]}</th>`).join("")}</tr></thead><tbody>
+    ${rows.map(f => `<tr class="${f.live ? "is-user" : ""}"><td>${f.year}${f.live ? "*" : ""}</td>${cols.map(c => `<td>${c[1](f)}</td>`).join("")}</tr>`).join("")}
+    </tbody></table></div>${list.length ? "" : `<div class="sub-info mt-6">지난 시즌 기록은 이번 업데이트 이후 시즌이 끝날 때부터 쌓입니다.</div>`}`;
+}
 /* ==================== 기록실 · 팀 기록 (우리 팀 선수 기록 모아 보기) ====================
    타자/투수 · 기간(올해 1군 · 올해 2군 · 직전 시즌 · 1군 통산) · 열 눌러 정렬 · 이름 누르면 선수 상세.
    10개 구단 팀 기록·역대 순위는 [팀 순위] 탭 */
@@ -9248,12 +9366,23 @@ function offseasonDayStep() {
   if (state.offseason.day % 7 === 0) aiDeficitCleanupWeekly();
   if (state.offseason.day === ARB_FILE_DAY + 1) processArbitrationFiling();
   if (state.offseason.day === ARB_HEARING_DAY) processArbitrationHearings();
+  if (state.offseason.day === SALARY_DEADLINE_DAY - 7) remindSalaryDeadline();
   if (state.offseason.day > SALARY_DEADLINE_DAY) {
     processSalaryDeadline();
     state.offseason.active = false;
   }
 }
 
+// 미계약 보류로 2군에 내려갔던 선수는 계약하면 원래 1군 자리로 복귀 (자리가 있을 때)
+function restoreHoldLevel(p, team) {
+  if (p.holdPrevLevel !== "1군") { delete p.holdPrevLevel; return false; }
+  delete p.holdPrevLevel;
+  if (p.level !== "2군" || p.injury || p.isDevelopmental) return false;
+  if (team.roster.filter(x => x.level === "1군").length >= getActiveFirstSquadLimit()) return false;
+  p.level = "1군"; p.squad = "FIRST";
+  ensureTeamLineup(team);
+  return true;
+}
 function processSalaryDeadline() {
   const team = getUserTeam();
   const open = (state.salaryTalks || []).filter(x => x.status === "OPEN");
@@ -9264,7 +9393,7 @@ function processSalaryDeadline() {
     x.status = "UNSIGNED";
     p.unsignedHold = true;
     bumpUnhappy(p, team, 30, "연봉 미계약");
-    if (p.level === "1군") { p.level = "2군"; p.squad = "SECOND"; }
+    if (p.level === "1군") { p.holdPrevLevel = "1군"; p.level = "2군"; p.squad = "SECOND"; }
     holdPay += Math.round(x.prevWon * 0.25);
   });
   if (open.length) {
@@ -9273,7 +9402,13 @@ function processSalaryDeadline() {
     team.rating = calcTeamRating(team);
     ensureTeamBoardAndBudget(team);
     pushLeagueNews("계약", { 팀: team.name, 선수: `미계약 보류선수 ${open.length}명 발생`, 금액: formatWon(holdPay), 출신지역: "", 출신고: "", 출신대: "" }, offseasonDateLabel(SALARY_DEADLINE_DAY));
+    notify(`📝 연봉 계약 마감(1월 31일)이 지났습니다.\n계약하지 못한 ${open.length}명은 미계약 보류선수가 되어 2군으로 내려갔습니다.\n\n이적/FA → 연봉 협상에서 계약하면 미계약 보류가 풀리고, 원래 1군이던 선수는 1군으로 돌아갑니다.`);
   }
+}
+// 마감 7일 전 알림 (아직 협상 중인 선수가 있으면)
+function remindSalaryDeadline() {
+  const open = (state.salaryTalks || []).filter(x => x.status === "OPEN").length;
+  if (open) notify(`📝 연봉 계약 마감(1월 31일)까지 7일 남았습니다. 아직 계약하지 않은 선수 ${open}명.\n마감까지 계약하지 못하면 미계약 보류선수가 되어 2군으로 내려가고 1군에 올릴 수 없습니다. (이적/FA → 연봉 협상)`);
 }
 
 /* ---------- 연봉조정 (KBO 규약 제75조 기준, 신청 마감 1월 10일) ----------
@@ -9350,7 +9485,7 @@ function processArbitrationHearings() {
     x.finalWon = won;
     p.salaryWon = won;
     p.contract = { years: 1, salary: won, option: null, signedYear: state.seasonYear };
-    p.unsignedHold = false;
+    p.unsignedHold = false; restoreHoldLevel(p, team);
     if (!playerWins) bumpUnhappy(p, team, 12, "연봉조정 패소");
     x.log.push({ who: "them", text: `⚖️ 조정위원회 판정: ${playerWins ? "선수" : "구단"} 승 → ${formatWon(won)} (AI 적정 ${formatWon(fair)})` });
     if (!Array.isArray(state.arbHistory)) state.arbHistory = [];
@@ -9473,7 +9608,8 @@ function salSubmit() {
     p.contract = { years: 1, salary: offer, option: null, signedYear: state.seasonYear };
     const wasHold = p.unsignedHold;
     p.unsignedHold = false;
-    x.log.push({ who: "them", text: `좋습니다, ${formatWon(offer)}에 사인하겠습니다.${wasHold ? " (미계약 보류 해제)" : ""}${x.arb ? " (연봉조정 신청 취하)" : ""}` });
+    const restored = restoreHoldLevel(p, team);
+    x.log.push({ who: "them", text: `좋습니다, ${formatWon(offer)}에 사인하겠습니다.${wasHold ? (restored ? " (미계약 보류 해제 · 1군 복귀)" : " (미계약 보류 해제)") : ""}${x.arb ? " (연봉조정 신청 취하)" : ""}` });
     ensureTeamBoardAndBudget(team);
     setHtml("actionModalBody", negLogHtml(x.log));
     salCtx = null;
