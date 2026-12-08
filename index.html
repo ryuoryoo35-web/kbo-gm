@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=5.18.1" />
+  <link rel="stylesheet" href="style.css?v=5.18.2" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -56,9 +56,27 @@
         <button class="start-link" onclick="downloadRosterTemplate()">로스터 양식 받기</button>
       </div>
     </div>
-    <div class="start-inner" id="startTeamPane" style="display:none;">
+    <div class="start-inner" id="startProfilePane" style="display:none;">
       <div class="start-pick-head">
         <button class="btn-sm" onclick="closeTeamPicker()">← 뒤로</button>
+        <span class="start-pick-title">단장 정보를 입력하세요</span>
+      </div>
+      <div class="start-profile">
+        <label for="profName">이름</label>
+        <input id="profName" type="text" maxlength="20" placeholder="예: 홍길동" autocomplete="off" />
+        <label for="profNation">국적</label>
+        <select id="profNation"></select>
+        <label for="profAge">나이</label>
+        <input id="profAge" type="number" min="20" max="80" value="40" inputmode="numeric" />
+        <div class="sub-info">구단 단장으로 부임합니다. 나이는 시즌이 지날 때마다 1살씩 늘어납니다.</div>
+      </div>
+      <div class="start-pick-foot">
+        <button class="btn-main btn-block" onclick="confirmProfile()">다음: 구단 선택</button>
+      </div>
+    </div>
+    <div class="start-inner" id="startTeamPane" style="display:none;">
+      <div class="start-pick-head">
+        <button class="btn-sm" onclick="backToProfile()">← 뒤로</button>
         <span class="start-pick-title">맡을 구단을 고르세요</span>
       </div>
       <div id="teamPickGrid" class="team-pick-grid"></div>
@@ -1066,6 +1084,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=5.18.1" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=5.18.2" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>

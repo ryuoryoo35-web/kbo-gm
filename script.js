@@ -1611,6 +1611,8 @@ function migrateSaveState(rawParsed) {
   return {
     seasonYear: parseInt(rawParsed.seasonYear || 2026, 10),
     managerName: (rawParsed.managerName && String(rawParsed.managerName).trim()) || "홍길동",
+    userNationality: rawParsed.userNationality || "대한민국",
+    userBirthYear: parseInt(rawParsed.userBirthYear, 10) || null,
     activeThemeTeamId: typeof rawParsed.activeThemeTeamId === "number" ? rawParsed.activeThemeTeamId : userTeam.id,
     liveGameMode: rawParsed.liveGameMode !== false,
     customSimTitles: rawParsed.customSimTitles && typeof rawParsed.customSimTitles === "object" ? { ...rawParsed.customSimTitles } : {},
@@ -3066,7 +3068,7 @@ function renderHeader() {
   setHtml("userTeamBar", `
     <div>
       <span class="clickable-name" onclick="openTeamDetailPage(${userTeam.id}, '${curTab}')">${esc(userTeam.name)}</span>
-      <span class="sub-info">(${esc(userTeam.homeRegion)} · 감독 ${esc(state.managerName)})</span>
+      <span class="sub-info">(${esc(userTeam.homeRegion)} · 단장 ${esc(state.managerName)}${state.userNationality ? ` · ${esc(state.userNationality)}` : ""}${state.userBirthYear ? ` · ${state.seasonYear - state.userBirthYear}세` : ""})</span>
     </div>
     <div>
       <strong>${wlText(userTeam)}</strong> (${pct}) ·
@@ -7580,6 +7582,46 @@ function tradeEvaluate(other, mine, theirs) {
   return { get: getI, give, ratio: getI / Math.max(1, give * 1.05) };
 }
 
+// 트레이드 조언: 스카우트(프로 스카우팅 최고) → 없으면 수석코치가 우리 입장에서 한마디. 능력치 낮으면 판단이 빗나갈 수 있음
+function tradeAdvisor(user) {
+  const staff = (user.staffList || []).filter(s => s.role === "스카우트" || s.role === "수석코치" || s.role === "전력분석코치");
+  if (!staff.length) return null;
+  staff.forEach(ensureCoachRatings);
+  const best = staff.slice().sort((a, b) => (b.role === "스카우트") - (a.role === "스카우트") || b.ratings.scoutPro - a.ratings.scoutPro)[0];
+  return best;
+}
+function tradeAdviceHtml(user, other, mine, theirs) {
+  const adv = tradeAdvisor(user);
+  if (!adv) return "";
+  const sk = adv.ratings.scoutPro || 50;
+  const pk = keys => keys.reduce((a, k) => a + pickValue(parsePickKey(k), user), 0);
+  const cashV = (tradeCtx.cash || 0) / 100000000 * 8;
+  const giveV = mine.reduce((a, p) => a + tradeValue(p, user), 0) + pk(tradeCtx.picksMine) + Math.max(0, cashV);
+  const getV = theirs.reduce((a, p) => a + tradeValue(p, user), 0) + pk(tradeCtx.picksTheirs) + Math.max(0, -cashV);
+  // 판단 오차: 프로 스카우팅 80이면 거의 정확, 30이면 ±25% 정도 빗나감 (같은 조건이면 같은 판단)
+  const key = [...tradeCtx.mine, "|", ...tradeCtx.theirs, tradeCtx.cash, ...tradeCtx.picksMine, ...tradeCtx.picksTheirs].join(",");
+  let h = 0; for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
+  const noise = ((h % 1000) / 1000 - 0.5) * 2 * Math.max(0, (80 - sk) / 50) * 0.25;
+  const net = (getV * (1 + noise) - giveV) / Math.max(10, giveV);
+  const verdict = net > 0.25 ? ["확실히 남는 장사입니다. 놓치지 마십시오.", "money-pos"]
+    : net > 0.08 ? ["우리 쪽에 조금 이득입니다.", "money-pos"]
+    : net >= -0.08 ? ["거의 공정한 거래로 봅니다.", "highlight"]
+    : net >= -0.25 ? ["우리가 조금 손해 보는 조건입니다.", "res-loss"]
+    : ["손해가 큽니다. 다시 생각해 보시죠.", "res-loss"];
+  const notes = [];
+  const avgAge = arr => arr.length ? arr.reduce((a, p) => a + (p.age || 27), 0) / arr.length : 0;
+  if (theirs.length && avgAge(theirs) >= 32) notes.push("받는 선수 나이가 많아 길게 보면 부담입니다");
+  else if (theirs.length && mine.length && avgAge(theirs) <= avgAge(mine) - 5) notes.push("젊은 선수를 받는 건 미래에 도움이 됩니다");
+  const salDiff = theirs.reduce((a, p) => a + (p.salaryWon || 0), 0) - mine.reduce((a, p) => a + (p.salaryWon || 0), 0);
+  if (salDiff >= 500000000) notes.push(`연봉이 ${formatEokMan(salDiff)} 늘어납니다`);
+  if (theirs.some(p => p.injury && p.injury.daysLeft > 0)) notes.push("부상 중인 선수가 있습니다");
+  if (theirs.some(p => p.unhappy)) notes.push("불만이 쌓인 선수가 섞여 있습니다");
+  const sure = sk >= 65 ? "" : sk >= 45 ? " (제 판단이 틀릴 수도 있습니다)" : " (솔직히 확신은 없습니다)";
+  const label = adv.role === "스카우트" ? "스카우트" : adv.role;
+  return `<div class="trade-advice"><span class="sub-info">💬 ${esc(label)} ${esc(adv.name)} <span class="sub-info">(프로 스카우팅 ${sk})</span></span>
+    <div><b class="${verdict[1]}">"${verdict[0]}"</b>${notes.length ? ` ${esc(notes.join(" · "))}.` : ""}${sure}</div></div>`;
+}
+
 function proposeTrade() {
   const user = getUserTeam();
   const other = getTeamById(tradeCtx.teamId);
@@ -7872,6 +7914,7 @@ function renderTradeMarket() {
         </div>
         <div class="sub-info">연봉 변화 ${salIn - salOut >= 0 ? "+" : ""}${formatWon(salIn - salOut)}</div>
         <div class="sub-info">상대 반응 예상: ${mood || "양쪽에서 선수·지명권·현금을 넣으세요"} · 오늘 남은 제안 ${left}회 · 상대 구단주 ${esc(OWNER_GOALS[other.owner.goal].label)}/${esc(OWNER_SPEND[other.owner.spend].label)}</div>
+        ${anyGive && anyGet ? tradeAdviceHtml(user, other, mine, theirs) : ""}
         <button class="btn-sub btn-block mt-6" ${ev ? "" : "disabled"} onclick="tradeWhatItTakes()">🔎 바로 합의하려면?</button>
         ${tradeCtx.hints ? `<div class="trade-hints">${tradeCtx.hints.nfs ? `<div class="res-loss">NFS(판매 불가) 선수가 포함돼 있어 어떤 대가로도 합의할 수 없습니다.</div>`
           : tradeCtx.hints.ok ? `<div class="money-pos">지금 조건으로 바로 수락할 것 같습니다.</div>`
@@ -10562,18 +10605,39 @@ function continueGame() {
   renderAll();
 }
 
+// 새 게임: 내 정보(이름·국적·나이) → 구단 선택
+let pendingProfile = null;
 function openTeamPicker(prebuiltLeague = null) {
   pickPreview = prebuiltLeague || createFreshLeague(2026);
   pickTeamId = null;
-  renderTeamPicker();
+  const nat = byId("profNation");
+  if (nat && !nat.options.length) nat.innerHTML = NATIONALITIES.map(n => `<option>${esc(n)}</option>`).join("");
+  if (pendingProfile) { byId("profName").value = pendingProfile.name; nat.value = pendingProfile.nationality; byId("profAge").value = pendingProfile.age; }
   byId("startTitlePane").style.display = "none";
+  byId("startTeamPane").style.display = "none";
+  byId("startProfilePane").style.display = "";
+  byId("startScreen").scrollTop = 0;
+}
+function confirmProfile() {
+  const name = (byId("profName").value || "").trim();
+  const age = parseInt(byId("profAge").value, 10);
+  if (!name) { notify("이름을 입력하세요."); return; }
+  if (!(age >= 20 && age <= 80)) { notify("나이는 20~80세로 입력하세요."); return; }
+  pendingProfile = { name: name.slice(0, 20), nationality: byId("profNation").value || "대한민국", age };
+  renderTeamPicker();
+  byId("startProfilePane").style.display = "none";
   byId("startTeamPane").style.display = "";
   byId("startScreen").scrollTop = 0;
+}
+function backToProfile() {
+  byId("startTeamPane").style.display = "none";
+  byId("startProfilePane").style.display = "";
 }
 
 function closeTeamPicker() {
   byId("startTitlePane").style.display = "";
   byId("startTeamPane").style.display = "none";
+  byId("startProfilePane").style.display = "none";
 }
 
 function renderTeamPicker() {
@@ -10608,6 +10672,11 @@ function confirmTeamPick() {
   if (!pickPreview || pickTeamId === null) return;
   pickPreview.teams.forEach(t => { t.isUser = (t.id === pickTeamId); syncGmSlot(t); });
   pickPreview.activeThemeTeamId = pickTeamId;
+  if (pendingProfile) {
+    pickPreview.managerName = pendingProfile.name;
+    pickPreview.userNationality = pendingProfile.nationality;
+    pickPreview.userBirthYear = (pickPreview.seasonYear || 2026) - pendingProfile.age;
+  }
   state = pickPreview;
   pickPreview = null;
   hasSaveData = true;
