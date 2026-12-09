@@ -392,8 +392,8 @@ function getTeamById(teamId) {
 // 무소속 선수 프로필 테마 (회색)
 const FREE_AGENT_COLORS = ["#4b5563", "#9ca3af", "#e5e7eb"];
 // 선수 상세 화면은 그 선수 소속팀 색으로 (무소속은 회색) — 화면 전체 테마는 그대로
-function applyPlayerPageTheme(team) {
-  const el = byId("view-player-detail");
+function applyPlayerPageTheme(team, viewId = "view-player-detail") {
+  const el = byId(viewId);
   if (!el) return;
   let colors = team && Array.isArray(team.colors) && team.colors.length >= 2 ? team.colors : null;
   if (team && team.id !== -1 && !colors) { try { ensureTeamColors(team, team.id); colors = team.colors; } catch (_) {} }
@@ -402,7 +402,14 @@ function applyPlayerPageTheme(team) {
   el.style.setProperty("--team-1", liftColor(t.colors[0], 0.035));
   el.style.setProperty("--team-2", teamAccentColor(t));
   el.style.setProperty("--team-3", t.colors[2]);
+  // 프로필 카드: 구단 메인 컬러 바탕 + 2번째 컬러 글씨 (대비가 너무 낮으면 3번째 컬러 → 흰/검정)
+  const bg = normalizeHex(colors[0]) || "#4b5563";
+  const fgCand = [colors[1], colors[2], "#ffffff", "#111111"].map(c => normalizeHex(c)).filter(Boolean);
+  const fg = fgCand.find(c => contrastRatio(bg, c) >= 3) || (relLuminance(bg) > 0.4 ? "#111111" : "#ffffff");
+  el.style.setProperty("--pd-bg", bg);
+  el.style.setProperty("--pd-fg", fg);
 }
+function contrastRatio(a, b) { const la = relLuminance(a), lb = relLuminance(b); return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05); }
 function faViewEntry(kind, idx) {
   if (kind === "ULSAN") { const u = ulsanTeam(); const p = u && u.roster[idx]; return p ? { player: p } : null; }
   return kind === "FA" ? (state.freeAgents || [])[idx] : kind === "WAIVER" ? (state.waivers || [])[idx] : (state.freeAgentPool || [])[idx];
@@ -7212,6 +7219,7 @@ function renderStaffDetailPage() {
   const occ = staffOccupation(staff.role);
   const fp = staff.formerPlayer;
   setText("staffDetailModeBadge", state.advancedEditorEnabled ? "기본 + 심화 에디터" : "기본 에디터");
+  applyPlayerPageTheme(parentTeam, "view-staff-detail");
   setHtml("staffDetailSummary", `
     <div class="pd-hero">
       <div class="pd-hero-name">${isScouter ? "" : `<span class="pd-num">#${staff.number}</span> `}${esc(staff.name)}${staff.nickname ? ` <span class="pd-nick">"${esc(staff.nickname)}"</span>` : ""}</div>

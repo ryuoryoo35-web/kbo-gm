@@ -1607,3 +1607,9 @@ td.role-cell { word-break: keep-all; min-width: 4.5em; }
 .lu-stats th:nth-child(2), .lu-stats td:nth-child(2) { left: 52px; width: 38px; min-width: 38px; max-width: 38px; }
 .lu-stats th:nth-child(3), .lu-stats td:nth-child(3) { left: 90px; min-width: 76px; white-space: nowrap; box-shadow: 6px 0 8px -6px rgba(0, 0, 0, 0.7); }
 .lu-stats thead th:nth-child(-n+3) { z-index: 3; }
+
+/* 선수·코치 프로필 카드: 구단 메인 컬러 바탕 + 2번째 컬러 글씨 (JS가 --pd-bg/--pd-fg 지정) */
+.pd-hero { background: var(--pd-bg, #1e3a8a); color: var(--pd-fg, #fff); }
+.pd-hero .pd-hero-name, .pd-hero .pd-hero-sub, .pd-hero .pd-nick, .pd-hero .pd-hero-name .pd-num { color: var(--pd-fg, #fff); }
+.pd-hero .pd-hero-sub, .pd-hero .pd-nick, .pd-hero .pd-hero-name .pd-num { opacity: 0.85; }
+.pd-hero .sub-info { color: inherit; opacity: 0.8; }
