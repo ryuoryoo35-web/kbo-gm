@@ -1165,6 +1165,11 @@ function migratePlayerRosterFields(player, idx = 0) {
   if (!isPitcherPos(player.pos)) player.role = "";
   else if (!player.role) player.role = player.pos === "SP" ? "선발" : player.pos === "CP" ? "마무리" : "추격조";
   syncAgeFromBirth(player);
+  // 예전 버전 신인 지명 선수는 모두 우투우타로 들어갔음 → 한 번만 투타 다시 정하기
+  if (String(player.id).startsWith("p_rk_") && !player.handsRolled) {
+    player.handsRolled = true;
+    if (player.throws === "R" && player.bats === "R") { const h = rollRookieHands({ pos: player.pos }); player.throws = h.throws; player.bats = h.bats; }
+  }
   // 고교 졸업(19세) 후 입대해도 18개월 복무 → 21세 미만 군필은 불가능
   if (!player.isForeign && player.military === "군필" && (player.age || 25) < 21) player.military = "미필";
   enforceThrowRule(player);
@@ -2699,6 +2704,15 @@ function runSeasonAwardsCeremony(year) {
   });
 }
 
+// 신인 투타: 포수·2루·3루·유격은 우투만, 좌투는 우타가 드묾, 우투좌타가 꽤 많음
+function rollRookieHands(r) {
+  if (r.throws && r.bats) return r;
+  const lefty = !RIGHT_THROW_ONLY_POS.includes(r.pos) && Math.random() < (isPitcherPos(r.pos) ? 0.28 : 0.22);
+  r.throws = lefty ? "L" : "R";
+  const x = Math.random();
+  r.bats = lefty ? (x < 0.85 ? "L" : "R") : (x < 0.62 ? "R" : x < 0.95 ? "L" : "S");
+  return r;
+}
 function prepareRookieDraftPool() {
   const used = new Set(state.teams.flatMap(t => t.roster.map(p => p.name)));
   const poolSize = state.teams.length * 15;
@@ -2726,7 +2740,7 @@ function prepareRookieDraftPool() {
       scoutErrorPot: rand(-12, 12),
       draftedByTeamId: null
     };
-  });
+  }).map(rollRookieHands);
 }
 
 /* ==================== 라인업(1군/2군 × 투수/야수·좌우완) & 시뮬레이션 ==================== */
@@ -4731,7 +4745,7 @@ function renderDraftTab() {
       const dispPot = toScale20To80(clampInt(r.rawPot + (r.scoutErrorPot % (errRange + 1)), 20, 99, r.rawPot));
       return `
         <div class="tx-item">
-          <div><strong>${esc(r.name)}</strong> (${r.pos} · ${r.age}세 · ${esc(r.birthRegion)}/${esc(r.highSchool)})</div>
+          <div><strong>${esc(r.name)}</strong> (${r.pos} · ${handText(rollRookieHands(r))} · ${r.age}세 · ${esc(r.birthRegion)}/${esc(r.highSchool)})</div>
           <div class="tx-meta">스카우트 현 ${dispCur} (${scale20To80ToStars(dispCur).toFixed(1)}★) / 잠 ${dispPot} (${scale20To80ToStars(dispPot).toFixed(1)}★)</div>
           ${myTurn ? `<button class="btn-sm mt-6" onclick="userDraftPick('${r.id}')">지명</button>` : ""}
         </div>
@@ -9047,12 +9061,12 @@ function makeRookiePlayer(team, r) {
     birthRegion: r.birthRegion, highSchool: r.highSchool, college: r.college, nationality: "대한민국",
     isForeign: false, isDevelopmental: false, military: "미필", level: "2군", squad: "SECOND",
     pos: r.pos, age: r.age, potential: r.rawPot, durability: 55,
-    stuff: r.rawCur, movement: r.rawCur, control: r.rawCur, velocity: 145, stamina: 55, recovery: 55, gbfb: 0, hold: 55, throws: "R",
+    stuff: r.rawCur, movement: r.rawCur, control: r.rawCur, velocity: 145, stamina: 55, recovery: 55, gbfb: 0, hold: 55, throws: rollRookieHands(r).throws,
     pitches: normalizePitches(null, r.rawCur, isPitcherPos(r.pos)),
     contact: r.rawCur, gap: r.rawCur, power: r.rawCur, eye: r.rawCur, avoidK: r.rawCur, speed: r.rawCur, steal: r.rawCur, baserun: r.rawCur,
     range: r.rawCur, glove: r.rawCur, arm: r.rawCur, catcherAbility: 55,
     posRatings: createDefaultPosRatings(r.pos, isPitcherPos(r.pos), r.rawCur),
-    bats: "R", salaryWon: MIN_SALARY_WON, contract: { years: 1, salary: MIN_SALARY_WON, option: null }, stats: createEmptyStats(),
+    bats: r.bats || "R", salaryWon: MIN_SALARY_WON, contract: { years: 1, salary: MIN_SALARY_WON, option: null }, stats: createEmptyStats(),
     startYear: state.seasonYear, loyalty: rand(55, 75)
   };
 }
@@ -9064,6 +9078,7 @@ function draftAssign(pk, r) {
   r.draftedByTeamId = team.id;
   pk.rookieId = r.id;
   const p = makeRookiePlayer(team, r);
+  p.handsRolled = true;
   p.careerLog = [{ y: state.seasonYear, text: `신인드래프트 ${pk.round}라운드 ${pk.slot}순위`, team: team.name }];
   team.roster.push(p);
   ensurePlayerShape(p, team.roster.length - 1, team);
@@ -9262,7 +9277,7 @@ function renderDraftRoom() {
         </div>
         <div class="dr-list">${pool.slice(0, 40).map(x => `
           <div class="dr-pros">
-            <div class="dr-pros-main"><b>${esc(x.r.name)}</b> <span class="sub-info">${x.r.pos} · ${x.r.age}세 · ${esc(x.r.college ? `${x.r.college}(대졸)` : x.r.highSchool)}</span>
+            <div class="dr-pros-main"><b>${esc(x.r.name)}</b> <span class="sub-info">${x.r.pos} · ${handText(rollRookieHands(x.r))} · ${x.r.age}세 · ${esc(x.r.college ? `${x.r.college}(대졸)` : x.r.highSchool)}</span>
               <div class="sub-info">현재 ${x.cur} (${scale20To80ToStars(x.cur).toFixed(1)}★) · 잠재 ${x.pot} (${scale20To80ToStars(x.pot).toFixed(1)}★) · ${esc(x.r.birthRegion)}</div></div>
             ${myTurn ? `<button class="btn-main" onclick="draftRoomPick('${x.r.id}')">지명</button>` : ""}
           </div>`).join("") || `<div class="sub-info">남은 유망주가 없습니다.</div>`}</div>
