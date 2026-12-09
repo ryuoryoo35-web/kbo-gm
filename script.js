@@ -2315,6 +2315,8 @@ function migrateSaveState(rawParsed) {
     staffRulesV: rawParsed.staffRulesV || 0,
     staffPrefHitV: rawParsed.staffPrefHitV || 0,
     lastSeasonSummary: rawParsed.lastSeasonSummary || null,
+    stadiums: Array.isArray(rawParsed.stadiums) ? rawParsed.stadiums : null,
+    futuresStadiums: Array.isArray(rawParsed.futuresStadiums) ? rawParsed.futuresStadiums : null,
     opBudgetV: rawParsed.opBudgetV || 0,
     capRuleV: rawParsed.capRuleV || 0,
     frontHistory: rawParsed.frontHistory && typeof rawParsed.frontHistory === "object" ? rawParsed.frontHistory : { fin: [], hr: [], mil: [] },
@@ -5461,8 +5463,9 @@ let activeSettingsSubTab = "MAIN";
 function switchSettingsSubTab(sub) {
   activeSettingsSubTab = sub;
   markSubTab("settings", sub);
-  showSubPanels("settingsPanel", ["MAIN", "QNA"], sub);
+  showSubPanels("settingsPanel", ["MAIN", "PARK", "QNA"], sub);
   if (sub === "QNA") renderSettingsQna();
+  if (sub === "PARK") renderStadiumEditor();
 }
 const SETTINGS_QNA = [
   ["휴대폰에 있는 게임(로스터)을 다른 기기로 옮기고 싶어요", `<ol class="qna-steps">
@@ -5475,6 +5478,73 @@ const SETTINGS_QNA = [
   ["저장은 자동으로 되나요?", `네, 기기 안(브라우저 저장소)에 자동 저장돼요. 다만 브라우저 데이터를 지우거나 앱을 삭제하면 사라질 수 있으니, 가끔 <b>세이브 파일로 저장</b>으로 백업해 두세요.`],
   ["규칙(샐러리캡·외국인·코치 정원)이 궁금해요", `화면 위 시즌 표시 옆 <b>?</b> 버튼을 누르면 규칙 도움말을 볼 수 있어요. <button class="btn-xs" onclick="openRulesHelp()">규칙 도움말 열기</button>`]
 ];
+// ===== 설정 › 구장 (리그 전체 구장 목록 편집) =====
+let stadiumDraft = null, futuresDraft = null;
+function renderStadiumEditor(keepDraft) {
+  if (!keepDraft || !stadiumDraft) { stadiumDraft = stadiumList().map(x => ({ ...x, _orig: x.name })); futuresDraft = futuresStadiumList().map(n => ({ name: n, _orig: n })); }
+  const users = name => state.teams.filter(t => (t.city || "") === name).map(t => t.name);
+  const users2 = name => state.teams.map(t => getSecondTeamForFirstTeam(t)).filter(t2 => t2 && t2.city === name).map(t2 => t2.name);
+  const regionOpts = cur => REGIONS.map(r => `<option${r === cur ? " selected" : ""}>${r}</option>`).join("");
+  const rows = stadiumDraft.map((s, i) => {
+    const u = users(s._orig);
+    return `<div class="park-row">
+      <div class="park-head"><input type="text" maxlength="24" value="${esc(s.name)}" oninput="stadiumDraft[${i}].name=this.value" />
+        <button class="btn-sub btn-xs" ${u.length ? "disabled title=\"쓰는 구단이 있어 지울 수 없어요\"" : ""} onclick="stadiumDraftRemove(${i})">삭제</button></div>
+      <div class="park-grid">
+        <label>수용 인원<input type="number" min="1000" max="60000" step="500" value="${s.cap}" oninput="stadiumDraft[${i}].cap=this.value" /></label>
+        <label>지역<select onchange="stadiumDraft[${i}].region=this.value">${regionOpts(s.region)}</select></label>
+        <label>득점 PF<input type="number" min="80" max="125" value="${s.parkR}" oninput="stadiumDraft[${i}].parkR=this.value" /></label>
+        <label>홈런 PF<input type="number" min="60" max="150" value="${s.parkHr}" oninput="stadiumDraft[${i}].parkHr=this.value" /></label>
+      </div>
+      <div class="sub-info">${u.length ? `사용: ${u.map(esc).join(", ")}${u.length > 1 ? " · 같은 날 홈경기 안 겹침" : ""}` : "쓰는 구단 없음"}</div>
+    </div>`;
+  }).join("");
+  const rows2 = futuresDraft.map((s, i) => {
+    const u = users2(s._orig);
+    return `<div class="park-head"><input type="text" maxlength="24" value="${esc(s.name)}" oninput="futuresDraft[${i}].name=this.value" />
+      <button class="btn-sub btn-xs" ${u.length ? "disabled" : ""} onclick="futuresDraftRemove(${i})">삭제</button></div>
+      <div class="sub-info mb-6">${u.length ? `사용: ${u.map(esc).join(", ")}` : "쓰는 2군 없음"}</div>`;
+  }).join("");
+  setHtml("settingsParkBox", `<div class="section-title">1군 구장</div>
+    <div class="sub-info mb-6">PF(파크팩터)는 100이 평균이에요. 높을수록 점수·홈런이 많이 나와요. 이름이나 수용 인원을 바꾸면 그 구장을 쓰는 구단에 바로 반영돼요.</div>
+    ${rows}<button class="btn-sub btn-block mt-6" onclick="stadiumDraftAdd()">+ 1군 구장 추가</button>
+    <div class="section-title mt-10">2군 구장</div>${rows2}
+    <button class="btn-sub btn-block mt-6" onclick="futuresDraftAdd()">+ 2군 구장 추가</button>
+    <button class="btn-main btn-block mt-10" onclick="saveStadiumEditor()">구장 목록 저장</button>
+    <button class="btn-sub btn-block mt-6" onclick="resetStadiumEditor()">기본 구장 목록으로 되돌리기</button>`);
+}
+function stadiumDraftAdd() { stadiumDraft.push({ name: "새 구장", cap: 15000, region: "서울", parkR: 100, parkHr: 100, _orig: "" }); renderStadiumEditor(true); }
+function stadiumDraftRemove(i) { stadiumDraft.splice(i, 1); renderStadiumEditor(true); }
+function futuresDraftAdd() { futuresDraft.push({ name: "새 2군 구장", _orig: "" }); renderStadiumEditor(true); }
+function futuresDraftRemove(i) { futuresDraft.splice(i, 1); renderStadiumEditor(true); }
+function saveStadiumEditor() {
+  const list = stadiumDraft.map(s => ({ ...s, name: String(s.name || "").trim() }));
+  const list2 = futuresDraft.map(s => ({ ...s, name: String(s.name || "").trim() }));
+  const names = list.map(s => s.name), names2 = list2.map(s => s.name);
+  if (names.some(n => !n) || names2.some(n => !n)) return notify("구장 이름이 비어 있어요.");
+  if (new Set(names).size !== names.length || new Set(names2).size !== names2.length) return notify("같은 이름의 구장이 두 개 있어요. 이름을 다르게 해 주세요.");
+  const old = new Map(stadiumList().map(s => [s.name, s]));
+  const clean = list.map(s => {
+    const o = { name: s.name, cap: clampInt(s.cap, 1000, 60000, 15000), region: REGIONS.includes(s.region) ? s.region : "서울", parkR: clampInt(s.parkR, 80, 125, 100), parkHr: clampInt(s.parkHr, 60, 150, 100) };
+    const prev = s._orig ? old.get(s._orig) : null;
+    state.teams.filter(t => s._orig && (t.city || "") === s._orig).forEach(t => {
+      t.city = o.name; if (t.stadium) t.stadium = o.name;
+      t.stadiumCap = o.cap;
+      if (!prev || prev.parkR !== o.parkR || prev.parkHr !== o.parkHr) { t.parkR = undefined; t.parkHr = undefined; } // 구장 PF를 바꾸면 구단별 개별값은 지우고 새 값 적용
+    });
+    return o;
+  });
+  list2.forEach(s => { if (s._orig && s._orig !== s.name) state.teams.forEach(t => { const t2 = getSecondTeamForFirstTeam(t); if (t2 && t2.city === s._orig) t2.city = s.name; }); });
+  state.stadiums = clean;
+  state.futuresStadiums = names2;
+  saveToStorage(); renderAll(); renderStadiumEditor();
+  notify("구장 목록을 저장했어요.");
+}
+function resetStadiumEditor() {
+  if (!confirm("기본 구장 목록으로 되돌릴까요? 구단이 쓰는 구장 이름은 그대로 남아요.")) return;
+  state.stadiums = null; state.futuresStadiums = null;
+  saveToStorage(); renderStadiumEditor();
+}
 function renderSettingsQna() {
   setHtml("settingsQnaBox", `<div class="section-title">QnA</div>${SETTINGS_QNA.map(([q, a], i) => `<details class="qna-item"${i === 0 ? " open" : ""}><summary>Q. ${q}</summary><div class="qna-a">${a}</div></details>`).join("")}`);
 }
@@ -5836,8 +5906,8 @@ function renderTeamDetailPage() {
   { const pf = getParkFactor(team); setVal("tBasicParkR", pf.r); setVal("tBasicParkHr", pf.hr); }
   const st2 = getSecondTeamForFirstTeam(team);
   setVal("tBasic2Name", st2 ? st2.name : "");
-  setHtml("tBasic2City", stadiumOptionsHtml(FUTURES_STADIUMS, st2 ? (st2.city || FUTURES_STADIUMS[FUTURES_DEFAULT_BY_TEAM[team.id] ?? 0]) : ""));
-  setHtml("tBasicCity", stadiumOptionsHtml(STADIUMS, team.city || ""));
+  { const fl = futuresStadiumList(); setHtml("tBasic2City", stadiumOptionsHtml(fl, st2 ? (st2.city || fl[FUTURES_DEFAULT_BY_TEAM[team.id] ?? 0] || "") : "")); }
+  setHtml("tBasicCity", stadiumOptionsHtml(stadiumList(), team.city || ""));
   { const share = stadiumSharers(team); setText("tBasicCityHint", share.length ? `${share.map(t => t.name).join(", ")}와(과) 같은 구장을 써요.` : ""); }
   setVal("tBasicHomeRegion", team.homeRegion || "서울");
   setVal("tBasicStadiumCap", team.stadiumCap || 20000);
@@ -9482,15 +9552,27 @@ const FUTURES_STADIUMS = [
 ];
 const FUTURES_DEFAULT_BY_TEAM = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]; // 구단 순서대로 위 목록의 기본 2군 구장
 function stadiumKeyOf(team) { return String((team && (team.stadium || team.city)) || "").trim(); }
+// 설정 › 구장에서 고친 목록이 있으면 그걸 쓰고, 없으면 기본 목록
+function stadiumList() {
+  if (state && Array.isArray(state.stadiums) && state.stadiums.length) return state.stadiums;
+  return STADIUMS.map(([name, cap, region]) => { const d = parkPresetDefault(name); return { name, cap, region, parkR: d.r, parkHr: d.hr }; });
+}
+function futuresStadiumList() {
+  return state && Array.isArray(state.futuresStadiums) && state.futuresStadiums.length ? state.futuresStadiums : FUTURES_STADIUMS.slice();
+}
+function parkPresetDefault(name) {
+  const hit = PARK_FACTOR_PRESETS.find(([k]) => String(name || "").includes(k));
+  return hit ? { r: hit[1], hr: hit[2] } : { r: 100, hr: 100 };
+}
 function stadiumOptionsHtml(list, cur) {
-  const names = list.map(x => (Array.isArray(x) ? x[0] : x));
+  const names = list.map(x => (Array.isArray(x) ? x[0] : x && typeof x === "object" ? x.name : x));
   const extra = cur && !names.includes(cur) ? [cur] : []; // 예전에 직접 적은 이름은 그대로 선택지에 남김
   return [...names, ...extra].map(n => `<option value="${esc(n)}"${n === cur ? " selected" : ""}>${esc(n)}</option>`).join("");
 }
 function stadiumSharers(team) { const k = stadiumKeyOf(team); return k ? state.teams.filter(t => t !== team && stadiumKeyOf(t) === k) : []; }
 function onStadiumPick(name) {
-  const s = STADIUMS.find(x => x[0] === name);
-  if (s) { setVal("tBasicStadiumCap", s[1]); if (REGIONS.includes(s[2])) setVal("tBasicHomeRegion", s[2]); }
+  const s = stadiumList().find(x => x.name === name);
+  if (s) { setVal("tBasicStadiumCap", s.cap); if (REGIONS.includes(s.region)) setVal("tBasicHomeRegion", s.region); }
   { const d = parkPresetFor({ city: name }); setVal("tBasicParkR", d.r); setVal("tBasicParkHr", d.hr); }
   const team = getTeamById(detailCtx.teamId);
   const share = state.teams.filter(t => t !== team && stadiumKeyOf(t) === name);
@@ -9521,6 +9603,8 @@ function fixSharedStadiumHomes(matchups) {
 function stadiumSharersCount(team) { const k = stadiumKeyOf(team); return k ? state.teams.filter(t => t !== team && stadiumKeyOf(t) === k).length : 0; }
 function parkPresetFor(team) {
   const name = `${(team && (team.stadium || team.city)) || ""}`;
+  const own = state && Array.isArray(state.stadiums) ? state.stadiums.find(x => x.name === name) : null;
+  if (own) return { r: own.parkR || 100, hr: own.parkHr || 100 };
   const hit = PARK_FACTOR_PRESETS.find(([k]) => name.includes(k));
   return hit ? { r: hit[1], hr: hit[2] } : { r: 100, hr: 100 };
 }
