@@ -509,6 +509,11 @@ function syncAgeFromBirth(p) {
 }
 // 포수·2루수·3루수·유격수는 우투만
 const RIGHT_THROW_ONLY_POS = ["C", "2B", "3B", "SS"];
+// 좌투우타: 1루수는 절대 없음, 그 밖에도 0.001%만 (좌투는 대부분 좌타, 가끔 양타)
+function leftThrowerBats(pos) {
+  if (pos !== "1B" && Math.random() < 0.00001) return "R";
+  return Math.random() < 0.03 ? "S" : "L";
+}
 function enforceThrowRule(p) { if (RIGHT_THROW_ONLY_POS.includes(p.pos) && p.throws === "L") { p.throws = "R"; return true; } return false; }
 // 입단 연도·서비스 일수: 나이에 맞게 (고졸 19세 · 대졸 23세 입단 기준)
 function deriveCareerStart(p) {
@@ -1135,7 +1140,7 @@ function migratePlayerAttributes(player, idx = 0) {
   fillInt(player, "arm", 20, 99, sn);
   fillInt(player, "catcherAbility", 20, 99, () => (pos === "C" ? sampleNormal(58, 11, 20, 99) : sampleNormal(50, 11, 20, 99)));
   player.posRatings = normalizePosRatings(player.posRatings, pos, pitcher, pitcher ? 55 : player.contact);
-  if (!["L", "R", "S"].includes(player.bats)) player.bats = idx % 9 === 0 ? "S" : (idx % 3 === 0 ? "L" : "R");
+  if (!["L", "R", "S"].includes(player.bats)) player.bats = player.throws === "L" ? leftThrowerBats(player.pos) : idx % 9 === 0 ? "S" : (idx % 3 === 0 ? "L" : "R");
 
   if (!REGIONS.includes(player.birthRegion)) {
     player.birthRegion = REGIONS[rand(0, REGIONS.length - 1)];
@@ -1305,7 +1310,7 @@ function generatePlayer(pos, usedNames, idx, team = null) {
   const glove = sampleNormal(55, 11, 20, 99);
   const arm = sampleNormal(55, 11, 20, 99);
   const catcherAbility = sampleNormal(55, 11, 20, 99);
-  const batsHand = idx % 9 === 0 ? "S" : (idx % 3 === 0 ? "L" : "R");
+  const batsHand = throwsHand === "L" ? leftThrowerBats(normPos) : idx % 9 === 0 ? "S" : (idx % 3 === 0 ? "L" : "R");
 
   const player = {
     id: `p_${idx}_${Math.random().toString(36).slice(2, 7)}`,
@@ -2823,7 +2828,7 @@ function rollRookieHands(r) {
   const lefty = !RIGHT_THROW_ONLY_POS.includes(r.pos) && Math.random() < (isPitcherPos(r.pos) ? 0.28 : 0.22);
   r.throws = lefty ? "L" : "R";
   const x = Math.random();
-  r.bats = lefty ? (x < 0.85 ? "L" : "R") : (x < 0.62 ? "R" : x < 0.95 ? "L" : "S");
+  r.bats = lefty ? leftThrowerBats(r.pos) : (x < 0.62 ? "R" : x < 0.95 ? "L" : "S");
   return r;
 }
 function prepareRookieDraftPool() {
