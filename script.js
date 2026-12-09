@@ -13591,7 +13591,7 @@ function renderScoutPanel() {
     <div class="filter-row"><select id="scoutBudgetSel" aria-label="스카우트 비용" onchange="setScoutBudget(this.value)">${optionsHtml(budgetOpts, String(team.scoutBudgetWon))}</select>
       <span class="sub-info">비용 효과 <b class="money-pos">+${bonus}</b> · 스카우터 능력이 좋을수록 같은 비용으로 더 큰 효과</span></div>
     <div class="section-title mt-10">선수 선호 <span class="sub-info">(팀 방향 '${TEAM_DIRECTIONS[teamDirectionOf(team)].label}' 기준 · 신인·2차 드래프트 추천에 반영 · 부족한 포지션 우선)</span></div>
-    <div class="scout-pref">${SCOUT_PREFS.map((x, i) => `<button class="${scoutPrefOf(team) === i ? "btn-main" : "btn-sub"} btn-xs" onclick="setScoutPref(${i})">${x.label}</button>`).join("")}</div>
+    <div class="scout-pref" style="--n:5">${SCOUT_PREFS.map((x, i) => `<button class="${scoutPrefOf(team) === i ? "btn-main" : "btn-sub"} btn-xs" onclick="setScoutPref(${i})">${x.label.replace(/ (매우 )?선호$/, "<br>$1선호")}</button>`).join("")}</div>
     <div class="sub-info mt-6">현재 능력 ${Math.round(SCOUT_PREFS[scoutPrefOf(team)].w * 100)}% · 잠재력 ${Math.round((1 - SCOUT_PREFS[scoutPrefOf(team)].w) * 100)}% 반영${(() => { const n = scoutPosNeeds(team); const weak = Object.entries(n).filter(([, v]) => v >= 4).sort((a, b) => b[1] - a[1]).map(([k]) => posKoreanCode(k)); return weak.length ? ` · 보강 필요: <b>${weak.join(", ")}</b>` : " · 크게 부족한 포지션 없음"; })()}</div>
     <div class="section-title mt-10">우리 코치 중에서 임명 <span class="sub-info">(맡던 보직은 공석 · 등번호 반납)</span></div>
     <div class="scout-cands">${staffCands.map(({ s, i, is2nd }) => scoutCandRow(s, `${is2nd ? "2군 " : ""}${esc(s.role)}${s.number != null && s.number !== "" ? ` · #${s.number}` : ""} · 연봉 ${formatWon(s.salaryWon)}`, `<button class="btn-xs" onclick="appointScouterFromStaff(${is2nd}, ${i})">임명</button>`)).join("") || `<div class="sub-info">임명할 코치가 없어요.</div>`}</div>
@@ -13743,7 +13743,7 @@ function teamDirectionOf(team) { return TEAM_DIRECTIONS[team && team.direction] 
 function teamDirectionHtml(team) {
   const cur = teamDirectionOf(team);
   return `<div class="section-title mt-10">팀 방향 <span class="sub-info">(구단주 신뢰도에는 영향 없음)</span></div>
-    <div class="scout-pref">${Object.entries(TEAM_DIRECTIONS).map(([k, d]) => `<button class="${cur === k ? "btn-main" : "btn-sub"} btn-xs" onclick="setTeamDirection('${k}')">${d.label}</button>`).join("")}</div>
+    <div class="scout-pref" style="--n:4">${Object.entries(TEAM_DIRECTIONS).map(([k, d]) => `<button class="${cur === k ? "btn-main" : "btn-sub"} btn-xs" onclick="setTeamDirection('${k}')">${d.label}</button>`).join("")}</div>
     <div class="sub-info mt-6">${TEAM_DIRECTIONS[cur].desc} · 스카우터 선호 기본값: ${SCOUT_PREFS[TEAM_DIRECTIONS[cur].pref].label}</div>`;
 }
 function setTeamDirection(k) {
