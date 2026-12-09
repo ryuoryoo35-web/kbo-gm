@@ -9504,8 +9504,9 @@ function renderDraftRoom() {
   const upcoming = d.picks.slice(d.cursor, d.cursor + 6);
   const totalLeft = d.picks.length - d.cursor;
   const allLeft = (state.rookiePool || []).filter(r => r.draftedByTeamId === null);
-  const recs = done ? [] : scoutRecommend(user, "scoutAma", allLeft, r => r.id, r => r.rawPot * 0.65 + r.rawCur * 0.35, 3, 14);
-  const recHtml = done ? "" : scoutRecBox(user, "scoutAma", "아마추어", recs.map((r, i) => { const v = disp(r); return `<div class="scout-rec-row"><span>${i + 1}. <b>${esc(r.name)}</b> <span class="sub-info">${r.pos} · ${r.age}세 · 현재 ${v.cur} · 잠재 ${v.pot}</span></span>${myTurn ? `<button class="btn-xs" onclick="draftRoomPick('${r.id}')">지명</button>` : ""}</div>`; }));
+  const needs = scoutPosNeeds(user);
+  const recs = done ? [] : scoutRecommend(user, "scoutAma", allLeft, r => r.id, r => scoutPrefValue(user, toScale20To80(r.rawCur), toScale20To80(r.rawPot), r.pos, r.age, needs), 3, 10);
+  const recHtml = done ? "" : scoutRecBox(user, "scoutAma", "아마추어", recs.map((r, i) => { const v = disp(r); return `<div class="scout-rec-row"><span>${i + 1}. <b>${esc(r.name)}</b> <span class="sub-info">${r.pos} · ${r.age}세 · 현재 ${v.cur} · 잠재 ${v.pot}</span>${scoutNeedTag(needs, r.pos)}</span>${myTurn ? `<button class="btn-xs" onclick="draftRoomPick('${r.id}')">지명</button>` : ""}</div>`; }));
   box.innerHTML = `
     <div class="dr-head">
       <div><div class="dr-title">${d.year} KBO 신인 드래프트</div><div class="sub-info">${esc(isOffseason() ? offseasonDateLabel(state.offseason.day) : "")} · 총 ${DRAFT_ROUNDS}라운드 · 남은 지명 ${totalLeft}</div></div>
@@ -9728,8 +9729,9 @@ function renderSecondDraftRoom() {
   pool.forEach(x => { x.m = getPlayerOvrMetrics(x.p); });
   if (sdRoom.sort === "AGE") pool.sort((a, b) => a.p.age - b.p.age); else if (sdRoom.sort === "SAL") pool.sort((a, b) => (a.p.salaryWon || 0) - (b.p.salaryWon || 0)); else pool.sort((a, b) => sdWorth(b.p) - sdWorth(a.p));
   const done_ = d.picks.slice(0, d.cursor).reverse();
-  const sdRecs = done ? [] : scoutRecommend(user, "scoutPro", sdPool(user.id), x => x.p.id, x => sdWorth(x.p), 3, 10);
-  const sdRecHtml = done ? "" : scoutRecBox(user, "scoutPro", "프로", sdRecs.map((x, i) => { const m = getPlayerOvrMetrics(x.p); return `<div class="scout-rec-row"><span>${i + 1}. <b>${esc(x.p.name)}</b> <span class="sub-info">${x.p.pos} · ${x.p.age}세 · ${esc(teamShort(x.team))} · 현재 ${m.current2080} · 잠재 ${m.potential2080}</span></span>${myTurn ? `<button class="btn-xs" onclick="sdUserPick('${x.p.id}')">지명</button>` : ""}</div>`; }));
+  const sdNeeds = scoutPosNeeds(user);
+  const sdRecs = done ? [] : scoutRecommend(user, "scoutPro", sdPool(user.id), x => x.p.id, x => { const m = getPlayerOvrMetrics(x.p); return scoutPrefValue(user, m.current2080, m.potential2080, x.p.pos, x.p.age, sdNeeds); }, 3, 8);
+  const sdRecHtml = done ? "" : scoutRecBox(user, "scoutPro", "프로", sdRecs.map((x, i) => { const m = getPlayerOvrMetrics(x.p); return `<div class="scout-rec-row"><span>${i + 1}. <b>${esc(x.p.name)}</b> <span class="sub-info">${x.p.pos} · ${x.p.age}세 · ${esc(teamShort(x.team))} · 현재 ${m.current2080} · 잠재 ${m.potential2080}</span>${scoutNeedTag(sdNeeds, x.p.pos)}</span>${myTurn ? `<button class="btn-xs" onclick="sdUserPick('${x.p.id}')">지명</button>` : ""}</div>`; }));
   const myLost = done_.filter(pk => pk.fromId === user.id);
   const line = pk => `<div class="dr-feed-row ${pk.ownerId === user.id ? "is-mine" : pk.fromId === user.id ? "is-lost" : ""}"><span class="dr-slot">${pk.round}R ${pk.slot}</span> <b>${esc(teamShort(getTeamById(pk.ownerId)))}</b> · ${pk.pid ? `${esc(pk.name)} <span class="sub-info">${pk.pos} ← ${esc(teamShort(getTeamById(pk.fromId)))}</span>` : `<span class="sub-info">패스</span>`}</div>`;
   box.innerHTML = `
@@ -13575,6 +13577,9 @@ function renderScoutPanel() {
     <div class="section-title mt-10">스카우트 비용 <span class="sub-info">(연간 · 운영 예산에서 차감)</span></div>
     <div class="filter-row"><select id="scoutBudgetSel" aria-label="스카우트 비용" onchange="setScoutBudget(this.value)">${optionsHtml(budgetOpts, String(team.scoutBudgetWon))}</select>
       <span class="sub-info">비용 효과 <b class="money-pos">+${bonus}</b> · 스카우터 능력이 좋을수록 같은 비용으로 더 큰 효과</span></div>
+    <div class="section-title mt-10">선수 선호 <span class="sub-info">(팀 방향 · 신인·2차 드래프트 추천에 반영 · 부족한 포지션 우선)</span></div>
+    <div class="scout-pref">${SCOUT_PREFS.map((x, i) => `<button class="${scoutPrefOf(team) === i ? "btn-main" : "btn-sub"} btn-xs" onclick="setScoutPref(${i})">${x.label}</button>`).join("")}</div>
+    <div class="sub-info mt-6">현재 능력 ${Math.round(SCOUT_PREFS[scoutPrefOf(team)].w * 100)}% · 잠재력 ${Math.round((1 - SCOUT_PREFS[scoutPrefOf(team)].w) * 100)}% 반영${(() => { const n = scoutPosNeeds(team); const weak = Object.entries(n).filter(([, v]) => v >= 4).sort((a, b) => b[1] - a[1]).map(([k]) => posKoreanCode(k)); return weak.length ? ` · 보강 필요: <b>${weak.join(", ")}</b>` : " · 크게 부족한 포지션 없음"; })()}</div>
     <div class="section-title mt-10">우리 코치 중에서 임명 <span class="sub-info">(맡던 보직은 공석 · 등번호 반납)</span></div>
     <div class="scout-cands">${staffCands.map(({ s, i, is2nd }) => scoutCandRow(s, `${is2nd ? "2군 " : ""}${esc(s.role)}${s.number != null && s.number !== "" ? ` · #${s.number}` : ""} · 연봉 ${formatWon(s.salaryWon)}`, `<button class="btn-xs" onclick="appointScouterFromStaff(${is2nd}, ${i})">임명</button>`)).join("") || `<div class="sub-info">임명할 코치가 없어요.</div>`}</div>
     <div class="section-title mt-10">코치 시장에서 영입 <span class="sub-info">(스카우트 능력 순 12명 · 2년 계약)</span></div>
@@ -13674,5 +13679,43 @@ function scoutRecBox(team, area, areaLabel, lines) {
   if (!sc) return `<div class="scout-rec sub-info">🔎 스카우터가 없어 추천을 받을 수 없어요. (프런트 › 스카우터)</div>`;
   if (!lines.length) return "";
   const eff = scoutEff(team, area);
-  return `<div class="scout-rec"><div class="scout-rec-head">🔎 스카우터 ${esc(sc.name)} 추천 <span class="sub-info">(${areaLabel} ${eff} · ${esc(sc.scoutStyle)}) "${scoutSure(eff)}"</span></div>${lines.join("")}</div>`;
+  return `<div class="scout-rec"><div class="scout-rec-head">🔎 스카우터 ${esc(sc.name)} 추천 <span class="sub-info">(${areaLabel} ${eff} · ${esc(sc.scoutStyle)} · ${SCOUT_PREFS[scoutPrefOf(team)].label}) "${scoutSure(eff)}"</span></div>${lines.join("")}</div>`;
 }
+// ===== 스카우터 선호(팀 방향 5단계): 즉시전력감 ↔ 유망주 · 부족한 포지션 우선 =====
+const SCOUT_PREFS = [
+  { label: "즉시전력감 매우 선호", w: 0.9 }, { label: "즉시전력감 선호", w: 0.7 }, { label: "중간", w: 0.5 },
+  { label: "유망주 선호", w: 0.3 }, { label: "유망주 매우 선호", w: 0.1 }
+];
+function scoutPrefOf(team) { const i = Number.isInteger(team && team.scoutPref) ? team.scoutPref : 2; return Math.max(0, Math.min(4, i)); }
+function setScoutPref(v) { const t = getUserTeam(); t.scoutPref = Math.max(0, Math.min(4, parseInt(v, 10) || 0)); saveToStorage(); renderFront(); }
+// 포지션별 부족도 0~10: 그 포지션 상위 선수(선발 5·불펜 6·야수 1명) 현재 능력이 리그 평균보다 낮을수록 큼
+const SCOUT_POS_LIST = ["SP", "RP", "C", "1B", "2B", "3B", "SS", "LF", "CF", "RF", "DH"];
+function scoutPosStrength(team) {
+  const by = {};
+  (team.roster || []).filter(p => p.level !== "군보류" && !isHurt(p)).forEach(p => { (by[p.pos] = by[p.pos] || []).push(getPlayerOvrMetrics(p).current2080); });
+  const out = {};
+  SCOUT_POS_LIST.forEach(pos => {
+    const n = pos === "SP" ? 5 : pos === "RP" ? 6 : 1;
+    const arr = (by[pos] || []).sort((x, y) => y - x);
+    out[pos] = Array.from({ length: n }, (_, i) => arr[i] ?? 30).reduce((x, v) => x + v, 0) / n;
+  });
+  return out;
+}
+function scoutPosNeeds(team) {
+  const all = state.teams.map(scoutPosStrength);
+  const mine = scoutPosStrength(team);
+  const need = {};
+  SCOUT_POS_LIST.forEach(pos => {
+    const lg = all.reduce((x, o) => x + o[pos], 0) / all.length;
+    need[pos] = Math.max(0, Math.min(10, Math.round((lg - mine[pos]) * 1.2)));
+  });
+  return need;
+}
+function scoutPrefValue(team, cur, pot, pos, age, needs) {
+  const w = SCOUT_PREFS[scoutPrefOf(team)].w;
+  let v = cur * w + pot * (1 - w) + (needs[pos] || 0) * 0.8;
+  if (w <= 0.3 && age >= 29) v -= (age - 28) * 1.5; // 유망주 선호면 나이 많은 선수 감점
+  return v;
+}
+function scoutNeedTag(needs, pos) { return (needs[pos] || 0) >= 4 ? ` <span class="scout-need">${posKoreanCode(pos)} 보강</span>` : ""; }
+function posKoreanCode(pos) { return ({ SP: "선발", RP: "불펜", C: "포수", "1B": "1루", "2B": "2루", "3B": "3루", SS: "유격", LF: "좌익", CF: "중견", RF: "우익", DH: "지명타자" })[pos] || pos; }

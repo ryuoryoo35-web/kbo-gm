@@ -1528,3 +1528,5 @@ td.role-cell .role-sub { font-size: 0.85em; opacity: 0.75; white-space: nowrap; 
 .scout-cands { display: flex; flex-direction: column; gap: 6px; }
 .scout-cand { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border: 1px solid var(--border, #ddd); border-radius: 8px; }
 .scout-cand-main { min-width: 0; }
+.scout-pref { display: flex; flex-wrap: wrap; gap: 4px; }
+.scout-need { display: inline-block; padding: 0 6px; border-radius: 8px; background: rgba(230, 150, 40, .2); font-size: .8em; font-weight: 600; }
