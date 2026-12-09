@@ -13430,9 +13430,9 @@ function openTeamPicker(prebuiltLeague = null) {
 }
 function confirmProfile() {
   const name = (byId("profName").value || "").trim();
-  const age = parseInt(byId("profAge").value, 10);
+  const ageRaw = parseInt(byId("profAge").value, 10);
+  const age = Number.isFinite(ageRaw) ? ageRaw : 40; // 나이는 어떤 숫자든 허용 (비우면 40)
   if (!name) { notify("이름을 입력하세요."); return; }
-  if (!(age >= 20 && age <= 80)) { notify("나이는 20~80세로 입력하세요."); return; }
   pendingProfile = { name: name.slice(0, 20), nationality: byId("profNation").value || "대한민국", age };
   renderTeamPicker();
   byId("startProfilePane").style.display = "none";
