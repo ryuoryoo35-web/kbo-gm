@@ -12429,7 +12429,7 @@ function openPoolDevSign(i) {
   setHtml("actionModalBody", `<div class="sub-info mb-8">${p.pos} · ${p.age}세 · 희망 연봉 ${formatWon(f.askWon)}</div>
     <div class="sub-info mb-8">육성선수로 계약하면 연봉은 최저연봉 <b>${formatEokMan(MIN_SALARY_WON)}</b>이고, 보류선수 ${RESERVE_LIST_LIMIT}명 정원에 들어가지 않습니다. 2군 전용이며 5월 1일부터 정식 선수로 전환할 수 있습니다.</div>
     <div class="sub-info mb-8">수락 예상 <b>${chance}%</b> (희망 연봉이 높을수록 거절) · 예산 여유 ${formatEokMan(Math.max(0, getBudgetRoomWon(team)))}</div>
-    <div style="display:flex;gap:8px;">${TRYOUT_BONUS_OPTIONS.map(b => `<button class="btn-main" style="flex:1" onclick="closeActionModal();signPoolAsDev(${i}, ${b})">${b ? `계약금 ${formatEokMan(b)}` : "계약금 없이"}</button>`).join("")}</div>`);
+    <div style="display:flex;gap:8px;">${TRYOUT_BONUS_OPTIONS.map(b => `<button class="btn-main btn-2line" style="flex:1" onclick="closeActionModal();signPoolAsDev(${i}, ${b})">계약금<br>${b ? formatEokMan(b) : "없음"}</button>`).join("")}</div>`);
   const bd = byId("actionModalBackdrop"); if (bd) bd.style.display = "flex";
 }
 function signPoolAsDev(i, bonus = 0) {
