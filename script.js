@@ -2250,6 +2250,7 @@ function createFreshLeague(year = 2026) {
 
   const fresh = migrateSaveState({
     seasonYear: year,
+    opBudgetV: 2,
     managerName: "홍길동",
     activeThemeTeamId: 0,
     advancedEditorEnabled: false,
@@ -2627,7 +2628,7 @@ function ensureTeamBoardAndBudget(team) {
   const baseBudget = 13500000000 + (team.rating - 60) * 250000000;
   if (typeof team.baseBudgetWon !== "number") team.baseBudgetWon = Math.max(9000000000, baseBudget);
   // 방출 선수 잔여 연봉(releasePaidWon)도 이번 시즌 예산에서 차감
-  team.budgetWon = Math.max(0, team.baseBudgetWon - team.capPenaltyDeductedWon + (team.ownerBonusWon || 0) + calcOwnerSupportWon(team) - (team.releasePaidWon || 0) - (team.signingBonusWon || 0) - (team.incentivePaidWon || 0) - (team.tradeCashWon || 0) - (team.deficitCarryWon || 0) - (team.scoutBudgetWon || 0));
+  team.budgetWon = Math.max(0, team.baseBudgetWon - team.capPenaltyDeductedWon + (team.ownerBonusWon || 0) + calcOwnerSupportWon(team) - (team.releasePaidWon || 0) - (team.signingBonusWon || 0) - (team.incentivePaidWon || 0) - (team.tradeCashWon || 0) - (team.deficitCarryWon || 0) - (team.scoutBudgetWon || 0) - teamStaffPayWon(team));
   return payrollWon;
 }
 
@@ -2650,7 +2651,7 @@ function evaluateBoardForTeam(team, options = { showAlert: false }) {
       team.capViolationApplied = true;
       team.boardExpectation = Math.max(5, team.boardExpectation - rules.expectDropPct);
       if (streak >= 3) team.draftRound1LastPickPenalty = true;
-      team.budgetWon = Math.max(0, team.baseBudgetWon - team.capPenaltyDeductedWon + (team.ownerBonusWon || 0) + calcOwnerSupportWon(team) - (team.releasePaidWon || 0) - (team.signingBonusWon || 0) - (team.incentivePaidWon || 0) - (team.tradeCashWon || 0) - (team.deficitCarryWon || 0) - (team.scoutBudgetWon || 0));
+      team.budgetWon = Math.max(0, team.baseBudgetWon - team.capPenaltyDeductedWon + (team.ownerBonusWon || 0) + calcOwnerSupportWon(team) - (team.releasePaidWon || 0) - (team.signingBonusWon || 0) - (team.incentivePaidWon || 0) - (team.tradeCashWon || 0) - (team.deficitCarryWon || 0) - (team.scoutBudgetWon || 0) - teamStaffPayWon(team));
 
       adjustOwnerTrust(team, streak >= 2 ? -20 : -10, "재정");
       pushLeagueNews("샐러리캡 제재", {
@@ -3962,7 +3963,8 @@ function renderFront() {
     const pos = v => v >= 0 ? "money-pos" : "res-loss";
     setHtml("frontFinanceBox", finTable("재정 요약", [
       finRow(`구단 운영액<br><span class="sub-info">연간 · 리그 ${rank(t => t.opBudgetWon || 0)}위</span>`, formatWon(team.opBudgetWon || presetOpBudgetWon(team.id))),
-      finRow(`선수단 예산<br><span class="sub-info">60억 + 운영액 ${Math.round(OP_PLAYER_SHARE * 100)}% · 리그 ${rank(t => t.budgetWon || 0)}위</span>`, formatWon(team.budgetWon)),
+      finRow(`선수단 예산<br><span class="sub-info">운영액의 ${Math.round(OP_PLAYER_SHARE * 100)}% · 코치 연봉 포함</span>`, formatWon(team.baseBudgetWon)),
+      finRow(`선수 연봉에 쓸 수 있는 금액<br><span class="sub-info">코치·스카우트·방출금 등 뺀 금액 · 리그 ${rank(t => t.budgetWon || 0)}위</span>`, formatWon(team.budgetWon)),
       finRow(`선수 연봉 총액 <span class="sub-info">(리그 ${rank(t => getTeamPayrollWon(t))}위)</span>`, formatWon(payroll)),
       finRow("FA·영입 가용 금액", formatWon(room), pos(room)),
       finRow("코칭스태프 연봉", formatWon(staffPay)),
@@ -14017,9 +14019,17 @@ function leadersHtml(kind) {
   }).join("");
   return `<div class="card"><div class="section-title">${state.seasonYear} 1군 ${kind === "PIT" ? "투수" : "야수"} 기록 TOP 3 <span class="sub-info">(규정: 팀 경기수 × 3.1타석 / × 1이닝)</span></div><div class="ldr-grid">${cards}</div></div>`;
 }
-// ===== 구단 운영액 (연간) → 선수단 예산 = 60억 + 운영액 × 25% =====
+// ===== 구단 운영액 (연간) → 선수단 예산 = 운영액 × 비율 (코치·스카우터 연봉 포함) =====
+// 코칭스태프(1·2군) + 스카우터 연봉: 선수단 예산에서 함께 나감
+function teamStaffPayWon(team) {
+  if (!team) return 0;
+  const inState = typeof state !== "undefined" && state && Array.isArray(state.teams) && state.teams.includes(team);
+  const st = inState ? getSecondTeamForFirstTeam(team) : null;
+  const est2 = inState ? 0 : 1000000000; // 새 리그 만드는 중: 2군 코치·스카우터 몫 대략 10억
+  return est2 + [...(team.staffList || []), ...((st && st.staffList) || []), team.scouter].filter(Boolean).reduce((a, s) => a + (s.salaryWon || 0), 0);
+}
 const TEAM_OP_BUDGET_EOK = [400, 660, 580, 540, 580, 620, 640, 600, 540, 470]; // 히어로즈·트윈스·베어스·위즈·랜더스·이글스·라이온즈·타이거즈·자이언츠·다이노스
-const OP_PLAYER_SHARE = 0.25, OP_PLAYER_BASE_WON = 6000000000;
+const OP_PLAYER_SHARE = 0.45, OP_PLAYER_BASE_WON = 0;
 function presetOpBudgetWon(id) { return (TEAM_OP_BUDGET_EOK[id] || 540) * 100000000; }
 function playerBudgetFromOpWon(opWon) { return Math.round((OP_PLAYER_BASE_WON + opWon * OP_PLAYER_SHARE) / 100000000) * 100000000; }
 function applyOpBudget(team) {
@@ -14028,23 +14038,23 @@ function applyOpBudget(team) {
 }
 // 기존 세이브 1회: 운영액 반영 + 구단주 소비 성향(히어로즈만 수전노)
 function ensureOpBudgetOnce() {
-  if (!state || !Array.isArray(state.teams) || state.opBudgetV === 1) return;
+  if (!state || !Array.isArray(state.teams) || state.opBudgetV === 2) return;
   state.teams.forEach(t => {
     applyOpBudget(t);
     // 기존 세이브는 이미 있는 연봉 때문에 바로 적자가 나지 않게 (연봉 총액 + 스카우트 비용 + 5억)까지는 보장
-    t.baseBudgetWon = Math.max(t.baseBudgetWon, Math.ceil((getTeamPayrollWon(t) + (t.scoutBudgetWon || 0) + 500000000) / 100000000) * 100000000);
+    t.baseBudgetWon = Math.max(t.baseBudgetWon, Math.ceil((getTeamPayrollWon(t) + teamStaffPayWon(t) + (t.scoutBudgetWon || 0) + 500000000) / 100000000) * 100000000);
     if (t.owner) {
       if (t.id === 0) t.owner.spend = "TIGHT";
       else if (t.owner.spend === "TIGHT") t.owner.spend = "NORMAL";
     }
     ensureTeamBoardAndBudget(t);
   });
-  state.opBudgetV = 1;
+  state.opBudgetV = 2;
   try { saveToStorage(); } catch (_) {}
 }
 // 새 리그: 선수단 예산이 작은 구단은 국내 선수 연봉을 비율대로 낮춰 예산 안(약 95%)에 맞춤
 function fitInitialPayrollToBudget(team) {
-  const target = team.baseBudgetWon * 0.95 - SCOUT_BUDGET_DEFAULT;
+  const target = team.baseBudgetWon * 0.95 - SCOUT_BUDGET_DEFAULT - teamStaffPayWon(team);
   const pay = getTeamPayrollWon(team);
   if (pay <= target) return;
   const dom = (team.roster || []).filter(p => !p.isForeign && p.level !== "군보류");
