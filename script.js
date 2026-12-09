@@ -5152,6 +5152,13 @@ function setNextStarter(idx) {
 let lineupStatLevel = "1군";
 const lvStats = p => (lineupStatLevel === "2군" ? (p.stats2 || createEmptyStats()) : (p.stats || createEmptyStats()));
 // 라인업 > 야수진: 상단 야수 기록표 + 타순(선수·수비 위치) + 벤치
+// 라인업 기록표의 1군 말소 / 1군 등록 버튼 (로스터 탭과 같은 togglePlayerSquad 사용)
+function lineupSquadBtn(team, p) {
+  if (!team || !team.isUser || !p) return "";
+  if (p.level === "1군") return `<button class="btn-xs" onclick="togglePlayerSquad(${team.id}, '${p.id}')">말소</button>`;
+  if (p.level === "2군" && !p.isDevelopmental) return `<button class="btn-xs" onclick="togglePlayerSquad(${team.id}, '${p.id}')">1군 등록</button>`;
+  return `<span class="sub-info">${esc(p.level || "")}</span>`;
+}
 function renderBatterLineupTables(firstTeam, batters, slots, batterItems, posItems) {
   const lg = leagueConsts();
   const slotOf = new Map(slots.map((sl, i) => [sl.playerId, { i, pos: sl.pos }]));
@@ -5164,13 +5171,13 @@ function renderBatterLineupTables(firstTeam, batters, slots, batterItems, posIte
     if (x || y) return x ? -1 : 1;
     return ((lvStats(b).ab || 0) + (lvStats(b).bb || 0)) - ((lvStats(a).ab || 0) + (lvStats(a).bb || 0));
   });
-  const head = ["포지션", "#", "이름", "투", "타", "경기(선발)", "타석", "타수", "득점", "안타", "2루타", "3루타", "홈런", "타점", "볼넷", "삼진", "도루(실패)", "타율", "출루율", "장타율", "OPS", "WAR"];
+  const head = ["포지션", "#", "이름", "투", "타", "경기(선발)", "타석", "타수", "득점", "안타", "2루타", "3루타", "홈런", "타점", "볼넷", "삼진", "도루(실패)", "타율", "출루율", "장타율", "OPS", "WAR", "등록"];
   const rows = sorted.map(p => {
     const s = { ...createEmptyStats(), ...(lvStats(p) || {}) };
     const sl = slotOf.get(p.id);
     const slg = s.ab ? (s.h + s.d2 + 2 * s.d3 + 3 * s.hr) / s.ab : null;
     const ob = (s.ab + (s.bb || 0)) ? (s.h + (s.bb || 0)) / (s.ab + (s.bb || 0)) : null;
-    return [sl ? `<b>${sl.pos}</b>` : `<span class="sub-info">${p.pos}</span>`, p.number, nameLink(p), p.throws, p.bats, `${s.g}(${s.gsb || 0})`, s.ab + (s.bb || 0), s.ab, s.r || 0, s.h, s.d2 || 0, s.d3 || 0, s.hr, s.rbi, s.bb || 0, s.so, `${s.sb || 0}(${s.cs || 0})`, avg(s), obp(s), slg == null ? "-" : rate3(slg), slg == null ? "-" : rate3((ob || 0) + slg).replace(/^1\./, "1."), warText(calcWar(s, false, p.pos, lg))];
+    return [sl ? `<b>${sl.pos}</b>` : `<span class="sub-info">${p.pos}</span>`, p.number, nameLink(p), p.throws, p.bats, `${s.g}(${s.gsb || 0})`, s.ab + (s.bb || 0), s.ab, s.r || 0, s.h, s.d2 || 0, s.d3 || 0, s.hr, s.rbi, s.bb || 0, s.so, `${s.sb || 0}(${s.cs || 0})`, avg(s), obp(s), slg == null ? "-" : rate3(slg), slg == null ? "-" : rate3((ob || 0) + slg).replace(/^1\./, "1."), warText(calcWar(s, false, p.pos, lg)), lineupSquadBtn(firstTeam, p)];
   });
   setHtml("batterStatsTable", `<div class="table-wrap stats-wide lu-stats"><table><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);
 
@@ -5197,19 +5204,19 @@ function renderBatterLineupTables(firstTeam, batters, slots, batterItems, posIte
 // 라인업 > 투수진: 상단 투수 기록표 + 선발 로테이션 + 불펜 보직
 function renderPitchingStaff(firstTeam, target, pitchers, rotSize) {
   const inRotation = new Set(target.rotation.slice(0, rotSize).filter(Boolean));
-  const roleOf = p => p.id === target.closerId ? "CL" : p.id === target.setupId ? "SU" : inRotation.has(p.id) ? "SP" : "MR";
-  const order = { SP: 0, SU: 2, MR: 1, CL: 3 };
+  const roleOf = p => p.id === target.closerId ? "CP" : p.id === target.setupId ? "SU" : inRotation.has(p.id) ? "SP" : "RP";
+  const order = { SP: 0, RP: 1, SU: 2, CP: 3 };
   const rotIdx = id => target.rotation.indexOf(id);
   const sorted = [...pitchers].sort((a, b) => order[roleOf(a)] - order[roleOf(b)] || (roleOf(a) === "SP" ? rotIdx(a.id) - rotIdx(b.id) : (lvStats(b).ipOuts || 0) - (lvStats(a).ipOuts || 0)));
   const lg = leagueConsts();
   const nameLink = p => `<span class="clickable-name" onclick="openPlayerDetailPage(${firstTeam.id}, ${firstTeam.roster.indexOf(p)}, 'lineup')">${esc(p.name)}</span>${franchiseMarkHtml(p, firstTeam)}`;
-  const head = ["보직", "#", "이름", "투", "경기", "선발", "승", "패", "세", "홀", "이닝", "피안타", "피홈런", "자책", "볼넷", "삼진", "ERA", "WHIP", "HR/9", "BB/9", "K/9", "FIP", "WAR"];
+  const head = ["보직", "#", "이름", "투", "경기", "선발", "승", "패", "세", "홀", "이닝", "피안타", "피홈런", "자책", "볼넷", "삼진", "ERA", "WHIP", "HR/9", "BB/9", "K/9", "FIP", "WAR", "등록"];
   const rows = sorted.map(p => {
     const s = { ...createEmptyStats(), ...(lvStats(p) || {}) };
     const o = s.ipOuts;
     const fip = calcFip(s, lg);
     return [roleOf(p), p.number, nameLink(p), p.throws, s.g, s.gs || 0, s.w, s.l, s.sv, s.hld, ipText(o), s.ha || 0, s.hra || 0, s.er, s.bba || 0, s.k,
-      per9(s.er, o), o ? ((s.ha + s.bba) * 3 / o).toFixed(2) : "-", per9(s.hra, o), per9(s.bba, o), per9(s.k, o), fip == null ? "-" : fip.toFixed(2), warText(calcWar(s, true, p.pos, lg))];
+      per9(s.er, o), o ? ((s.ha + s.bba) * 3 / o).toFixed(2) : "-", per9(s.hra, o), per9(s.bba, o), per9(s.k, o), fip == null ? "-" : fip.toFixed(2), warText(calcWar(s, true, p.pos, lg)), lineupSquadBtn(firstTeam, p)];
   });
   setHtml("pitcherStatsTable", `<div class="table-wrap stats-wide lu-stats"><table><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((c, i) => `<td${i === 2 ? ' class="ta-left"' : ""}>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);
 
@@ -14745,7 +14752,7 @@ window.__KBO_SCRIPT_READY__ = true;
 
 /* ==================== 표 정렬: 기록 표 제목 칸을 누르면 정렬 (다시 누르면 반대로) ==================== */
 const tableSortState = {};
-const TABLE_POS_ORDER = ["SP", "RP", "CP", "C", "1B", "2B", "3B", "SS", "LF", "CF", "RF", "DH"];
+const TABLE_POS_ORDER = ["SP", "RP", "MR", "SU", "CP", "CL", "C", "1B", "2B", "3B", "SS", "LF", "CF", "RF", "DH"];
 function sortCellValue(td) {
   const t = (td ? td.textContent : "").trim();
   if (!t || t === "-") return null;
