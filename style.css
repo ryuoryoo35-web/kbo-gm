@@ -1461,3 +1461,5 @@ td.role-cell .role-sub { font-size: 0.85em; opacity: 0.75; white-space: nowrap; 
 .lu-savebar button[disabled] { opacity: .45; }
 .color-dot { display:inline-block; width:12px; height:12px; border-radius:3px; margin:0 4px 0 6px; vertical-align:middle; border:1px solid rgba(255,255,255,.3); }
 .color-dot { display:inline-block; width:12px; height:12px; border-radius:3px; margin:0 4px 0 6px; vertical-align:middle; border:1px solid rgba(255,255,255,.3); }
+.coach-fa-row .coach-fa-act { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.coach-fa-row .coach-fa-act select { flex: 1; min-width: 110px; }

@@ -4374,32 +4374,77 @@ function ensureCoachMarket() {
   if (!Array.isArray(state.coachFA)) state.coachFA = [];
   if (state.coachFA.length < 12) processCoachMarketFill();
 }
+let coachFaFilter = "ALL";
+function setCoachFaFilter(k) { coachFaFilter = k; renderMarketTab(); }
+const COACH_FA_FILTERS = {
+  ALL: ["전체", () => true],
+  MGR: ["감독·수석", c => ["감독", "수석코치", "야수 총괄 코치"].includes(c.role)],
+  PIT: ["투수", c => /투수|불펜|배터리/.test(c.role)],
+  BAT: ["타격·작전", c => /타격|작전/.test(c.role)],
+  FLD: ["수비·주루", c => /수비|주루/.test(c.role)],
+  SUP: ["지원", c => ["재활코치", "멘탈코치", "전력분석코치", "트레이너", "스카우터"].includes(c.role)]
+};
+// 무소속 코치 상세(능력 전체)는 팝업으로
+function openCoachFaInfo(i) {
+  const x = (state.coachFA || [])[i];
+  if (!x) return;
+  const c = x.staff, r = ensureCoachRatings(c);
+  const g = v => { const [t, cl] = coachGrade(v); return `<span class="cg ${cl}">${t}</span> <span class="sub-info">${v}</span>`; };
+  const age = c.birthDate ? state.seasonYear - parseInt(c.birthDate.slice(0, 4), 10) : "-";
+  setText("actionModalTitle", `${c.name} · ${c.role}`);
+  setHtml("actionModalBody", pdKv([
+    ["나이 / 국적", `${age}세 · ${esc(c.nationality || "대한민국")}`],
+    ["출신", `${esc(c.birthRegion || "-")} · ${esc(c.highSchool || "-")}${c.college ? ` · ${esc(c.college)}` : ""}`],
+    ["경력", `지도 경력 ${c.coachYears || 0}년${c.formerPlayer ? " · 선수 출신" : ""}${c.prevRole && c.prevRole !== c.role ? ` · 전 보직 ${esc(c.prevRole)}` : ""}`],
+    ["전 소속", esc(x.fromTeam || "무소속")],
+    ["희망 연봉", `${formatWon(x.askWon)} / 년`],
+    ["종합 역량", `${toScale20To80(c.skill)}`],
+    ...COACH_RATING_KEYS.map(([k, l]) => [l, g(r[k])])
+  ]));
+  byId("actionModalBackdrop").style.display = "flex";
+}
 function renderCoachMarket(team) {
   ensureCoachMarket();
   const st = getSecondTeamForFirstTeam(team);
   const vac1 = ALL_STAFF_ROLES.filter(r => !(team.staffList || []).some(s => s.role === r || s.subRole === r));
   const vac2 = st ? SECOND_REQUIRED_COACH_ROLES.filter(r => !(st.staffList || []).some(s => s.role === r)) : [];
-  const vacHtml = vac1.length || vac2.length
-    ? `<div class="cap-alert mb-6">공석: ${[...vac1.map(r => `1군 ${r}`), ...vac2.map(r => `2군 ${r}`)].join(", ")}</div>` : "";
-  const roleOpts = role => [...ALL_STAFF_ROLES.map(r => [`1|${r}`, `1군 ${r}${vac1.includes(r) ? " (공석)" : ""}`]), ...SECOND_REQUIRED_COACH_ROLES.map(r => [`2|${r}`, `2군 ${r}${vac2.includes(r) ? " (공석)" : ""}`]), [`2|${INSTRUCTOR_ROLE}`, `2군 ${INSTRUCTOR_ROLE}${st && (st.staffList || []).some(x => x.role === INSTRUCTOR_ROLE) ? "" : " (없음 · 1명까지)"}`]];
+  const staffAll = [...(team.staffList || []), ...((st && st.staffList) || [])];
+  const room = getBudgetRoomWon(team);
+  const status = `<div class="fa-status">
+      <div>1군 코치 <b>${(team.staffList || []).length}명</b> · 2군 코치 <b>${((st && st.staffList) || []).length}명</b> · 코칭스태프 연봉 <b>${formatWon(staffAll.reduce((a, x) => a + (x.salaryWon || 0), 0))}</b></div>
+      <div>예산 여유 <b class="${room < 0 ? "res-loss" : "money-pos"}">${formatWon(room)}</b> · 시장 코치 <b>${(state.coachFA || []).length}명</b></div>
+      ${vac1.length || vac2.length ? `<div class="res-loss">공석: ${[...vac1.map(r => `1군 ${r}`), ...vac2.map(r => `2군 ${r}`)].join(", ")}</div>` : `<div class="sub-info">공석 없음</div>`}
+    </div>`;
+  const roleOpts = () => [...ALL_STAFF_ROLES.map(r => [`1|${r}`, `1군 ${r}${vac1.includes(r) ? " (공석)" : ""}`]), ...SECOND_REQUIRED_COACH_ROLES.map(r => [`2|${r}`, `2군 ${r}${vac2.includes(r) ? " (공석)" : ""}`]), [`2|${INSTRUCTOR_ROLE}`, `2군 ${INSTRUCTOR_ROLE}${st && (st.staffList || []).some(x => x.role === INSTRUCTOR_ROLE) ? "" : " (없음 · 1명까지)"}`]];
   const g = v => { const [t, c] = coachGrade(v); return `<span class="cg ${c}">${t}</span>`; };
-  const rows = state.coachFA.map((x, i) => {
+  const f = (COACH_FA_FILTERS[coachFaFilter] || COACH_FA_FILTERS.ALL)[1];
+  const list = (state.coachFA || []).map((x, i) => ({ x, i })).filter(({ x }) => x && x.staff && f(x.staff))
+    .sort((a, b) => (b.x.staff.skill || 0) - (a.x.staff.skill || 0));
+  const rows = list.map(({ x, i }) => {
     const c = x.staff, r = ensureCoachRatings(c);
     const focus = (COACH_ROLE_FOCUS[c.role] || ["players"]).map(k => `${COACH_RATING_KEYS.find(([kk]) => kk === k)[1]} ${g(r[k])}`).join(" · ");
     const age = c.birthDate ? state.seasonYear - parseInt(c.birthDate.slice(0, 4), 10) : "-";
     const def = vac1.includes(c.role) ? `1|${c.role}` : vac2.includes(c.role) ? `2|${c.role}` : `1|${c.role}`;
-    return `<div class="tx-item coach-fa">
-      <div class="coach-fa-main"><b>${esc(c.name)}</b> <span class="sub-info">[${esc(staffOccupation(c.role))}] ${esc(c.role)}${c.prevRole && c.prevRole !== c.role ? ` (전 ${esc(c.prevRole)})` : ""}${c.formerPlayer ? " · 선수 출신" : ""} · ${age}세 · 역량 ${toScale20To80(c.skill)} · 지도 경력 ${c.coachYears || 0}년 · 전 ${esc(x.fromTeam || "무소속")}</span>
-        <div class="tx-meta">${focus}</div></div>
-      <div class="coach-fa-act">
-        <span class="money">${formatWon(x.askWon)}/년</span>
-        <select id="coachHireRole_${i}" aria-label="영입 보직">${optionsHtml(roleOpts(c.role), def)}</select>
-        <select id="coachHireYears_${i}" aria-label="계약 기간">${optionsHtml([["1", "1년"], ["2", "2년"], ["3", "3년"]], "2")}</select>
-        <button class="btn-sm" onclick="hireCoachFromMarket(${i})">영입</button>
+    const vacTag = vac1.includes(c.role) || vac2.includes(c.role) ? `<span class="fa-tag is-asia">공석 보직</span>` : "";
+    const foreign = c.nationality && c.nationality !== "대한민국" ? `<span class="fa-tag is-foreign">외국인</span>` : "";
+    return `<div class="fa-row coach-fa-row">
+      <div class="fa-main">
+        <div><b class="clickable-name" role="button" tabindex="0" onclick="openCoachFaInfo(${i})">${esc(c.name)}</b> ${vacTag}${foreign} <span class="sub-info">${esc(c.role)} · ${age}세 · ${esc(c.nationality || "대한민국")}</span></div>
+        <div class="sub-info">종합 ${toScale20To80(c.skill)} · ${focus}</div>
+        <div class="sub-info">희망 연봉 <b>${formatWon(x.askWon)}</b> · 지도 경력 ${c.coachYears || 0}년${c.formerPlayer ? " · 선수 출신" : ""} · 전 ${esc(x.fromTeam || "무소속")}${c.prevRole && c.prevRole !== c.role ? ` (${esc(c.prevRole)})` : ""}</div>
+        <div class="coach-fa-act">
+          <select id="coachHireRole_${i}" aria-label="영입 보직">${optionsHtml(roleOpts(), def)}</select>
+          <select id="coachHireYears_${i}" aria-label="계약 기간">${optionsHtml([["1", "1년"], ["2", "2년"], ["3", "3년"]], "2")}</select>
+        </div>
       </div>
+      <button class="btn-main" onclick="hireCoachFromMarket(${i})">영입</button>
     </div>`;
-  }).join("");
-  byId("coachMarketBox").innerHTML = vacHtml + (rows || `<div class="sub-info">시장에 나온 코치가 없습니다.</div>`);
+  }).join("") || `<div class="sub-info">조건에 맞는 무소속 코치가 없습니다.</div>`;
+  const fBtn = k => `<button class="${coachFaFilter === k ? "btn-sm" : "btn-sub"}" onclick="setCoachFaFilter('${k}')">${COACH_FA_FILTERS[k][0]}</button>`;
+  byId("coachMarketBox").innerHTML = `${status}
+    <div class="section-title mt-10">🆓 무소속 코치</div>
+    <div class="filter-row mb-8">${Object.keys(COACH_FA_FILTERS).map(fBtn).join("")}</div>
+    ${rows}`;
 }
 function renderMarketTab() {
   const userTeam = getUserTeam();
