@@ -5346,7 +5346,12 @@ function pickStaffNumber(team, preferredNum, excludeId = null) {
   const blocked = new Set(ensureTeamRetiredNumbers(team, team.id));
   teamNumberHolders(team).forEach(({ o }) => { if (o.id !== excludeId && o.role !== GM_ROLE) blocked.add(parseInt(o.number, 10)); });
   const pref = parseInt(preferredNum, 10);
-  if (pref >= 70 && pref <= 99 && !blocked.has(pref)) return pref;
+  if (pref >= 70 && pref <= 99) {
+    // 선수와 같은 규칙: 원래 번호 → 그보다 큰 수 중 가장 가까운 빈 번호 → 아래쪽 가장 가까운 번호
+    if (!blocked.has(pref)) return pref;
+    for (let n = pref + 1; n <= 99; n++) if (!blocked.has(n)) return n;
+    for (let n = pref - 1; n >= 70; n--) if (!blocked.has(n)) return n;
+  }
   for (let n = 70; n <= 99; n++) if (!blocked.has(n)) return n;
   for (let n = 100; n <= 200; n++) if (!blocked.has(n)) return n;
   return pickAvailableNumberForStaffOrPlayer(team, preferredNum, excludeId);
