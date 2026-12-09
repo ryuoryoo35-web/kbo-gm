@@ -1514,3 +1514,6 @@ td.role-cell .role-sub { font-size: 0.85em; opacity: 0.75; white-space: nowrap; 
 .subtab-edit-btn { align-self: center; opacity: 0.8; }
 .order-row { display: flex; justify-content: space-between; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--border-color); }
 .order-row .btn-xs { padding: 5px 10px; }
+
+.tab-order-btn { flex-shrink: 0; align-self: center; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border-color); background: transparent; color: var(--text-sub); font-size: 0.9rem; }
+.fa-act-col { display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }

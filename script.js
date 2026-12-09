@@ -1514,7 +1514,7 @@ function validateRosterLevelMove(team, player, nextLevel, options = { allowRecal
   }
 
   if (player.unsignedHold && nextLevel === "1군") {
-    return { ok: false, reason: "미계약 보류선수는 연봉 계약을 마칠 때까지 1군에 등록할 수 없습니다. [영입/이적 → 연봉 협상]에서 계약하세요." };
+    return { ok: false, reason: "미계약 보류선수는 연봉 계약을 마칠 때까지 1군에 등록할 수 없습니다. [프런트 → 연봉 협상]에서 계약하세요." };
   }
 
   if (player.isDevelopmental && nextLevel !== "2군") {
@@ -3778,9 +3778,16 @@ function renderOffice() {
 let activeFrontSubTab = "FIN";
 function switchFrontSubTab(sub) {
   activeFrontSubTab = sub;
-  showSubPanels("frontPanel_", ["FIN", "SAL", "STAFF", "MIL", "TEAMINFO"], sub);
+  showSubPanels("frontPanel_", FRONT_SUBS, sub);
   markSubTab("front", sub);
   renderFront();
+}
+// 연봉 협상 · 연봉조정은 [프런트] 탭 하위 (영입/이적에서 옮김)
+const FRONT_SUBS = ["FIN", "SAL", "SALTALK", "ARB", "STAFF", "MIL", "TEAMINFO"];
+function openSalaryTalksTab(sub = "SALTALK") {
+  const btn = document.querySelector('[data-tab="front"]');
+  if (btn) switchTab("front", btn); else showView("front");
+  switchFrontSubTab(sub);
 }
 const OWNER_SURNAMES = ["이", "김", "박", "정", "최", "신", "구", "허", "조", "윤"];
 function ensureOwnerProfile(team) {
@@ -3801,8 +3808,10 @@ function renderFront() {
   const team = getUserTeam();
   try { trackFrontChanges(); } catch (_) {}
   renderOffice();
-  showSubPanels("frontPanel_", ["FIN", "SAL", "STAFF", "MIL", "TEAMINFO"], activeFrontSubTab);
+  showSubPanels("frontPanel_", FRONT_SUBS, activeFrontSubTab);
   markSubTab("front", activeFrontSubTab);
+  if (activeFrontSubTab === "SALTALK") renderSalaryTalks();
+  if (activeFrontSubTab === "ARB") renderArbitrationPanel();
   const st = getSecondTeamForFirstTeam(team);
   const staffAll = [...(team.staffList || []), ...((st && st.staffList) || [])];
   if (activeFrontSubTab === "FIN") {
@@ -4619,50 +4628,58 @@ function resetAutoRestPlayers() {
 
 /* ==================== 영입/이적/웨이버/연봉조정/코치/드래프트/기록실/설정 ==================== */
 
-// [영입/이적] 하위 메뉴 순서 편집 (이 기기 화면 설정 → localStorage)
-const SUBTAB_ORDER_KEY = "kbo_gm_market_subtab_order";
-function marketSubtabRow() { return document.querySelector('[data-subtab-group="market"]'); }
-function applyMarketSubtabOrder() {
-  const row = marketSubtabRow();
+// 탭 순서 편집 (이 기기 화면 설정 → localStorage): 맨 위 큰 탭 · [영입/이적] 하위 메뉴
+const TAB_ORDER_CFG = {
+  main: { row: "#mainNavTabs", attr: "tab", key: "kbo_gm_main_tab_order", title: "맨 위 탭 순서", editSel: ".tab-order-btn",
+    def: ["office", "standings", "roster", "lineup", "front", "market", "records", "logs", "settings"] },
+  market: { row: '[data-subtab-group="market"]', attr: "subtab", key: "kbo_gm_market_subtab_order", title: "영입/이적 메뉴 순서", editSel: ".subtab-edit-btn",
+    def: ["FA", "WAIVER", "TRADE", "COACH", "ROOKIE", "SECOND_DRAFT", "TRYOUT", "CAMP_MIL"] }
+};
+const tabOrderItems = kind => { const c = TAB_ORDER_CFG[kind]; const row = document.querySelector(c.row); return row ? [...row.querySelectorAll(`[data-${c.attr}]`)] : []; };
+function applyTabOrder(kind) {
+  const c = TAB_ORDER_CFG[kind];
+  const row = document.querySelector(c.row);
   if (!row) return;
   let order = [];
-  try { order = JSON.parse(localStorage.getItem(SUBTAB_ORDER_KEY) || "[]"); } catch (_) {}
+  try { order = JSON.parse(localStorage.getItem(c.key) || "[]"); } catch (_) {}
   if (!Array.isArray(order) || !order.length) return;
-  const btns = [...row.querySelectorAll("[data-subtab]")];
   const rank = k => { const i = order.indexOf(k); return i < 0 ? 999 : i; };
-  btns.sort((a, b) => rank(a.dataset.subtab) - rank(b.dataset.subtab)).forEach(b => row.appendChild(b));
-  const edit = row.querySelector(".subtab-edit-btn"); if (edit) row.appendChild(edit);
+  tabOrderItems(kind).sort((x, y) => rank(x.dataset[c.attr]) - rank(y.dataset[c.attr])).forEach(el => row.appendChild(el));
+  const edit = row.querySelector(c.editSel); if (edit) row.appendChild(edit);
 }
-function openMarketSubtabOrder() {
-  const row = marketSubtabRow();
-  const items = [...row.querySelectorAll("[data-subtab]")].map(b => ({ k: b.dataset.subtab, t: b.textContent.trim() }));
-  setText("actionModalTitle", "영입/이적 메뉴 순서");
+function openTabOrder(kind) {
+  const c = TAB_ORDER_CFG[kind];
+  const items = tabOrderItems(kind).map(el => ({ k: el.dataset[c.attr], t: el.textContent.trim() }));
+  setText("actionModalTitle", c.title);
   setHtml("actionModalBody", `<div class="sub-info mb-8">▲▼로 순서를 바꾸면 바로 적용됩니다. (이 기기에 저장)</div>
-    <div class="order-list">${items.map((x, i) => `<div class="order-row"><span>${i + 1}. ${esc(x.t)}</span><span><button class="btn-xs" ${i === 0 ? "disabled" : ""} onclick="moveMarketSubtab('${x.k}', -1)">▲</button> <button class="btn-xs" ${i === items.length - 1 ? "disabled" : ""} onclick="moveMarketSubtab('${x.k}', 1)">▼</button></span></div>`).join("")}</div>
-    <button class="btn-sub btn-block mt-8" onclick="resetMarketSubtabOrder()">기본 순서로</button>`);
+    <div class="order-list">${items.map((x, i) => `<div class="order-row"><span>${i + 1}. ${esc(x.t)}</span><span><button class="btn-xs" ${i === 0 ? "disabled" : ""} onclick="moveTabOrder('${kind}', '${x.k}', -1)">▲</button> <button class="btn-xs" ${i === items.length - 1 ? "disabled" : ""} onclick="moveTabOrder('${kind}', '${x.k}', 1)">▼</button></span></div>`).join("")}</div>
+    <button class="btn-sub btn-block mt-8" onclick="resetTabOrder('${kind}')">기본 순서로</button>`);
   const bd = byId("actionModalBackdrop"); if (bd) bd.style.display = "flex";
 }
-function moveMarketSubtab(k, dir) {
-  const keys = [...marketSubtabRow().querySelectorAll("[data-subtab]")].map(b => b.dataset.subtab);
+function moveTabOrder(kind, k, dir) {
+  const c = TAB_ORDER_CFG[kind];
+  const keys = tabOrderItems(kind).map(el => el.dataset[c.attr]);
   const i = keys.indexOf(k), j = i + dir;
   if (i < 0 || j < 0 || j >= keys.length) return;
   [keys[i], keys[j]] = [keys[j], keys[i]];
-  try { localStorage.setItem(SUBTAB_ORDER_KEY, JSON.stringify(keys)); } catch (_) {}
-  applyMarketSubtabOrder();
-  openMarketSubtabOrder();
+  try { localStorage.setItem(c.key, JSON.stringify(keys)); } catch (_) {}
+  applyTabOrder(kind);
+  openTabOrder(kind);
 }
-const MARKET_SUBTAB_DEFAULT = ["FA", "SALARY", "WAIVER", "TRADE", "ARB_POST", "COACH", "ROOKIE", "SECOND_DRAFT", "TRYOUT", "CAMP_MIL"];
-function resetMarketSubtabOrder() {
-  try { localStorage.setItem(SUBTAB_ORDER_KEY, JSON.stringify(MARKET_SUBTAB_DEFAULT)); } catch (_) {}
-  applyMarketSubtabOrder();
-  openMarketSubtabOrder();
+function resetTabOrder(kind) {
+  const c = TAB_ORDER_CFG[kind];
+  try { localStorage.setItem(c.key, JSON.stringify(c.def)); } catch (_) {}
+  applyTabOrder(kind);
+  openTabOrder(kind);
 }
+function openMarketSubtabOrder() { openTabOrder("market"); }
 
 // 드래프트 탭을 없애고 [영입/이적] 탭 하위로 합침 (패널 id는 draftPanel_* 그대로)
 const DRAFT_SUBS = ["ROOKIE", "SECOND_DRAFT", "CAMP_MIL", "TRYOUT"];
 function switchMarketSubTab(sub) {
   activeMarketSubTab = sub;
-  showSubPanels("marketPanel_", ["FA", "SALARY", "WAIVER", "TRADE", "ARB_POST", "COACH"], sub);
+  if (sub === "SALARY" || sub === "ARB_POST") { openSalaryTalksTab(sub === "SALARY" ? "SALTALK" : "ARB"); return; }
+  showSubPanels("marketPanel_", ["FA", "WAIVER", "TRADE", "COACH"], sub);
   showSubPanels("draftPanel_", DRAFT_SUBS, sub);
   markSubTab("market", sub);
   if (DRAFT_SUBS.includes(sub)) { activeDraftSubTab = sub; renderDraftTab(); }
@@ -4747,6 +4764,10 @@ function renderCoachMarket(team) {
 }
 function renderMarketTab() {
   const userTeam = getUserTeam();
+  // 연봉 협상/조정 화면(프런트)에서 호출된 경우도 새로 그림
+  if (activeFrontSubTab === "SALTALK") renderSalaryTalks();
+  if (activeFrontSubTab === "ARB") renderArbitrationPanel();
+  if (activeMarketSubTab === "SALARY" || activeMarketSubTab === "ARB_POST") activeMarketSubTab = "FA";
   if (DRAFT_SUBS.includes(activeMarketSubTab)) { renderDraftTab(); return; }
   if (activeMarketSubTab === "FA") {
     renderFaMarket();
@@ -7154,7 +7175,7 @@ function renderFreeAgentMarket() {
   const filt = { ALL: () => true, P: p => isPitcherPos(p.pos), B: p => !isPitcherPos(p.pos), F: p => p.isForeign };
   const pool = (state.freeAgentPool || []).map((f, i) => ({ f, i })).filter(x => filt[freeAgentFilter](x.f.player))
     .sort((a, b) => getPlayerOvrMetrics(b.f.player).rawCurrentOvr - getPlayerOvrMetrics(a.f.player).rawCurrentOvr);
-  const poolHtml = pool.map(({ f, i }) => freeAgentRowHtml(f.player, `희망 연봉 <b>${formatWon(f.askWon)}</b> · ${typeof f.fromTeamId === "number" ? `${esc(getTeamById(f.fromTeamId).name)}에서 방출 · ` : ""}${esc(f.since || "")}부터`, `<button class="btn-main" onclick="openNegotiation('POOL', ${i})">협상</button>`, `openFaPlayerPage('POOL', ${i})`)).join("")
+  const poolHtml = pool.map(({ f, i }) => freeAgentRowHtml(f.player, `희망 연봉 <b>${formatWon(f.askWon)}</b> · ${typeof f.fromTeamId === "number" ? `${esc(getTeamById(f.fromTeamId).name)}에서 방출 · ` : ""}${esc(f.since || "")}부터`, `<div class="fa-act-col"><button class="btn-main" onclick="openNegotiation('POOL', ${i})">협상</button>${isForeignPlayer(f.player) ? "" : `<button class="btn-sub" onclick="openPoolDevSign(${i})">육성 계약</button>`}</div>`, `openFaPlayerPage('POOL', ${i})`)).join("")
     || `<div class="sub-info">조건에 맞는 자유계약선수가 없습니다.</div>`;
   const fBtn = (k, label) => `<button class="${freeAgentFilter === k ? "btn-sm" : "btn-sub"}" onclick="setFreeAgentFilter('${k}')">${label}</button>`;
 
@@ -10448,13 +10469,13 @@ function processSalaryDeadline() {
     team.rating = calcTeamRating(team);
     ensureTeamBoardAndBudget(team);
     pushLeagueNews("계약", { 팀: team.name, 선수: `미계약 보류선수 ${open.length}명 발생`, 금액: formatWon(holdPay), 출신지역: "", 출신고: "", 출신대: "" }, offseasonDateLabel(SALARY_DEADLINE_DAY));
-    notify(`📝 연봉 계약 마감(1월 31일)이 지났습니다.\n계약하지 못한 ${open.length}명은 미계약 보류선수가 되어 2군으로 내려갔습니다.\n\n영입/이적 → 연봉 협상에서 계약하면 미계약 보류가 풀리고, 원래 1군이던 선수는 1군으로 돌아갑니다.`);
+    notify(`📝 연봉 계약 마감(1월 31일)이 지났습니다.\n계약하지 못한 ${open.length}명은 미계약 보류선수가 되어 2군으로 내려갔습니다.\n\n프런트 → 연봉 협상에서 계약하면 미계약 보류가 풀리고, 원래 1군이던 선수는 1군으로 돌아갑니다.`);
   }
 }
 // 마감 7일 전 알림 (아직 협상 중인 선수가 있으면)
 function remindSalaryDeadline() {
   const open = (state.salaryTalks || []).filter(x => x.status === "OPEN").length;
-  if (open) notify(`📝 연봉 계약 마감(1월 31일)까지 7일 남았습니다. 아직 계약하지 않은 선수 ${open}명.\n마감까지 계약하지 못하면 미계약 보류선수가 되어 2군으로 내려가고 1군에 올릴 수 없습니다. (영입/이적 → 연봉 협상)`);
+  if (open) notify(`📝 연봉 계약 마감(1월 31일)까지 7일 남았습니다. 아직 계약하지 않은 선수 ${open}명.\n마감까지 계약하지 못하면 미계약 보류선수가 되어 2군으로 내려가고 1군에 올릴 수 없습니다. (프런트 → 연봉 협상)`);
 }
 
 /* ---------- 연봉조정 (KBO 규약 제75조 기준, 신청 마감 1월 10일) ----------
@@ -10500,7 +10521,7 @@ function processArbitrationFiling() {
     if (!arbEligible(p) || p.unhappy || filed >= 1) return; // 선수 측 신청은 오프시즌당 최대 1건
     if (Math.random() < (x.tough ? 0.2 : 0.01)) { arbStart(x, p, team, "PLAYER"); filed++; }
   });
-  if (filed) notify(`⚖️ 선수 ${filed}명이 연봉조정을 신청했습니다. 조정위원회는 1월 20일, 그 전에 합의하면 취하됩니다. (영입/이적 → 연봉 협상)`);
+  if (filed) notify(`⚖️ 선수 ${filed}명이 연봉조정을 신청했습니다. 조정위원회는 1월 20일, 그 전에 합의하면 취하됩니다. (프런트 → 연봉 협상)`);
   // AI 구단: 리그 전체 시즌당 평균 0.3건 정도, 대부분 조정 전 합의
   state.teams.filter(t => !t.isUser).forEach(t => {
     if (Math.random() >= 0.03) return;
@@ -10935,6 +10956,56 @@ function convertDevelopmental(teamId, pid) {
 function aiConvertDevelopmentals(t) {
   t.roster.filter(p => p.isDevelopmental && !devConvertBlockReason(t, p) && getPlayerOvrMetrics(p).current2080 >= 40 && Math.random() < 0.3)
     .slice(0, 1).forEach(p => doConvertDevelopmental(t, p));
+}
+
+// 자유계약선수를 육성선수로 영입: 최저연봉(+선택 계약금) · 보류 68명 정원 밖 · 예산 여유 필요 · 희망 연봉이 높을수록 거절
+function poolDevAcceptChance(f) {
+  const ask = f.askWon || MIN_SALARY_WON;
+  const age = f.player.age || 25;
+  let c = 0.9 - Math.max(0, ask - MIN_SALARY_WON) / 150000000;
+  if (age >= 33) c += 0.1;
+  return Math.max(0.05, Math.min(0.9, c));
+}
+function openPoolDevSign(i) {
+  const f = (state.freeAgentPool || [])[i];
+  if (!f || isForeignPlayer(f.player)) return;
+  const team = getUserTeam();
+  const p = f.player;
+  if (f.devRefusedDay === calDay()) { notify(`${p.name}: 오늘은 이미 육성 계약을 거절했습니다. 내일 다시 제안해 보세요.`); return; }
+  const chance = Math.round(poolDevAcceptChance(f) * 100);
+  setText("actionModalTitle", `육성선수 계약 제안 · ${p.name}`);
+  setHtml("actionModalBody", `<div class="sub-info mb-8">${p.pos} · ${p.age}세 · 희망 연봉 ${formatWon(f.askWon)}</div>
+    <div class="sub-info mb-8">육성선수로 계약하면 연봉은 최저연봉 <b>${formatEokMan(MIN_SALARY_WON)}</b>이고, 보류선수 ${RESERVE_LIST_LIMIT}명 정원에 들어가지 않습니다. 2군 전용이며 5월 1일부터 정식 선수로 전환할 수 있습니다.</div>
+    <div class="sub-info mb-8">수락 예상 <b>${chance}%</b> (희망 연봉이 높을수록 거절) · 예산 여유 ${formatEokMan(Math.max(0, getBudgetRoomWon(team)))}</div>
+    <div style="display:flex;gap:8px;">${TRYOUT_BONUS_OPTIONS.map(b => `<button class="btn-main" style="flex:1" onclick="closeActionModal();signPoolAsDev(${i}, ${b})">${b ? `계약금 ${formatEokMan(b)}` : "계약금 없이"}</button>`).join("")}</div>`);
+  const bd = byId("actionModalBackdrop"); if (bd) bd.style.display = "flex";
+}
+function signPoolAsDev(i, bonus = 0) {
+  const f = (state.freeAgentPool || [])[i];
+  if (!f || isForeignPlayer(f.player)) return;
+  const team = getUserTeam();
+  const p = f.player;
+  if (isInDeficit(team)) { notify(deficitBlockText(team)); return; }
+  const room = getBudgetRoomWon(team);
+  if (room < MIN_SALARY_WON + bonus) { notify(`예산 여유가 부족합니다. 육성선수도 최저연봉 ${formatEokMan(MIN_SALARY_WON)}${bonus ? ` + 계약금 ${formatEokMan(bonus)}` : ""}을 지급해야 합니다. (예산 여유 ${formatEokMan(Math.max(0, room))})`); return; }
+  // 계약금 1천만원당 수락률 +8%p
+  const chance = Math.min(0.95, poolDevAcceptChance(f) + bonus / 10000000 * 0.08);
+  if (Math.random() >= chance) {
+    f.devRefusedDay = calDay();
+    saveNow(); renderMarketTab();
+    notify(`${p.name} 선수가 육성선수 계약을 거절했습니다. (희망 연봉 ${formatWon(f.askWon)})`);
+    return;
+  }
+  state.freeAgentPool.splice(i, 1);
+  addPlayerToTeam(team, p, MIN_SALARY_WON, "육성선수 계약 (자유계약선수)");
+  p.isDevelopmental = true;
+  p.level = "2군"; p.squad = "SECOND";
+  team.signingBonusWon = (team.signingBonusWon || 0) + bonus;
+  ensureTeamBoardAndBudget(team);
+  pushLeagueNews("영입", { 팀: team.name, 선수: `${p.name}(${p.pos}) 육성선수 계약`, 금액: formatWon(MIN_SALARY_WON + bonus), 출신지역: p.birthRegion || "", 출신고: p.highSchool || "", 출신대: p.college || "없음" });
+  saveNow();
+  renderAll();
+  notify(`${p.name} 선수와 육성선수 계약을 맺었습니다. (연봉 ${formatEokMan(MIN_SALARY_WON)}${bonus ? ` · 계약금 ${formatEokMan(bonus)}` : ""})`);
 }
 
 function renderTryoutPanel() {
@@ -13198,7 +13269,7 @@ function renderHomeSummary(userTeam) {
       <button class="btn-sm" onclick="showView('roster');renderActiveTab('roster')">로스터</button>
       <button class="btn-sm" onclick="showView('standings');renderActiveTab('standings')">순위표</button>
       <button class="btn-sm" onclick="showView('market');renderActiveTab('market')">영입/이적</button>
-      ${isOffseason() || openTalks || holdTalks ? `<button class="btn-sm" onclick="showView('market');switchMarketSubTab('SALARY')">연봉 협상</button>` : ""}
+      ${isOffseason() || openTalks || holdTalks ? `<button class="btn-sm" onclick="openSalaryTalksTab('SALTALK')">연봉 협상</button>` : ""}
     </div>
   `;
 }
@@ -13253,7 +13324,8 @@ function loadSavedFontFamily() {
 
 window.addEventListener("DOMContentLoaded", async () => {
   loadSavedFontFamily();
-  applyMarketSubtabOrder();
+  applyTabOrder("main");
+  applyTabOrder("market");
   const loaded = await loadFromStorage();
   hasSaveData = !!loaded;
   // 저장된 게임이 없으면 화면 뒤를 채울 임시 리그만 만들고 저장은 구단 선택 후에

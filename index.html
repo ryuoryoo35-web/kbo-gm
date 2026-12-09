@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=5.33.2" />
+  <link rel="stylesheet" href="style.css?v=5.34.1" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -141,6 +141,7 @@
       <button class="tab" data-tab="records" onclick="switchTab('records', this)">기록실</button>
       <button class="tab" data-tab="logs" onclick="switchTab('logs', this)">뉴스</button>
       <button class="tab" data-tab="settings" onclick="switchTab('settings', this)">설정</button>
+      <button class="tab-order-btn" onclick="openTabOrder('main')" aria-label="탭 순서 바꾸기">⇅</button>
     </nav>
 
     <!-- 1. 오피스 탭 -->
@@ -175,10 +176,22 @@
         <div class="filter-row" data-subtab-group="front">
           <button class="btn-sm" data-subtab="FIN" onclick="switchFrontSubTab('FIN')">재정</button>
           <button class="btn-sub" data-subtab="SAL" onclick="switchFrontSubTab('SAL')">연봉 현황</button>
+          <button class="btn-sub" data-subtab="SALTALK" onclick="switchFrontSubTab('SALTALK')">연봉 협상</button>
+          <button class="btn-sub" data-subtab="ARB" onclick="switchFrontSubTab('ARB')">연봉조정</button>
           <button class="btn-sub" data-subtab="STAFF" onclick="switchFrontSubTab('STAFF')">인사</button>
           <button class="btn-sub" data-subtab="MIL" onclick="switchFrontSubTab('MIL')">병역</button>
           <button class="btn-sub" data-subtab="TEAMINFO" onclick="switchFrontSubTab('TEAMINFO')">구단 정보</button>
         </div>
+      </div>
+      <!-- 연봉 협상 -->
+      <div id="frontPanel_SALTALK" class="card" style="display:none;">
+        <div class="section-title">연봉 협상 (재계약 · 하루 3회 제안 · 마감 1월 31일)</div>
+        <div id="salaryTalkBox"></div>
+      </div>
+      <!-- 연봉조정 -->
+      <div id="frontPanel_ARB" class="card" style="display:none;">
+        <div class="section-title">비FA 연봉조정 (신청 1월 10일 · 조정위원회 1월 20일)</div>
+        <div id="arbPostMarketBox"></div>
       </div>
       <div id="frontPanel_FIN">
         <div class="front-grid">
@@ -434,10 +447,8 @@
       <div class="card">
         <div class="filter-row" data-subtab-group="market">
           <button class="btn-sm" data-subtab="FA" onclick="switchMarketSubTab('FA')">FA 시장</button>
-          <button class="btn-sub" data-subtab="SALARY" onclick="switchMarketSubTab('SALARY')">연봉 협상</button>
           <button class="btn-sub" data-subtab="WAIVER" onclick="switchMarketSubTab('WAIVER')">자유계약선수</button>
           <button class="btn-sub" data-subtab="TRADE" onclick="switchMarketSubTab('TRADE')">트레이드</button>
-          <button class="btn-sub" data-subtab="ARB_POST" onclick="switchMarketSubTab('ARB_POST')">연봉조정</button>
           <button class="btn-sub" data-subtab="COACH" onclick="switchMarketSubTab('COACH')">코치 고용</button>
           <button class="btn-sub" data-subtab="ROOKIE" onclick="switchMarketSubTab('ROOKIE')">신인 드래프트</button>
           <button class="btn-sub" data-subtab="SECOND_DRAFT" onclick="switchMarketSubTab('SECOND_DRAFT')">2차 드래프트</button>
@@ -453,11 +464,6 @@
         <div id="faMarketBox"></div>
       </div>
 
-      <!-- 연봉 협상 -->
-      <div id="marketPanel_SALARY" class="card" style="display:none;">
-        <div class="section-title">연봉 협상 (재계약 · 하루 3회 제안 · 마감 1월 31일)</div>
-        <div id="salaryTalkBox"></div>
-      </div>
 
       <!-- 웨이버 / 자유계약 -->
       <div id="marketPanel_WAIVER" class="card" style="display:none;">
@@ -471,11 +477,6 @@
         <div id="tradeMarketBox"></div>
       </div>
 
-      <!-- 연봉조정 -->
-      <div id="marketPanel_ARB_POST" class="card" style="display:none;">
-        <div class="section-title">비FA 연봉조정 (신청 1월 10일 · 조정위원회 1월 20일)</div>
-        <div id="arbPostMarketBox"></div>
-      </div>
 
       <!-- 코치 고용 (타격/투수/수비코치 각 1명 + 은퇴 코치 후보 풀) -->
       <div id="marketPanel_COACH" class="card" style="display:none;">
@@ -1164,6 +1165,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=5.33.2" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=5.34.1" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>
