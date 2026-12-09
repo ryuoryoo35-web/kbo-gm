@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=6.3.3" />
+  <link rel="stylesheet" href="style.css?v=6.4.0" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -921,12 +921,24 @@
             </div>
             <div class="field">
               <label for="pAdvSquad">로스터 상태 (1군 / 2군 / IL)</label>
-              <select id="pAdvSquad">
+              <select id="pAdvSquad" onchange="onAdvSquadChange()">
                 <option value="1군">1군</option>
                 <option value="2군">2군</option>
                 <option value="IL">IL (부상자명단)</option>
                 <option value="군보류" disabled>군보류 (병역 복무 · 병역 칸에서 지정)</option>
               </select>
+            </div>
+            <div class="field" id="pAdvIlBox" style="display:none;">
+              <label for="pAdvIlType">부상자 명단 종류 · 회복까지 남은 일수 · 부상명</label>
+              <div class="hstack">
+                <select id="pAdvIlType" class="flex-1" aria-label="부상자 명단 종류">
+                  <option value="10">IL-10 (10일 명단)</option>
+                  <option value="60">IL-60 (60일 명단)</option>
+                </select>
+                <input id="pAdvInjDays" class="flex-1" type="number" min="0" max="400" inputmode="numeric" aria-label="회복까지 남은 일수" placeholder="회복까지 일수" />
+              </div>
+              <input id="pAdvInjName" class="mt-6" type="text" maxlength="30" aria-label="부상명" placeholder="부상명 (비우면 '부상')" />
+              <div class="sub-info mt-6">회복까지 남은 일수가 0이면 회복된 상태입니다. 명단 종류를 바꾸거나 새로 등록하면 최소 등록 기간(10일/60일)이 새로 시작됩니다.</div>
             </div>
             <div class="field">
               <label for="pAdvMilitary">병역</label>
@@ -1240,6 +1252,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=6.3.3" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=6.4.0" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>

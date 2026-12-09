@@ -164,6 +164,28 @@ function injuryStatusText(inj, p = null) {
   if (inj.daysLeft > 0) return `${head} · ${injuryName(inj)} (회복까지 ${inj.daysLeft}일${il && inj.ilLeft > 0 ? ` · 최소 등록 ${inj.ilLeft}일 남음` : ""})`;
   return inj.ilLeft > 0 ? `${head} · ${injuryName(inj)} 회복 · 최소 등록 기간 ${inj.ilLeft}일 남음` : `${head} · ${injuryName(inj)} 회복 · 엔트리 등록 가능`;
 }
+// 에디터: 로스터 상태가 IL일 때만 명단 종류 · 부상 일수 · 부상명 입력칸 표시
+function onAdvSquadChange() {
+  const box = byId("pAdvIlBox");
+  if (box) box.style.display = getVal("pAdvSquad") === "IL" ? "" : "none";
+}
+// 에디터 저장: IL 명단 종류(10/60) · 회복까지 일수 · 부상명 반영
+function applyAdvIlEdit(p, wasIl, prevLevel) {
+  const il = Number(getVal("pAdvIlType", "10")) === 60 ? 60 : 10;
+  const d = Math.max(0, Math.min(400, parseInt(getVal("pAdvInjDays"), 10) || 0));
+  const nm = String(getVal("pAdvInjName", "") || "").trim().slice(0, 30);
+  if (!p.injury) p.injury = { name: nm || "부상", part: "", daysLeft: d, total: d, rec: d > 30 ? 60 : 10, il: 0, ilLeft: 0, severe: d > 30 };
+  const inj = p.injury;
+  const prevIl = wasIl ? injuryIl(inj, p) : 0;
+  if (nm) inj.name = nm;
+  inj.daysLeft = d;
+  inj.total = Math.max(inj.total || 0, d);
+  inj.rec = d > 30 ? 60 : 10;
+  inj.severe = d > 30;
+  inj.il = il;
+  if (!wasIl || prevIl !== il) { inj.ilLeft = IL_MIN_DAYS[il]; if (!wasIl) inj.ilFrom = prevLevel === "1군" ? "1군" : "2군"; }
+  else inj.ilLeft = Math.min(inj.ilLeft || 0, IL_MIN_DAYS[il]);
+}
 // 유저: 부상 선수를 10일/60일 부상자 명단에 직접 등록
 function registerInjuredList(teamId, playerId, days) {
   const team = getTeamById(Number(teamId));
@@ -6833,6 +6855,10 @@ function renderPlayerDetailPage() {
     setVal("pAdvNumber", p.number);
     setVal("pAdvPos", normalizePos(p.pos));
     setVal("pAdvSquad", p.level === "1군" ? "1군" : p.level === "IL" ? "IL" : p.level === "군보류" ? "군보류" : "2군");
+    setVal("pAdvIlType", String(p.injury ? (injuryIl(p.injury, p) || injuryRec(p.injury)) : 10));
+    setVal("pAdvInjDays", p.injury ? Math.max(0, p.injury.daysLeft || 0) : 10);
+    setVal("pAdvInjName", p.injury ? injuryName(p.injury) : "");
+    onAdvSquadChange();
     advSalarySet("p", p.salaryWon, isForeignPlayer(p));
     advContractSet(p);
     setVal("pAdvMilitary", p.military === "군필" || isMilExempt(p.military) ? "군필" : (p.military || "미필"));
@@ -6955,8 +6981,10 @@ function savePlayerAdvancedEditor() {
   p.number = reqNum;
   p.pos = nextPos;
   if (!isPitcherPos(p.pos)) p.role = "";
+  const wasIl = p.level === "IL", prevLevel = p.level;
   p.level = targetLevel;
   p.squad = targetLevel === "1군" ? "FIRST" : "SECOND";
+  if (targetLevel === "IL") applyAdvIlEdit(p, wasIl, prevLevel);
   p.salaryWon = roundSalaryFor(p, advSalaryWon("p"));
   advContractApply(p);
 
