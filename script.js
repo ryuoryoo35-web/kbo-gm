@@ -1385,23 +1385,25 @@ function generatePlayer(pos, usedNames, idx, team = null) {
   return player;
 }
 
-function getPlayerGrowthMultiplier(player, team = null) {
+function getPlayerGrowthMultiplier(player, team = null, out = null) {
   migratePlayerRosterFields(player);
   const age = clampInt(player.age, 18, 46, 25);
   let mult = 1.0;
+  const add = (label, d) => { mult += d; if (out && Math.abs(d) >= 0.005) out.push([label, d]); };
 
   if (player.military === "복무중") {
     if (player.militaryBranch === "상무") {
-      mult += 0.20;
+      add("상무 복무", 0.20);
     } else {
+      if (out) out.push(["현역 복무 (성장 멈춤)", -1]);
       return 0;
     }
   } else {
     if (age <= 23 && player.level === "2군" && (player.recent2ndGames7d || 0) >= 3) {
-      mult += 0.20;
+      add("2군 꾸준한 출전 (23세 이하)", 0.20);
     }
     if (player.level === "1군" && (player.recent1stGames7d || 0) < 1) {
-      mult -= 0.20;
+      add("1군 출전 없음", -0.20);
     }
   }
 
@@ -1411,42 +1413,42 @@ function getPlayerGrowthMultiplier(player, team = null) {
       (player.college && s.college && player.college === s.college)
     );
     if (sameSchoolCoach) {
-      mult += 0.05;
+      add("같은 학교 출신 코치", 0.05);
     }
     // 코치 지도 능력: 타자는 타격코치, 투수는 투수코치, 24세 이하는 감독의 신인 관리 (±0.12 / ±0.06)
     const ck = isPitcherPos(player.pos) ? "pitch" : "hit";
     const coach = staffForRole(team, isPitcherPos(player.pos) ? "투수코치" : "타격코치", ck);
-    if (coach) mult += (ensureCoachRatings(coach.s)[ck] - 50) * 0.004 * coach.eff;
+    if (coach) add(`${coach.s.role} ${coach.s.name}`, (ensureCoachRatings(coach.s)[ck] - 50) * 0.004 * coach.eff);
     // 보조 코치(35%) · 불펜코치(구원투수, 35%)
     const asst = staffForRole(team, isPitcherPos(player.pos) ? "투수 보조 코치" : "타격 보조 코치", ck);
-    if (asst) mult += (ensureCoachRatings(asst.s)[ck] - 50) * 0.004 * 0.35 * asst.eff;
+    if (asst) add(`${asst.s.role} ${asst.s.name}`, (ensureCoachRatings(asst.s)[ck] - 50) * 0.004 * 0.35 * asst.eff);
     // 야수 총괄 코치: 야수 전체 (타격·수비 평균, 35%)
     if (!isPitcherPos(player.pos)) {
       const fc = staffForRole(team, "야수 총괄 코치", "hit");
-      if (fc) { const rr = ensureCoachRatings(fc.s); mult += ((rr.hit + rr.field) / 2 - 50) * 0.004 * 0.35 * fc.eff; }
+      if (fc) { const rr = ensureCoachRatings(fc.s); add(`${fc.s.role} ${fc.s.name}`, ((rr.hit + rr.field) / 2 - 50) * 0.004 * 0.35 * fc.eff); }
     }
     // 수비코치(야수 수비 35%) · 배터리코치(포수·투수 25%)
     if (!isPitcherPos(player.pos)) {
       const dc = staffForRole(team, ["수비코치", "외야 수비코치"], "field");
-      if (dc) mult += (ensureCoachRatings(dc.s).field - 50) * 0.004 * 0.35 * dc.eff;
+      if (dc) add(`${dc.s.role} ${dc.s.name}`, (ensureCoachRatings(dc.s).field - 50) * 0.004 * 0.35 * dc.eff);
     }
     if (player.pos === "C" || isPitcherPos(player.pos)) {
       const bc = staffForRole(team, "배터리코치", player.pos === "C" ? "field" : "pitch");
-      if (bc) mult += (ensureCoachRatings(bc.s)[player.pos === "C" ? "field" : "pitch"] - 50) * 0.004 * 0.25 * bc.eff;
+      if (bc) add(`${bc.s.role} ${bc.s.name}`, (ensureCoachRatings(bc.s)[player.pos === "C" ? "field" : "pitch"] - 50) * 0.004 * 0.25 * bc.eff);
     }
     // QC코치: 전 선수 기술 점검 (지도 능력 평균, 25%)
     const qc = staffForRole(team, "QC코치", null);
-    if (qc) { const rq = ensureCoachRatings(qc.s); mult += ((rq.hit + rq.pitch + rq.field) / 3 - 50) * 0.004 * 0.25 * qc.eff; }
+    if (qc) { const rq = ensureCoachRatings(qc.s); add(`${qc.s.role} ${qc.s.name}`, ((rq.hit + rq.pitch + rq.field) / 3 - 50) * 0.004 * 0.25 * qc.eff); }
     if (isPitcherPos(player.pos) && player.pos !== "SP") {
       const pen = staffForRole(team, "불펜코치", "pitch");
-      if (pen) mult += (ensureCoachRatings(pen.s).pitch - 50) * 0.004 * 0.35 * pen.eff;
+      if (pen) add(`${pen.s.role} ${pen.s.name}`, (ensureCoachRatings(pen.s).pitch - 50) * 0.004 * 0.35 * pen.eff);
     }
     // 2군 인스트럭터: 25세 이하 2군 선수
     const st2 = typeof getSecondTeamForFirstTeam === "function" ? getSecondTeamForFirstTeam(team) : null;
     const ins = st2 && (st2.staffList || []).find(x => x.role === INSTRUCTOR_ROLE);
-    if (ins && age <= 25 && player.level !== "1군") mult += (Math.max(ensureCoachRatings(ins).rookies, ins.ratings[ck]) - 50) * 0.003;
+    if (ins && age <= 25 && player.level !== "1군") add(`2군 ${ins.role} ${ins.name}`, (Math.max(ensureCoachRatings(ins).rookies, ins.ratings[ck]) - 50) * 0.003);
     const mgr = team.staffList.find(s => s.role === "감독");
-    if (mgr && age <= 24) mult += (ensureCoachRatings(mgr).rookies - 50) * 0.002;
+    if (mgr && age <= 24) add(`감독 ${mgr.name} (신인 관리)`, (ensureCoachRatings(mgr).rookies - 50) * 0.002);
   }
 
   return Math.round(mult * 100) / 100;
@@ -2048,20 +2050,61 @@ function franchisePlayerOf(team) {
   if (set && franchiseEligible(set, team) && !isCapExemptPlayer(set)) return set;
   if (team.isUser && team.franchisePlayerId === "NONE") return null;
   return roster.filter(p => !isCapExemptPlayer(p) && franchiseEligible(p, team))
-    .sort((a, b) => (b.salaryWon || 0) - (a.salaryWon || 0))[0] || null; // 자동: 연봉 최고 대상자
+    .sort((a, b) => capAmountWon(b) - capAmountWon(a))[0] || null; // 자동: 캡 반영 금액 최고 대상자
+}
+function franchiseIdCached(team) {
+  if (!team || !team.roster || (state.seasonYear || 0) < FRANCHISE_RULE_YEAR) return null;
+  const k = `${state.seasonYear}|${calDay()}|${team.franchisePlayerId}|${team.roster.length}`;
+  if (team._frKey !== k) { const fr = franchisePlayerOf(team); team._frKey = k; team._frId = fr ? fr.id : null; }
+  return team._frId;
+}
+function franchiseMarkHtml(p, team) {
+  const id = franchiseIdCached(team);
+  return id != null && p && p.id === id ? ` <span class="fr-mark" title="프랜차이즈 선수" aria-label="프랜차이즈 선수">★</span>` : "";
 }
 function setFranchisePlayer(id) {
   const team = getUserTeam();
   if (!team) return;
   team.franchisePlayerId = id || null;
+  team._frKey = null;
   saveNow();
   renderAll();
+}
+// 실제 규정: 상한 2026~2028 매년 5% 상승, 하한은 2027년 도입 후 매년 5% 상승
+const CAP_BASE_YEAR = 2026, CAP_UPPER_BASE = 14397230000, CAP_LOWER_START = 2027, CAP_LOWER_BASE = 6065380000, CAP_RISE_LAST = 2028;
+function scheduledCapUpper(y) { return Math.round(CAP_UPPER_BASE * Math.pow(1.05, Math.max(0, Math.min(y, CAP_RISE_LAST) - CAP_BASE_YEAR)) / 10000) * 10000; }
+function scheduledCapLower(y) { return Math.round(CAP_LOWER_BASE * Math.pow(1.05, Math.max(0, Math.min(y, CAP_RISE_LAST) - CAP_LOWER_START)) / 10000) * 10000; }
+function capLowerActive(y) { return (y ?? (state ? state.seasonYear : 2026)) >= CAP_LOWER_START; }
+function effCapLower(rules, y) { return capLowerActive(y) ? rules.capLowerWon : 0; }
+// 새 시즌: 기본값을 쓰는 중이면 그 해 규정 금액으로 (직접 바꾼 값은 그대로)
+function applyCapScheduleForYear(prev, next) {
+  const r = state.rules;
+  if (!r) return;
+  if (r.capUpperWon === scheduledCapUpper(prev)) r.capUpperWon = scheduledCapUpper(next);
+  if (r.capLowerWon === scheduledCapLower(prev)) r.capLowerWon = scheduledCapLower(next);
+}
+// 캡 반영 금액 = 연봉 + 계약금(계약 연수로 나눈 연평균) + 이번 시즌 달성한 옵션
+function capBonusPerYearWon(p) {
+  const c = p.contract || {};
+  if (!c.bonus) return 0;
+  const done = c.elapsed != null ? c.elapsed : Math.max(0, (state.seasonYear || 2026) - (c.signedYear || state.seasonYear || 2026));
+  return Math.round(c.bonus / Math.max(1, (c.years || 1) + done));
+}
+function capOptionWon(p) {
+  const c = p.contract || {}, st = p.stats || {};
+  let v = 0;
+  if (c.incentiveWon && contractConditionMet(p, st)) v += c.incentiveWon;
+  (c.incentives || []).forEach(x => { if (incentiveMet(x, p, st, state.seasonYear)) v += x.amountWon || 0; });
+  return v;
+}
+function capAmountWon(p) {
+  return Math.max(MIN_SALARY_WON, parseInt(p.salaryWon, 10) || MIN_SALARY_WON) + capBonusPerYearWon(p) + capOptionWon(p);
 }
 function getCapPayrollWon(team) {
   const fr = franchisePlayerOf(team);
   return (team.roster || [])
     .filter(p => !isCapExemptPlayer(p))
-    .map(p => { const v = Math.max(MIN_SALARY_WON, parseInt(p.salaryWon, 10) || MIN_SALARY_WON); return p === fr ? Math.round(v / 2) : v; })
+    .map(p => { const v = capAmountWon(p); return p === fr ? Math.round(v / 2) : v; })
     .sort((a, b) => b - a)
     .slice(0, CAP_TOP_N)
     .reduce((a, v) => a + v, 0);
@@ -2071,7 +2114,7 @@ function getSalaryCapViolationWon(team) {
   const payrollWon = getCapPayrollWon(team);
   const rules = ensureRulesShape(state.rules);
   if (payrollWon > rules.capUpperWon) return { type: "UPPER", amountWon: payrollWon - rules.capUpperWon, payrollWon };
-  if (payrollWon < rules.capLowerWon) return { type: "LOWER", amountWon: rules.capLowerWon - payrollWon, payrollWon };
+  if (capLowerActive() && payrollWon < rules.capLowerWon) return { type: "LOWER", amountWon: rules.capLowerWon - payrollWon, payrollWon };
   return { type: "NONE", amountWon: 0, payrollWon };
 }
 
@@ -2767,6 +2810,7 @@ function advanceNextSeasonYear() {
     t.incentivePaidWon = 0;
     t.roster.forEach(p => { t.incentivePaidWon += processContractOptionsAtSeasonEnd(t, p, expiringFaIds); });
   });
+  try { applyCapScheduleForYear(prevYear, state.seasonYear); announceFranchisePlayers(); } catch (e) { console.warn(e); }
   state.teams.forEach(t => {
     ensureTeamCapFields(t);
     const appliedCut = t.nextSeasonBudgetPenaltyWon || 0; // 샐러리캡 제재금: 이번 시즌 예산에서 한 번만 빠짐
@@ -4053,7 +4097,7 @@ function renderFront() {
         if (i < yrs + opt) return `<span class="sub-info">${salaryText(p)}(옵션)</span>`;
         return "";
       });
-      return `<tr><td class="ta-left"><span class="clickable-name" onclick="openPlayerDetailPage(${team.id}, ${team.roster.indexOf(p)}, 'front')">${esc(p.name)}</span></td><td>${posKorean(p)}</td><td>${p.age}</td>${cells.map(c => `<td>${c}</td>`).join("")}</tr>`;
+      return `<tr><td class="ta-left"><span class="clickable-name" onclick="openPlayerDetailPage(${team.id}, ${team.roster.indexOf(p)}, 'front')">${esc(p.name)}</span>${franchiseMarkHtml(p, team)}</td><td>${posKorean(p)}</td><td>${p.age}</td>${cells.map(c => `<td>${c}</td>`).join("")}</tr>`;
     }).join("");
     setHtml("frontSalaryBox", `<div class="table-wrap stats-wide"><table><thead><tr><th>이름</th><th>포지션</th><th>나이</th>${years.map(y => `<th>${y}</th>`).join("")}</tr></thead><tbody>${body}
       <tr class="fin-total"><td class="ta-left"><b>합계 (보장)</b></td><td></td><td></td>${totals.map(t => `<td><b>${t ? formatWon(t) : "-"}</b></td>`).join("")}</tr></tbody></table></div>`);
@@ -4081,9 +4125,9 @@ function renderBoardSection(team) {
   const s = getSalaryCapSanctionState(team);
   const pct = formatPct(team.w, team.l);
 
-  const under = s.payrollWon < rules.capLowerWon;
+  const under = capLowerActive() && s.payrollWon < rules.capLowerWon;
   const lj = team.lastCapJudgement;
-  let capBannerHtml = `<div class="cap-ok">샐러리캡 준수 (하한 ${formatWon(rules.capLowerWon)} ~ 상한 ${formatWon(rules.capUpperWon)})${lj && lj.fineWon ? ` · ${lj.year} 판정 제재금 ${formatWon(lj.fineWon)} 납부` : ""}</div>`;
+  let capBannerHtml = `<div class="cap-ok">샐러리캡 준수 (${capLowerActive() ? `하한 ${formatWon(rules.capLowerWon)} ~ ` : ""}상한 ${formatWon(rules.capUpperWon)}${capLowerActive() ? "" : ` · 하한은 ${CAP_LOWER_START}년 도입`})${lj && lj.fineWon ? ` · ${lj.year} 판정 제재금 ${formatWon(lj.fineWon)} 납부` : ""}</div>`;
   if (s.isOverCap) capBannerHtml = `<div class="cap-alert">상한 ${formatWon(s.overWon)} 초과 · 시즌 종료 판정 때도 넘으면 ${(team.capConsecutiveViolations || 0) + 1}회차 제재금 ${s.effectivePenaltyPct}% = ${formatWon(s.projectedNextBudgetCutWon)} (야구발전기금)</div>`;
   else if (under) { const amt = rules.capLowerWon - s.payrollWon, r = capFineRatePct((team.capLowerStreak || 0) + 1); capBannerHtml = `<div class="cap-alert">하한 ${formatWon(amt)} 미달 · 시즌 종료 판정 때도 모자라면 제재금 ${r}% = ${formatWon(Math.round(amt * r / 100))} (유소년 발전기금)</div>`; }
 
@@ -4366,7 +4410,7 @@ function renderRoster() {
       <tr>
         <td>#${p.number}</td>
         <td>
-          <span class="clickable-name" onclick="openPlayerDetailPage(${team.id}, ${idx}, 'roster')">${esc(p.name)}</span> <span class="sub-info">/ ${handText(p)}</span>
+          <span class="clickable-name" onclick="openPlayerDetailPage(${team.id}, ${idx}, 'roster')">${esc(p.name)}</span>${franchiseMarkHtml(p, team)} <span class="sub-info">/ ${handText(p)}</span>
           <div class="sub-info">${p.age}세 · <span class="stars">${starGlyphs(ovr.currentStars)}</span></div>
         </td>
         <td><span class="${p.level === "1군" ? "tag-1st" : p.level === "IL" ? "tag-il" : "tag-2nd"}" ${p.injury ? `title="${esc(injuryStatusText(p.injury, p))}"` : ""}>${ilLabel(p)}</span>${p.isDevelopmental ? ` <span class="tag-dev">육성</span>` : ""}${p.injury ? `<div class="sub-info ${isHurt(p) && p.level !== "IL" ? "res-loss" : ""}">${isHurt(p) && p.level !== "IL" ? "🩹 출전 불가 · " : ""}${esc(injuryName(p.injury))}</div>` : ""}</td>
@@ -4531,7 +4575,7 @@ const lvStats = p => (lineupStatLevel === "2군" ? (p.stats2 || createEmptyStats
 function renderBatterLineupTables(firstTeam, batters, slots, batterItems, posItems) {
   const lg = leagueConsts();
   const slotOf = new Map(slots.map((sl, i) => [sl.playerId, { i, pos: sl.pos }]));
-  const nameLink = p => `<span class="clickable-name" onclick="openPlayerDetailPage(${firstTeam.id}, ${firstTeam.roster.indexOf(p)}, 'lineup')">${esc(p.name)}</span>`;
+  const nameLink = p => `<span class="clickable-name" onclick="openPlayerDetailPage(${firstTeam.id}, ${firstTeam.roster.indexOf(p)}, 'lineup')">${esc(p.name)}</span>${franchiseMarkHtml(p, firstTeam)}`;
   const avg = s => s.ab ? rate3(s.h / s.ab) : "-";
   const obp = s => { const pa = s.ab + (s.bb || 0); return pa ? rate3((s.h + (s.bb || 0)) / pa) : "-"; };
   const sorted = [...batters].sort((a, b) => {
@@ -4578,7 +4622,7 @@ function renderPitchingStaff(firstTeam, target, pitchers, rotSize) {
   const rotIdx = id => target.rotation.indexOf(id);
   const sorted = [...pitchers].sort((a, b) => order[roleOf(a)] - order[roleOf(b)] || (roleOf(a) === "SP" ? rotIdx(a.id) - rotIdx(b.id) : (lvStats(b).ipOuts || 0) - (lvStats(a).ipOuts || 0)));
   const lg = leagueConsts();
-  const nameLink = p => `<span class="clickable-name" onclick="openPlayerDetailPage(${firstTeam.id}, ${firstTeam.roster.indexOf(p)}, 'lineup')">${esc(p.name)}</span>`;
+  const nameLink = p => `<span class="clickable-name" onclick="openPlayerDetailPage(${firstTeam.id}, ${firstTeam.roster.indexOf(p)}, 'lineup')">${esc(p.name)}</span>${franchiseMarkHtml(p, firstTeam)}`;
   const head = ["보직", "#", "이름", "투", "경기", "선발", "승", "패", "세", "홀", "이닝", "피안타", "피홈런", "자책", "볼넷", "삼진", "ERA", "WHIP", "HR/9", "BB/9", "K/9", "FIP", "WAR"];
   const rows = sorted.map(p => {
     const s = { ...createEmptyStats(), ...(lvStats(p) || {}) };
@@ -5731,6 +5775,18 @@ function ratingBarHtml(label, raw, opts = {}) {
   const [g, cls] = v >= 65 ? ["최상", "r-elite"] : v >= 55 ? ["우수", "r-good"] : v >= 45 ? ["좋음", "r-avg"] : v >= 35 ? ["보통", "r-low"] : ["미흡", "r-bad"];
   return `<div class="rbar rbar-cg"><div class="rbar-label">${label}</div><div class="rbar-track"><div class="rbar-fill ${cls}" style="width:${pct}%"><span>${v}</span></div></div><div class="cg ${cls}">${g}</div></div>`;
 }
+// 선수 상세: 지금 성장 속도를 올리고 내리는 요인 (코치·출전·병역)
+function growthFactorsHtml(p, team) {
+  const out = [];
+  const mult = getPlayerGrowthMultiplier(p, team, out);
+  const pct = d => `${d >= 0 ? "+" : ""}${Math.round(d * 100)}%`;
+  const rows = out.filter(([, d]) => d !== -1).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
+    .map(([l, d]) => `<tr><th>${esc(l)}</th><td class="${d >= 0 ? "money-pos" : "res-loss"}">${pct(d)}</td></tr>`).join("");
+  const stop = out.some(([, d]) => d === -1);
+  return `<div class="sub-info mb-6">성장 속도 <b class="${mult >= 1 ? "money-pos" : "res-loss"}">${stop ? "멈춤 (현역 복무)" : `×${mult.toFixed(2)}`}</b> <span class="sub-info">(기본 ×1.00)</span></div>
+    ${rows ? `<table class="pd-kv"><tbody>${rows}</tbody></table>` : `<div class="sub-info">${stop ? "복무를 마치면 다시 성장해요." : "성장에 영향을 주는 요인이 없어요."}</div>`}
+    <div class="sub-info mt-6">코치는 능력치가 50보다 높으면 올리고 낮으면 내려요. 선호 보직에서 일하면 효과 +20%.</div>`;
+}
 function pdPanel(title, body, extraCls = "") { return `<div class="pd-panel ${extraCls}"><div class="pd-panel-title">${title}</div>${body}</div>`; }
 function pdKv(rows) { return `<table class="pd-kv">${rows.filter(Boolean).map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join("")}</table>`; }
 function gameLogHtml(p, pitcher) {
@@ -5772,7 +5828,7 @@ function renderPlayerProfileHtml(p, team) {
   const mood = p.unhappy ? `<span class="res-loss">😠 불만 (트레이드 요청)</span>` : loyalty >= 70 ? "😊 좋음" : loyalty >= 40 ? "🙂 보통" : "😐 서먹함";
   const header = `
     <div class="pd-hero">
-      <div class="pd-hero-name"><span class="pd-num">#${p.number}</span> ${esc(p.name)}${p.nickname ? ` <span class="pd-nick">"${esc(p.nickname)}"</span>` : ""}</div>
+      <div class="pd-hero-name"><span class="pd-num">#${p.number}</span> ${esc(p.name)}${team && team.id !== -1 ? franchiseMarkHtml(p, team) : ""}${p.nickname ? ` <span class="pd-nick">"${esc(p.nickname)}"</span>` : ""}</div>
       <div class="pd-hero-sub">${posKorean(p)} | ${esc(team.name)} | ${handText(p)} | ${p.age}세 | ${p.heightCm || "-"}cm · ${p.weightKg || "-"}kg | 연봉 ${salaryText(p)}</div>
       ${team.id !== -1 ? `<div class="mt-6">${team.isUser ? `<button class="btn-xs btn-danger-xs" onclick="releaseUserPlayer('${p.id}', true)">✂️ 방출</button> ` : ""}${team.isUser && p.isDevelopmental ? `<button class="btn-xs" onclick="convertDevelopmental(${team.id}, '${p.id}')">정식 선수 전환</button> ` : ""}<button class="btn-xs" onclick="toggleCompare('${p.id}')">${compareIds.includes(p.id) ? "✓ 비교 목록에 있음" : "+ 선수 비교에 추가"}</button>${compareIds.length ? ` <button class="btn-xs" onclick="openCompare()">비교 보기 (${compareIds.length})</button>` : ""}</div>` : ""}
     </div>
@@ -5826,6 +5882,7 @@ function renderPlayerProfileHtml(p, team) {
       ${pdPanel("수비", def)}
       ${pitcher ? "" : pdPanel("포지션별 수비", posR)}
       ${pdPanel("평가", other + ratingBarHtml("내구성", p.durability || 50))}
+      ${team && team.id !== -1 ? pdPanel("성장 요인", growthFactorsHtml(p, team)) : ""}
     </div>`;
   } else if (pdTab === "CONTRACT") {
     body = contractTabHtml(p, team, personal, status);
@@ -7308,6 +7365,36 @@ function processWaiversDaily() {
   state.waivers = keep;
 }
 
+// 프랜차이즈 선수 지정 소식 (새 시즌 시작 · 바뀌었을 때만)
+function announceFranchisePlayers() {
+  if ((state.seasonYear || 0) < FRANCHISE_RULE_YEAR) return;
+  state.teams.forEach(t => {
+    const fr = franchisePlayerOf(t);
+    const id = fr ? fr.id : null;
+    if (id !== (t.lastFranchiseId ?? null) && fr) pushLeagueNews("계약", { 팀: t.name, 선수: `${fr.name}(${fr.pos}) 프랜차이즈 선수 지정 · 캡 50% 감면`, 금액: formatWon(capAmountWon(fr)), 출신지역: "", 출신고: "", 출신대: "" });
+    t.lastFranchiseId = id;
+  });
+}
+// AI 구단 하한 맞추기: 시즌 후반(100경기~)에도 모자라면 주축 국내 선수 연봉 보전. 수전노 구단은 버팀(제재금 감수)
+function aiMeetCapFloor(t) {
+  if (!capLowerActive() || t.isUser) return;
+  const rules = ensureRulesShape(state.rules);
+  const gap = rules.capLowerWon - getCapPayrollWon(t);
+  if (gap <= 0 || (t.owner && t.owner.spend === "TIGHT")) return;
+  if ((t.w || 0) + (t.l || 0) < 100) return;
+  const tops = t.roster.filter(p => !isCapExemptPlayer(p)).sort((a, b) => getPlayerOvrMetrics(b).rawCurrentOvr - getPlayerOvrMetrics(a).rawCurrentOvr).slice(0, 10);
+  if (!tops.length) return;
+  let paid = 0;
+  for (let k = 0; k < 4; k++) { // 프랜차이즈 50% 감면 등으로 덜 오를 수 있어 모자라면 한 번 더
+    const g = rules.capLowerWon - getCapPayrollWon(t);
+    if (g <= 0) break;
+    const per = Math.ceil(g * 1.03 / tops.length / 1000000) * 1000000;
+    tops.forEach(p => { p.salaryWon = (p.salaryWon || 0) + per; if (p.contract) p.contract.salary = p.salaryWon; });
+    paid += per * tops.length;
+  }
+  pushLeagueNews("계약", { 팀: t.name, 선수: `샐러리캡 하한 맞추기 · 주축 ${tops.length}명 연봉 인상`, 금액: formatWon(paid), 출신지역: "", 출신고: "", 출신대: "" });
+}
+
 // 주 1회: AI 구단의 방출·자유계약 영입
 function aiWeeklyRosterMoves() {
   updateAiDirections();
@@ -7321,9 +7408,10 @@ function aiWeeklyRosterMoves() {
       if (cut) releasePlayerToWaivers(t, cut);
     }
     const fDir = effectiveDirection(t);
-    if (Math.random() < (fDir === "WIN_NOW" ? 0.13 : fDir === "REBUILD" ? 0.04 : 0.08) && (state.freeAgentPool || []).length) {
+    const underFloor = capLowerActive() && getCapPayrollWon(t) < ensureRulesShape(state.rules).capLowerWon;
+    if (Math.random() < (underFloor ? 0.25 : fDir === "WIN_NOW" ? 0.13 : fDir === "REBUILD" ? 0.04 : 0.08) && (state.freeAgentPool || []).length) {
       const sorted = t.roster.map(x => getPlayerOvrMetrics(x).rawCurrentOvr).sort((a, b) => b - a);
-      const bar = sorted[27] || 50;
+      const bar = (sorted[27] || 50) - (underFloor ? 6 : 0);
       const idx = state.freeAgentPool.findIndex(f => getPlayerOvrMetrics(f.player).rawCurrentOvr > bar + 2 && canSignPlayer(t, f.player).ok && f.askWon <= Math.max(0, getBudgetRoomWon(t)) + 500000000 && !foreignTeamCapBlock(t, f.askWon, f.player) && !(fDir === "REBUILD" && (f.player.age || 30) >= 31 && !f.player.isForeign));
       if (idx >= 0) {
         const f = state.freeAgentPool.splice(idx, 1)[0];
@@ -7331,6 +7419,7 @@ function aiWeeklyRosterMoves() {
         pushLeagueNews("영입", { 팀: t.name, 선수: `${f.player.name}(${f.player.pos}) 자유계약`, 금액: formatWon(f.askWon), 출신지역: "", 출신고: "", 출신대: "" });
       }
     }
+    aiMeetCapFloor(t);
   });
 }
 
@@ -7402,6 +7491,7 @@ function renderFreeAgentMarket() {
       ${deficitStatusHtml(team) ? `<div class="res-loss">${esc(deficitStatusHtml(team))}</div>` : ""}
     </div>`;
 
+  const wCtx = (state.waivers || []).length ? scoutCtx(team) : null;
   const waivers = (state.waivers || []).map((w, i) => {
     const mine = w.fromTeamId === team.id;
     const claimed = w.claims.includes(team.id);
@@ -7409,7 +7499,7 @@ function renderFreeAgentMarket() {
     const btn = mine ? `<span class="sub-info">내가 방출</span>`
       : pick ? `<div class="ext-act"><button class="btn-sm" onclick="toggleWaiverClaim(${i}, 'FO')">FO로 클레임</button><button class="btn-sm" onclick="toggleWaiverClaim(${i}, 'AQ')">AQ로 클레임</button></div>`
       : `<button class="btn-sm ${claimed ? "is-on" : ""}" onclick="toggleWaiverClaim(${i})">${claimed ? `클레임 취소${w.userCtype ? ` (${w.userCtype})` : ""}` : "클레임"}</button>`;
-    return freeAgentRowHtml(w.player, `원소속 ${esc(getTeamById(w.fromTeamId).name)} · 연봉 ${salaryText(w.player)} 승계 · 남은 ${w.daysLeft}일`, btn, `openFaPlayerPage('WAIVER', ${i})`);
+    return freeAgentRowHtml(w.player, `원소속 ${esc(getTeamById(w.fromTeamId).name)} · 연봉 ${salaryText(w.player)} 승계 · 남은 ${w.daysLeft}일${mine || !wCtx ? "" : scoutTagHtml(team, w.player, wCtx)}`, btn, `openFaPlayerPage('WAIVER', ${i})`);
   }).join("") || `<div class="sub-info">웨이버 공시 중인 선수가 없습니다.</div>`;
 
   const filt = { ALL: () => true, P: p => isPitcherPos(p.pos), B: p => !isPitcherPos(p.pos), F: p => p.isForeign };
@@ -10475,12 +10565,13 @@ function renderTradeMarket() {
   const open = isTradeWindowOpen();
   const teamOpts = `<option value="">상대 구단 선택</option>` + state.teams.filter(t => !t.isUser).map(t => `<option value="${t.id}" ${other && other.id === t.id ? "selected" : ""}>${esc(t.name)} · ${esc(OWNER_GOALS[t.owner.goal] ? OWNER_GOALS[t.owner.goal].label : "")}</option>`).join("");
   const nfsIds = other ? getNfsIds(other) : new Set();
+  const sCtx = other ? scoutCtx(user) : null;
   const row = (p, side, viewer) => {
     const m = getPlayerOvrMetrics(p);
     const on = tradeCtx[side].includes(p.id);
     const nfs = (side === "theirs" && nfsIds.has(p.id)) || (side === "mine" && p.tradeTag === "NFS");
     return `<label class="trade-row ${on ? "is-on" : ""} ${nfs ? "is-nfs" : ""}"><input type="checkbox" ${on ? "checked" : ""} ${nfs ? "disabled" : ""} onchange="toggleTradePick('${side}', '${p.id}')" />
-      <span class="trade-name"><b>${esc(p.name)}</b> ${nfs ? `<span class="fa-tag is-asia">🔒 NFS</span>` : ""}${p.unhappy ? "😠" : ""}${side === "mine" ? `<button class="tag-btn ${p.tradeTag ? "is-" + p.tradeTag : ""}" onclick="cycleTradeTag(${typeof p.id === "string" ? `'${p.id}'` : p.id}, event)">${p.tradeTag === "NFS" ? "🔒 NFS" : p.tradeTag === "OTB" ? "📢 OTB" : "태그"}</button>` : ""}<span class="sub-info"> ${p.pos} · ${p.age}세 · ${p.level}</span></span>
+      <span class="trade-name"><b>${esc(p.name)}</b>${franchiseMarkHtml(p, side === "mine" ? user : other)} ${side === "theirs" && sCtx ? scoutTagHtml(user, p, sCtx) : ""}${nfs ? `<span class="fa-tag is-asia">🔒 NFS</span>` : ""}${p.unhappy ? "😠" : ""}${side === "mine" ? `<button class="tag-btn ${p.tradeTag ? "is-" + p.tradeTag : ""}" onclick="cycleTradeTag(${typeof p.id === "string" ? `'${p.id}'` : p.id}, event)">${p.tradeTag === "NFS" ? "🔒 NFS" : p.tradeTag === "OTB" ? "📢 OTB" : "태그"}</button>` : ""}<span class="sub-info"> ${p.pos} · ${p.age}세 · ${p.level}</span></span>
       <span class="trade-meta">종합 ${m.current2080} · 잠재 ${m.potential2080} · ${salaryText(p)}${p.contract && p.contract.years > 1 ? ` · ${p.contract.years}년` : ""}</span></label>`;
   };
   const sortP = arr => arr.sort((x, y) => getPlayerOvrMetrics(y).current2080 - getPlayerOvrMetrics(x).current2080);
@@ -13893,21 +13984,33 @@ function scoutPrefValue(team, cur, pot, pos, age, needs) {
   return v;
 }
 // 협상 화면 스카우터 한마디: 우리 팀 같은 포지션 주전급보다 얼마나 나은지 + 선호 + 부족도
-function scoutVerdictHtml(team, p) {
+function scoutVerdict(team, p, ctx = null) {
   const sc = team && team.scouter;
-  if (!sc) return "";
+  if (!sc || !p) return null;
   const area = p.isForeign ? "scoutIntl" : "scoutPro";
   const m = getPlayerOvrMetrics(p);
-  const str = scoutPosStrength(team)[p.pos] ?? 45;
-  const needs = scoutPosNeeds(team);
+  const str = ((ctx && ctx.str) || scoutPosStrength(team))[p.pos] ?? 45;
+  const needs = (ctx && ctx.needs) || scoutPosNeeds(team);
   const w = SCOUT_PREFS[scoutPrefOf(team)].w;
   let v = (m.current2080 - str) * w * 1.2 + (m.potential2080 - str) * (1 - w) * 0.7 + (needs[p.pos] || 0) * 0.8;
   if (w <= 0.3 && (p.age || 28) >= 29) v -= ((p.age || 28) - 28) * 1.5;
   v += scoutNoise(team, p.id, area, 6);
-  const [txt, cls] = v >= 4 ? ["이 선수는 필요합니다!", "money-pos"] : v >= -2 ? ["있으면 좋아요", "highlight"] : ["굳이?", "res-loss"];
-  const why = (needs[p.pos] || 0) >= 4 ? `${posKoreanCode(p.pos)} 자리가 약합니다` : m.current2080 > str + 3 ? `지금 ${posKoreanCode(p.pos)} 주전보다 낫습니다` : m.current2080 < str - 3 ? `우리 ${posKoreanCode(p.pos)} 주전보다 아래입니다` : `우리 ${posKoreanCode(p.pos)} 주전과 비슷합니다`;
-  return `<div class="trade-advice"><span class="sub-info">🔎 스카우터 ${esc(sc.name)} <span class="sub-info">(${SCOUT_PREFS[scoutPrefOf(team)].label} · ${area === "scoutIntl" ? "해외" : "프로"} 스카우팅 ${scoutEff(team, area)})</span></span>
-    <div><b class="${cls}">"${txt}"</b> ${esc(why)}.${scoutEff(team, area) < 45 ? " (확신은 없습니다)" : ""}</div></div>`;
+  const [txt, short, cls] = v >= 4 ? ["이 선수는 필요합니다!", "필요!", "money-pos"] : v >= -2 ? ["있으면 좋아요", "있으면 좋아요", "highlight"] : ["굳이?", "굳이?", "res-loss"];
+  const pk = posKoreanCode(p.pos);
+  const why = (needs[p.pos] || 0) >= 4 ? `${pk} 자리가 약합니다` : m.current2080 > str + 3 ? `지금 ${pk} 주전보다 낫습니다` : m.current2080 < str - 3 ? `우리 ${pk} 주전보다 아래입니다` : `우리 ${pk} 주전과 비슷합니다`;
+  return { txt, short, cls, why, area, eff: scoutEff(team, area) };
+}
+function scoutCtx(team) { return team && team.scouter ? { str: scoutPosStrength(team), needs: scoutPosNeeds(team) } : null; }
+function scoutTagHtml(team, p, ctx) {
+  const v = scoutVerdict(team, p, ctx);
+  return v ? ` <span class="scout-tag ${v.cls}" title="스카우터: ${esc(v.why)}">🔎 ${v.short}</span>` : "";
+}
+// 협상 화면 스카우터 한마디: 우리 팀 같은 포지션 주전급보다 얼마나 나은지 + 선호 + 부족도
+function scoutVerdictHtml(team, p) {
+  const v = scoutVerdict(team, p);
+  if (!v) return "";
+  return `<div class="trade-advice"><span class="sub-info">🔎 스카우터 ${esc(team.scouter.name)} <span class="sub-info">(${SCOUT_PREFS[scoutPrefOf(team)].label} · ${v.area === "scoutIntl" ? "해외" : "프로"} 스카우팅 ${v.eff})</span></span>
+    <div><b class="${v.cls}">"${v.txt}"</b> ${esc(v.why)}.${v.eff < 45 ? " (확신은 없습니다)" : ""}</div></div>`;
 }
 function scoutNeedTag(needs, pos) { return (needs[pos] || 0) >= 4 ? ` <span class="scout-need">${posKoreanCode(pos)} 보강</span>` : ""; }
 function posKoreanCode(pos) { return ({ SP: "선발", RP: "불펜", C: "포수", "1B": "1루", "2B": "2루", "3B": "3루", SS: "유격", LF: "좌익", CF: "중견", RF: "우익", DH: "지명타자" })[pos] || pos; }
@@ -14047,7 +14150,7 @@ function payrollBreakdown(team) {
   const fCap = FOREIGN_TEAM_CAP_USD * USD_KRW + reg.reduce((x, p) => x + foreignCapBonusWon(p), 0);
   const asiaMax = FOREIGN_RULES.asiaMaxSalaryWon;
   return {
-    dom: { n: dom.length, total: sum(dom), capPay, upper: rules.capUpperWon, lower: rules.capLowerWon, over: capPay > rules.capUpperWon, under: capPay < rules.capLowerWon },
+    dom: { n: dom.length, total: sum(dom), capPay, upper: rules.capUpperWon, lower: rules.capLowerWon, lowerOn: capLowerActive(), over: capPay > rules.capUpperWon, under: capLowerActive() && capPay < rules.capLowerWon },
     reg: { n: reg.length, total: sum(reg), cap: fCap, over: sum(reg) > fCap },
     asia: { n: asia.length, total: sum(asia), cap: asiaMax, overList: asia.filter(p => sal(p) > asiaMax) }
   };
@@ -14060,7 +14163,7 @@ function capCheckHtml(team) {
   const usdW = w => `${formatUsd(w)}<div class="cap-won">≈ ${formatWon(w)}</div>`;
   return `<div class="section-title mt-10">선수 연봉 내역 · 샐러리캡 점검 <button class="help-q" aria-label="샐러리캡 기준 설명" onclick="openCapHelp()">?</button></div>
     <div><table class="fin-table cap-check-tbl"><thead><tr><th>구분</th><th>연봉 합계</th><th>적용 기준</th><th>판정</th></tr></thead><tbody>
-    ${row(`국내 선수 <span class="sub-info">${b.dom.n}명</span>`, formatWon(b.dom.total), `상위 40명 ${formatWon(b.dom.capPay)}<br>상한 ${formatWon(b.dom.upper)} · 하한 ${formatWon(b.dom.lower)}`,
+    ${row(`국내 선수 <span class="sub-info">${b.dom.n}명</span>`, formatWon(b.dom.total), `상위 40명 ${formatWon(b.dom.capPay)}<br>상한 ${formatWon(b.dom.upper)} · ${b.dom.lowerOn ? `하한 ${formatWon(b.dom.lower)}` : `하한 ${CAP_LOWER_START}년 도입`}`,
       b.dom.over ? bad(`상한 ${formatWon(b.dom.capPay - b.dom.upper)} 초과`) : b.dom.under ? bad(`하한 ${formatWon(b.dom.lower - b.dom.capPay)} 미달`) : ok())}
     ${row(`외국인 선수 <span class="sub-info">${b.reg.n}명</span>`, usdW(b.reg.total), `3명 총액 ${formatUsd(b.reg.cap)}${b.reg.cap > FOREIGN_TEAM_CAP_USD * USD_KRW ? ` <span class="sub-info">(재계약 +${formatUsd(b.reg.cap - FOREIGN_TEAM_CAP_USD * USD_KRW)})</span>` : ""}<div class="cap-won">≈ ${formatWon(b.reg.cap)}</div>`, b.reg.over ? bad(`${formatUsd(b.reg.total - b.reg.cap)} 초과`) : ok())}
     ${row(`아시아쿼터 <span class="sub-info">${b.asia.n}명</span>`, usdW(b.asia.total), `1인 ${formatUsd(b.asia.cap)}<div class="cap-won">≈ ${formatWon(b.asia.cap)}</div>`, b.asia.overList.length ? bad(`${b.asia.overList.map(p => esc(p.name)).join(", ")} 초과`) : ok())}
@@ -14072,18 +14175,19 @@ function franchiseBoxHtml(team) {
   const fr = franchisePlayerOf(team);
   if (!elig.length) return `<div class="sub-info mt-6">프랜차이즈 선수 예외: 우리 팀 ${FRANCHISE_MIN_SEASONS}시즌 이상 뛴 대상 선수가 없어요.</div>`;
   const cur = team.franchisePlayerId === "NONE" ? "NONE" : fr ? fr.id : "";
-  const opts = [["NONE", "지정 안 함"], ...elig.map(p => [p.id, `${p.name} (${p.pos} · ${franchiseSeasons(p, team)}시즌 · ${formatWon(p.salaryWon)})`])];
-  return `<div class="mt-6"><b>프랜차이즈 선수</b> <span class="sub-info">연봉 50%만 캡에 반영 · 1명</span><br>
+  const opts = [["NONE", "지정 안 함"], ...elig.map(p => [p.id, `${p.name} (${p.pos} · ${franchiseSeasons(p, team)}시즌 · ${formatWon(capAmountWon(p))})`])];
+  return `<div class="mt-6"><b>프랜차이즈 선수</b> <span class="sub-info">연봉·계약금·옵션 50%만 캡에 반영 · 1명</span><br>
     <select onchange="setFranchisePlayer(this.value)">${opts.map(([v, l]) => `<option value="${esc(String(v))}"${String(v) === String(cur) ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>
-    ${fr ? `<div class="sub-info">캡 반영 ${formatWon(Math.round(fr.salaryWon / 2))} (감면 ${formatWon(fr.salaryWon - Math.round(fr.salaryWon / 2))})</div>` : ""}</div>`;
+    ${fr ? `<div class="sub-info">캡 반영 ${formatWon(Math.round(capAmountWon(fr) / 2))} (감면 ${formatWon(capAmountWon(fr) - Math.round(capAmountWon(fr) / 2))})</div>` : ""}</div>`;
 }
 function openCapHelp() {
   setText("actionModalTitle", "샐러리캡 적용 기준");
   setHtml("actionModalBody", `<div class="cap-help">
-    <p><b>국내 선수</b><br>KBO 경쟁균형세 기준이에요. 외국인·아시아쿼터·신인·군보류를 뺀 연봉 상위 40명의 합계로 판정해요. 상한을 넘거나 하한에 못 미치면 위반이에요.</p>
+    <p><b>국내 선수</b><br>KBO 경쟁균형세 기준이에요. 외국인·아시아쿼터·신인·군보류를 뺀 상위 40명의 합계로 판정해요. 선수마다 연봉 + 계약금(계약 연수로 나눈 연평균) + 이번 시즌 달성한 옵션을 더해요.</p>
+    <p><b>상한·하한 일정</b><br>상한은 2026년 ${formatWon(scheduledCapUpper(2026))}에서 2028년까지 매년 5%씩 올라요. 하한은 ${CAP_LOWER_START}년에 ${formatWon(scheduledCapLower(CAP_LOWER_START))}으로 도입되고 2028년까지 매년 5%씩 올라요. 하한 미달 제재금은 1회 30%, 2회 50%, 3회 이상 100%예요.</p>
     <p><b>외국인 선수</b><br>3명 연봉 총액 기본 상한은 460만 달러예요 (규정 400만 달러 + 15%). 여기에 재계약 연차 가산이 붙어서, 현재 외국인 선수가 KBO에서 뛴 해마다 10만 달러씩 상한이 늘어나요. (예: 3년 차 선수는 +20만 달러)</p>
     <p><b>아시아쿼터</b><br>1인 20만 달러까지예요.</p>
-    <p><b>프랜차이즈 선수 예외 (${FRANCHISE_RULE_YEAR}시즌부터)</b><br>우리 팀에서 ${FRANCHISE_MIN_SEASONS}시즌 이상 뛴 국내 선수 1명을 지정하면 그 선수 연봉의 50%만 상위 40명 합계에 넣어요. 지정하지 않으면 대상자 중 연봉이 가장 높은 선수가 자동 지정돼요.</p>
+    <p><b>프랜차이즈 선수 예외 (${FRANCHISE_RULE_YEAR}시즌부터)</b><br>우리 팀에서 ${FRANCHISE_MIN_SEASONS}시즌 이상 뛴 국내 선수 1명을 지정하면 그 선수의 연봉·계약금·옵션 50%만 상위 40명 합계에 넣어요. 지정하지 않으면 대상자 중 연봉이 가장 높은 선수가 자동 지정돼요.</p>
     <p class="sub-info">원화 환산은 1달러 = ${USD_KRW.toLocaleString()}원 기준이에요.</p></div>`);
   byId("actionModalBackdrop").style.display = "flex";
 }
@@ -14200,7 +14304,7 @@ function judgeSalaryCapSeasonEnd(t, year) {
     if (t.owner) adjustOwnerTrust(t, -10, "재정");
     pushLeagueNews("샐러리캡 제재", { 팀: t.name, 선수: `상한 초과 ${t.capConsecutiveViolations}회 (야구발전기금 ${rate}%)`, 금액: formatWon(res.fineWon) });
   } else t.capConsecutiveViolations = 0;
-  if (pay < rules.capLowerWon) {
+  if (capLowerActive(year) && pay < rules.capLowerWon) {
     t.capLowerStreak = (t.capLowerStreak || 0) + 1;
     const rate = capFineRatePct(t.capLowerStreak);
     const fine = Math.round((rules.capLowerWon - pay) * rate / 100);
@@ -14228,9 +14332,18 @@ function foreignCapRoomWon(team, player, replaceId = null) {
   return cap - regs.reduce((a, p) => a + (p.salaryWon || 0), 0);
 }
 function ensureCapRuleOnce() {
-  if (!state || !state.rules || state.capRuleV === 2) return;
+  if (!state || !state.rules || state.capRuleV >= 3) return;
+  if ((state.capRuleV || 0) >= 2) { capRuleV3(); return; }
   if (state.rules.capPenaltyPct === 50) state.rules.capPenaltyPct = 30;
   if (state.rules.capLowerWon === 4500000000) state.rules.capLowerWon = DEFAULT_RULES.capLowerWon; // 2026 하한 60억6538만원
   (state.teams || []).forEach(t => { t.draftRound1LastPickPenalty = false; });
   state.capRuleV = 2;
+  capRuleV3();
+}
+// V3: 이미 2027년 이후인 세이브는 그 해 규정 상한·하한으로
+function capRuleV3() {
+  const y = state.seasonYear || 2026;
+  if (state.rules.capUpperWon === CAP_UPPER_BASE) state.rules.capUpperWon = scheduledCapUpper(y);
+  if (state.rules.capLowerWon === CAP_LOWER_BASE) state.rules.capLowerWon = scheduledCapLower(y);
+  state.capRuleV = 3;
 }
