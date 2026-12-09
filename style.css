@@ -1580,3 +1580,10 @@ td.role-cell { word-break: keep-all; min-width: 4.5em; }
 .park-title .section-title { margin-bottom: 0; }
 .park-head .park-kind { width: 72px; flex: 0 0 72px; }
 .trade-name input.fx-name { width: 110px !important; min-width: 110px; height: 32px; padding: 4px 8px; border-radius: 8px; display: inline-block; }
+/* 목록 한 줄 + 오른쪽 고정 폭 버튼 (울산 영입·상무 지원·보류권 제안 등) */
+.act-row { display: grid; grid-template-columns: minmax(0, 1fr) 88px; gap: 8px; align-items: center; padding: 9px 10px; margin-bottom: 6px; border-radius: var(--radius-sm); background: var(--bg-input); border: 1px solid var(--border-color); font-size: 0.85rem; }
+.act-main { min-width: 0; display: grid; gap: 3px; }
+.act-btns { display: flex; flex-direction: column; gap: 6px; }
+.act-btns button { width: 88px; padding: 8px 0; }
+.tag-pick { display: flex; gap: 6px; flex-wrap: wrap; }
+.tag-pick .btn-xs { min-width: 64px; }

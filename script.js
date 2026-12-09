@@ -366,13 +366,14 @@ function getTeamById(teamId) {
 }
 // 자유계약·FA·웨이버 선수 조회: 무소속 임시 구단으로 선수 정보 페이지를 띄움 (에디터 없음)
 function faViewEntry(kind, idx) {
+  if (kind === "ULSAN") { const u = ulsanTeam(); const p = u && u.roster[idx]; return p ? { player: p } : null; }
   return kind === "FA" ? (state.freeAgents || [])[idx] : kind === "WAIVER" ? (state.waivers || [])[idx] : (state.freeAgentPool || [])[idx];
 }
 function openFaPlayerPage(kind, idx) {
   const e = faViewEntry(kind, idx);
   if (!e || !e.player) return;
   const ut = getUserTeam();
-  const label = kind === "FA" ? "FA (무소속)" : kind === "WAIVER" ? `웨이버 공시 (원소속 ${getTeamById(e.fromTeamId).name})` : "자유계약 (무소속)";
+  const label = kind === "ULSAN" ? `${ulsanName()} (독립구단)` : kind === "FA" ? "FA (무소속)" : kind === "WAIVER" ? `웨이버 공시 (원소속 ${getTeamById(e.fromTeamId).name})` : "자유계약 (무소속)";
   detailCtx.faView = { kind, idx, team: { id: -1, name: label, isUser: false, roster: [e.player], staffList: [], retiredNumbers: [], colors: ut.colors } };
   openPlayerDetailPage(-1, 0, "market");
 }
@@ -3852,9 +3853,9 @@ function sangmuPanelHtml() {
   return `<div class="section-title mt-10">상무 지원</div>
     <div class="sub-info mb-6">만 28세 이하 미필 선수가 지원할 수 있어요. 다음 시즌이 시작될 때 결과가 나오고, 합격하면 1월에 입대해 다음 해 6월에 전역해요(약 18개월). 복무 중에는 퓨처스리그 상무 팀에서 뛰며 성장 보너스를 받아요. 실력이 좋을수록 합격 확률이 높아요.</div>
     <div class="sub-info mb-6">상무 퓨처스 ${sm ? `${sm.w}승 ${sm.l}패` : "-"} · 우리 구단 복무 ${serving.length}명${serving.length ? ` (${serving.map(p => `${esc(p.name)} ${p.militaryEndYear || ""}${p.militaryEndMonth ? `.${p.militaryEndMonth}` : ""} 전역`).join(", ")})` : ""}</div>
-    ${cands.length ? cands.map(p => { const m = getPlayerOvrMetrics(p); return `<div class="trade-row"><span class="trade-name"><b>${esc(p.name)}</b> <span class="sub-info">${esc(p.pos)} · ${p.age}세 · ${esc(p.level)}</span></span>
-      <span class="trade-meta">현재 ${m.current2080} · 잠재 ${m.potential2080}</span>
-      <button class="btn-xs ${p.sangmuApply ? "btn-main" : "btn-sub"}" onclick="toggleSangmuApply('${p.id}')">${p.sangmuApply ? "지원함 ✓" : "지원"}</button></div>`; }).join("") : `<div class="sub-info">지원할 수 있는 미필 선수가 없어요.</div>`}`;
+    ${cands.length ? cands.map(p => { const m = getPlayerOvrMetrics(p); return actRowHtml(`<div><b>${esc(p.name)}</b> <span class="sub-info">${esc(p.pos)} · ${p.age}세 · ${esc(p.level)}</span></div>
+      <div class="trade-meta">현재 ${m.current2080} · 잠재 ${m.potential2080}</div>`,
+      `<button class="${p.sangmuApply ? "btn-main" : "btn-sub"}" onclick="toggleSangmuApply('${p.id}')">${p.sangmuApply ? "지원함 ✓" : "지원"}</button>`); }).join("") : `<div class="sub-info">지원할 수 있는 미필 선수가 없어요.</div>`}`;
 }
 function futuresCanPlay(st) {
   const pool = futuresRoster(st);
@@ -3949,8 +3950,9 @@ function signUlsanPlayer(pid) {
   if (!confirm(`${p.name}(${p.pos} · ${p.age}세)을(를) ${ulsanName()}에서 데려올까요?\n\n이적료 ${formatWon(fee)} (예산에서 빠짐)\n올해 남은 울산 이적 인원: ${ulsanMovesLeft()}명\n\n영입 선수는 2군에 등록됩니다.`)) return;
   doUlsanMove(team, p);
   refillUlsanRoster(u);
+  if (detailCtx.faView && detailCtx.faView.kind === "ULSAN") { detailCtx.faView = null; showView("market"); switchMarketSubTab("ULSAN"); }
   saveNow(); renderAll();
-  notify(`${p.name} 영입 완료! 이적료 ${formatWon(fee)}를 냈고 2군에 등록됐어요.`);
+  notify(`${p.name} 영입 완료! 이적료 ${formatWon(fee)}을 냈고 2군에 등록됐어요.`);
 }
 // AI 구단: 매주, 2군 평균보다 확실히 나은 울산 선수가 있으면 가끔 영입
 function aiUlsanWeekly() {
@@ -3991,10 +3993,10 @@ function futuresExtraEditorHtml(x) {
   const roster = [...pool].sort((a, b) => (isPitcherPos(a.pos) - isPitcherPos(b.pos)) || getPlayerOvrMetrics(b).current2080 - getPlayerOvrMetrics(a).current2080).map(p => {
     const m = getPlayerOvrMetrics(p);
     const owner = isU ? null : sangmuOwnerOf(p);
-    return `<div class="trade-row"><span class="trade-name">${isU ? `<input type="text" class="fx-name" maxlength="12" value="${esc(p.name)}" onchange="fxRenamePlayer('${p.id}', this.value)" />` : `<b>${esc(p.name)}</b>`}
-      <span class="sub-info">${esc(p.pos)} · ${p.age}세${p.isForeign ? ` · ${esc(p.nationality)}` : ""}${owner ? ` · ${esc(owner.name)} · ${p.militaryEndYear || ""}${p.militaryEndMonth ? `.${p.militaryEndMonth}` : ""} 전역` : ""}</span></span>
-      <span class="trade-meta">현재 ${m.current2080} · 잠재 ${m.potential2080}</span>
-      ${isU ? `<button class="btn-xs btn-sub" onclick="fxReleaseUlsan('${p.id}')">방출</button>` : ""}</div>`;
+    return actRowHtml(`<div>${isU ? `<input type="text" class="fx-name" maxlength="12" value="${esc(p.name)}" onchange="fxRenamePlayer('${p.id}', this.value)" />` : `<b>${esc(p.name)}</b>`}
+      <span class="sub-info">${esc(p.pos)} · ${p.age}세${p.isForeign ? ` · ${esc(p.nationality)}` : ""}${owner ? ` · ${esc(owner.name)} · ${p.militaryEndYear || ""}${p.militaryEndMonth ? `.${p.militaryEndMonth}` : ""} 전역` : ""}</span></div>
+      <div class="trade-meta">현재 ${m.current2080} · 잠재 ${m.potential2080}</div>`,
+      isU ? `<button class="btn-sub" onclick="fxReleaseUlsan('${p.id}')">방출</button>` : "");
   }).join("");
   return `<div class="section-title">${esc(x.name)} <span class="sub-info">${isU ? "독립구단" : "국군체육부대"} · 퓨처스 ${x.w}승 ${x.l}패</span></div>
     <div class="grid-2">
@@ -4039,6 +4041,13 @@ function fxReleaseUlsan(pid) {
   refillUlsanRoster(u);
   saveToStorage(); renderAll();
 }
+// 트레이드 선수 목록 접힘 상태 (다시 누르기 전까지 유지)
+const tradeListOpen = (() => { try { return JSON.parse(localStorage.getItem("kbo_trade_list_open")) || { mine: true, theirs: true }; } catch (_) { return { mine: true, theirs: true }; } })();
+function setTradeListOpen(k, v) { tradeListOpen[k] = !!v; try { localStorage.setItem("kbo_trade_list_open", JSON.stringify(tradeListOpen)); } catch (_) {} }
+// 목록 한 줄: 왼쪽 정보 + 오른쪽 버튼(폭 고정)
+function actRowHtml(left, right) {
+  return `<div class="act-row"><div class="act-main">${left}</div><div class="act-btns">${right || ""}</div></div>`;
+}
 function ulsanMarketHtml() {
   const team = getUserTeam(), u = ulsanTeam();
   const open = ulsanWindowOpen(), left = ulsanMovesLeft();
@@ -4051,12 +4060,12 @@ function ulsanMarketHtml() {
   const rows = [...u.roster].sort((a, b) => getPlayerOvrMetrics(b).current2080 - getPlayerOvrMetrics(a).current2080).map(p => {
     const m = getPlayerOvrMetrics(p);
     const block = ulsanMoveBlock(team, p);
-    return `<div class="trade-row"><span class="trade-name"><b>${esc(p.name)}</b> <span class="sub-info">${esc(p.pos)} · ${p.age}세${p.isForeign ? ` · ${esc(p.nationality)}` : ""}</span>${scoutTagHtml(team, p, ctx)}</span>
-      <span class="trade-meta">현재 ${m.current2080} · 잠재 ${m.potential2080} · 퓨처스 ${st(p)} · 이적료 ${formatWon(ulsanFeeWon(p))}</span>
-      <button class="btn-xs ${block ? "btn-sub" : "btn-main"}" ${block ? `title="${esc(block)}"` : ""} onclick="signUlsanPlayer('${p.id}')">영입</button></div>`;
+    return actRowHtml(`<div><b class="clickable-name" role="button" tabindex="0" onclick="openFaPlayerPage('ULSAN', ${u.roster.indexOf(p)})">${esc(p.name)}</b> <span class="sub-info">${esc(p.pos)} · ${p.age}세${p.isForeign ? ` · ${esc(p.nationality)}` : ""}</span>${scoutTagHtml(team, p, ctx)}</div>
+      <div class="trade-meta">현재 ${m.current2080} · 잠재 ${m.potential2080} · 퓨처스 ${st(p)} · 이적료 ${formatWon(ulsanFeeWon(p))}</div>`,
+      `<button class="${block ? "btn-sub" : "btn-main"}" ${block ? `title="${esc(block)}"` : ""} onclick="signUlsanPlayer('${p.id}')">영입</button>`);
   }).join("");
   return `<div class="sub-info mb-8">${ulsanName()}는 퓨처스리그에 참가하는 독립구단이에요. 1군 구단은 이적료를 내고 선수를 데려올 수 있어요.<br>
-    영입 기간: 포스트시즌 끝난 다음 날 ~ 7월 31일 · ${open ? "<b class='money-pos'>지금 영입 가능</b>" : "<span class='res-loss'>지금은 영입 기간이 아니에요</span>"} · 올해 남은 이적 인원 <b>${left}/${ULSAN_MOVE_LIMIT}명</b> (리그 전체)</div>
+    선수 이름을 누르면 프로필을 볼 수 있어요.<br>영입 기간: 포스트시즌 끝난 다음 날 ~ 7월 31일 · ${open ? "<b class='money-pos'>지금 영입 가능</b>" : "<span class='res-loss'>지금은 영입 기간이 아니에요</span>"} · 올해 남은 이적 인원 <b>${left}/${ULSAN_MOVE_LIMIT}명</b> (리그 전체)</div>
     <div class="sub-info mb-8">선수단 ${u.roster.length}명 · 외국인 ${u.roster.filter(p => p.isForeign).length}/${ULSAN_FOREIGN_MAX}명 · 퓨처스 ${u.w}승 ${u.l}패</div>${rows}`;
 }
 
@@ -6563,6 +6572,7 @@ function renderPlayerProfileHtml(p, team) {
       ${pdPanel("개인 정보", personal)}
       ${pdPanel("입단·이적 기록", careerLogHtml(p, team.id === -1 ? null : team))}
       ${pdPanel("상태", status)}
+      ${team.isUser ? pdPanel("트레이드 설정", tradeTagPickerHtml(p)) : ""}
       ${pdPanel("부상 이력", injuryLogHtml(p))}
       ${pdPanel("능력치", other + `<div class="pd-bars-scroll">${core}${pitchesHtml ? `<div class="pd-sub-title">구종</div>${pitchesHtml}` : ""}</div>`)}
     </div>
@@ -6611,7 +6621,7 @@ function contractTabHtml(p, team, personal, status) {
   const faLeft = Math.max(0, 145 * 8 - svc);
   const roster = pdKv([
     ["등록", `${p.level}${p.level === "1군" ? "" : ""}`],
-    ["트레이드", tagTxt],
+    ["트레이드", team.isUser ? tradeTagPickerHtml(p, true) : tagTxt],
     ["서비스 타임", serviceTimeText(svc)],
     ["프로 경력", `${proYears}년차 (${p.startYear || "-"} 입단)`],
     ["FA 자격", p.isForeign ? "해당 없음 (외국인)" : faLeft === 0 ? "충족" : `약 ${Math.ceil(faLeft / 145)}시즌 남음 (${faLeft}일)`],
@@ -6645,6 +6655,10 @@ function contractActionInfo(p, team) {
   if (team.id === -1 && detailCtx.faView) {
     const { kind, idx } = detailCtx.faView;
     const e = faViewEntry(kind, idx) || {};
+    if (kind === "ULSAN") {
+      const block = ulsanMoveBlock(getUserTeam(), p);
+      return { text: `${ulsanName()} 소속 · 이적료 ${formatWon(ulsanFeeWon(p))} · 올해 남은 이적 인원 ${ulsanMovesLeft()}/${ULSAN_MOVE_LIMIT}명${block ? ` · ${block}` : ""}`, label: "영입하기", fn: `signUlsanPlayer('${p.id}')` };
+    }
     if (kind === "WAIVER") return { text: `웨이버 공시 중 · 남은 ${e.daysLeft ?? "-"}일. 클레임하면 현재 연봉을 그대로 넘겨받습니다.`, label: (e.claims || []).includes(getUserTeam().id) ? "클레임 취소" : "클레임", fn: `toggleWaiverClaim(${idx});closeDetailPage()` };
     const ask = kind === "FA" ? `희망 ${e.askBonusWon ? `계약금 ${formatEokMan(e.askBonusWon)} + ` : ""}연봉 ${formatEokMan(e.askWon)} × ${e.askYears || 1}년` : `희망 연봉 ${salaryText(p, e.askWon)}`;
     return { text: `${kind === "FA" ? "FA 시장" : "자유계약선수"} · ${ask}`, label: "협상하기", fn: `openNegotiation('${kind}', ${idx})` };
@@ -9408,9 +9422,9 @@ function answerRightsOffer(k, accept) {
 function rightsOffersHtml() {
   const list = state.rightsOffers || [];
   if (!list.length) return "";
-  return `<div class="ext-box mb-8"><div class="section-title">📨 보류권 해제 제안</div>${list.map((o, k) => `<div class="trade-row"><span class="trade-name"><b>${esc(o.name)}</b> <span class="sub-info">${esc(getTeamById(o.teamId).name)} 제안 · D-${Math.max(0, o.expiresDay - calDay())}</span></span>
-    <span class="trade-meta">해제 비용 ${formatWon(o.feeWon)} 받음 · 수락하면 그 구단이 바로 계약해요</span>
-    <div class="ext-act"><button class="btn-xs btn-main" onclick="answerRightsOffer(${k}, true)">수락</button><button class="btn-xs btn-sub" onclick="answerRightsOffer(${k}, false)">거절</button></div></div>`).join("")}</div>`;
+  return `<div class="ext-box mb-8"><div class="section-title">📨 보류권 해제 제안</div>${list.map((o, k) => actRowHtml(`<div><b>${esc(o.name)}</b> <span class="sub-info">${esc(getTeamById(o.teamId).name)} 제안 · D-${Math.max(0, o.expiresDay - calDay())}</span></div>
+    <div class="trade-meta">해제 비용 ${formatWon(o.feeWon)} 받음 · 수락하면 그 구단이 바로 계약해요</div>`,
+    `<button class="btn-main" onclick="answerRightsOffer(${k}, true)">수락</button><button class="btn-sub" onclick="answerRightsOffer(${k}, false)">거절</button>`)).join("")}</div>`;
 }
 function giveUpForeignResign(idx) {
   relinkExtensionRequests();
@@ -11421,6 +11435,20 @@ function aiTradesWeekly() {
    OTB(On the Trading Block, 트레이드 블록): 시장에 내놓음 → 다른 팀이 매주 제의를 보낼 확률↑
    표시 없는 선수도 가끔 제의가 옴. 제의는 7일 뒤 만료, 동시에 최대 5건 */
 const TRADE_OFFER_DAYS = 7;
+// 선수 프로필: 트레이드 태그 직접 지정 (가능 / OTB / NFS)
+function tradeTagPickerHtml(p, compact = false) {
+  const id = typeof p.id === "string" ? `'${p.id}'` : p.id;
+  const b = (tag, label) => `<button class="btn-xs ${(p.tradeTag || "") === tag ? "btn-main" : "btn-sub"}" onclick="setTradeTag(${id}, '${tag}')">${label}</button>`;
+  return `<div class="tag-pick">${b("", "가능")}${b("OTB", "📢 OTB")}${b("NFS", "🔒 NFS")}</div>${compact ? "" : `<div class="sub-info mt-6">OTB(트레이드 블록): 다른 구단 제의가 자주 와요. NFS(판매 불가): 제의가 오지 않고 트레이드에 넣을 수 없어요.</div>`}`;
+}
+function setTradeTag(pid, tag) {
+  const p = getUserTeam().roster.find(x => x.id === pid);
+  if (!p) return;
+  p.tradeTag = tag === "OTB" || tag === "NFS" ? tag : null;
+  if (p.tradeTag === "NFS" && tradeCtx && Array.isArray(tradeCtx.mine)) tradeCtx.mine = tradeCtx.mine.filter(id => id !== pid);
+  saveToStorage();
+  renderPlayerDetailPage();
+}
 function cycleTradeTag(pid, ev) {
   if (ev) { ev.preventDefault(); ev.stopPropagation(); }
   const p = getUserTeam().roster.find(x => x.id === pid);
@@ -11571,8 +11599,8 @@ function renderTradeMarket() {
         <button class="btn-main btn-block mt-6" ${open && left > 0 ? "" : "disabled"} onclick="proposeTrade()">트레이드 제안</button>
         ${counterP ? `<button class="btn-sub btn-block mt-6" onclick="acceptTradeCounter()">역제안 수락: ${esc(counterP.name)} 추가</button>` : ""}
       </div>
-      <details class="trade-list" open><summary>내 선수 (보낼 선수 · 최대 ${TRADE_MAX_EACH}명)</summary>${sortP(tradeablePlayers(user)).map(p => row(p, "mine", other)).join("")}</details>
-      <details class="trade-list" open><summary>${esc(other.name)} 선수 (받을 선수 · 최대 ${TRADE_MAX_EACH}명)</summary>${sortP(tradeablePlayers(other)).map(p => row(p, "theirs", other)).join("")}</details>`;
+      <details class="trade-list"${tradeListOpen.mine ? " open" : ""} ontoggle="setTradeListOpen('mine', this.open)"><summary>내 선수 (보낼 선수 · 최대 ${TRADE_MAX_EACH}명)</summary>${sortP(tradeablePlayers(user)).map(p => row(p, "mine", other)).join("")}</details>
+      <details class="trade-list"${tradeListOpen.theirs ? " open" : ""} ontoggle="setTradeListOpen('theirs', this.open)"><summary>${esc(other.name)} 선수 (받을 선수 · 최대 ${TRADE_MAX_EACH}명)</summary>${sortP(tradeablePlayers(other)).map(p => row(p, "theirs", other)).join("")}</details>`;
   }
   byId("tradeMarketBox").innerHTML = `
     <div class="sub-info mb-8">내 팀 총연봉: <strong>${formatWon(s.payrollWon)}</strong> · ${s.tradeMustReducePayroll ? "<span class='res-loss'>2회 연속 초과 제재: 연봉 감소 트레이드만 가능</span>" : "정상 트레이드 가능"} · ${open ? "트레이드 가능 기간" : "<span class='res-loss'>트레이드 마감 (7월 31일 이후 ~ 시즌 종료)</span>"}</div>
