@@ -3842,7 +3842,8 @@ function makeSangmuFreePlayer(year) {
   const POS = ["SP", "RP", "C", "1B", "2B", "3B", "SS", "LF", "CF", "RF"];
   const pos = POS[rand(0, POS.length - 1)];
   const p = generatePlayer(pos, used, 90 + sm.roster.length, null);
-  setAgeWithBirth(p, rand(21, 27));
+  // 입대할 때 나이가 상무 입대 가능 나이 안에 들도록 (작년 기수면 지금은 한 살 많음)
+  setAgeWithBirth(p, rand(SANGMU_AGE_MIN, SANGMU_AGE_MAX) + Math.max(0, (state.seasonYear || year) - year));
   setPlayerOverallTarget(p, rand(38, 50));
   p.potential = sampleNormal(55, 8, 40, 72);
   p.isForeign = false; p.nationality = "대한민국";
@@ -3865,8 +3866,10 @@ function sangmuEnlist(team, p, year) {
   delete p.sangmuApply;
   addCareerEvent(p, "상무 입대", team, year);
 }
+// 상무 입대 가능 나이 (지원자 · 무소속 생성 선수 공통)
+const SANGMU_AGE_MIN = 20, SANGMU_AGE_MAX = 28;
 function sangmuCandidates(team) {
-  return team.roster.filter(p => !p.isForeign && p.military === "미필" && (p.age || 25) >= 20 && (p.age || 25) <= 28 && p.level !== "군보류");
+  return team.roster.filter(p => !p.isForeign && p.military === "미필" && (p.age || 25) >= SANGMU_AGE_MIN && (p.age || 25) <= SANGMU_AGE_MAX && p.level !== "군보류");
 }
 function sangmuIntake(year) {
   let taken = 0;
