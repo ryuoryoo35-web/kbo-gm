@@ -4117,6 +4117,31 @@ function ulsanMarketHtml() {
     <div class="sub-info mb-8">선수단 ${u.roster.length}명 · 외국인 ${u.roster.filter(p => p.isForeign).length}/${ULSAN_FOREIGN_MAX}명 · 퓨처스 ${u.w}승 ${u.l}패</div>${rows}`;
 }
 
+// 영입/이적 › 상무: 복무 중인 선수 열람 전용 (이적·영입 불가, 이름 누르면 프로필)
+function sangmuMarketHtml() {
+  const user = getUserTeam();
+  const sm = futuresExtraTeams().find(t => t.extra === "SANGMU");
+  const st = p => {
+    const s = p.stats2 || {};
+    if (isPitcherPos(p.pos)) return s.ipOuts ? `${s.g}경기 ${(s.er * 27 / s.ipOuts).toFixed(2)} ${s.w}승${s.l}패${s.sv ? ` ${s.sv}세` : ""}` : "기록 없음";
+    return s.ab ? `${s.g}경기 ${(s.h / s.ab).toFixed(3).replace(/^0/, "")} ${s.hr}홈런` : "기록 없음";
+  };
+  const list = sangmuPlayers().map(p => ({ p, t: sangmuOwnerOf(p) })).filter(x => x.t)
+    .sort((a, b) => getPlayerOvrMetrics(b.p).current2080 - getPlayerOvrMetrics(a.p).current2080);
+  const pit = list.filter(x => isPitcherPos(x.p.pos)).length;
+  const mine = list.filter(x => x.t.id === user.id).length;
+  const rows = list.map(({ p, t }) => {
+    const m = getPlayerOvrMetrics(p);
+    const end = `${p.militaryEndYear || ""}${p.militaryEndMonth ? `.${p.militaryEndMonth}` : ""} 전역`;
+    return actRowHtml(`<div><b class="clickable-name" role="button" tabindex="0" onclick="openPlayerDetailPage(${t.id}, ${t.roster.indexOf(p)}, 'market')">${esc(p.name)}</b> <span class="sub-info">${esc(p.pos)} · ${p.age}세 · ${end}</span></div>
+      <div class="trade-meta">현재 ${m.current2080} · 잠재 ${m.potential2080} · 퓨처스 ${st(p)}</div>`,
+      `<span class="${t.id === user.id ? "fa-tag is-asia" : "sub-info"}">${esc(t.id === user.id ? "우리 선수" : t.name)}</span>`);
+  }).join("");
+  return `<div class="sub-info mb-8">상무 선수는 각 구단 소속 그대로 병역을 이행 중이라 영입·이적할 수 없어요. 선수 이름을 누르면 프로필을 볼 수 있어요.</div>
+    <div class="sub-info mb-8">선수단 ${list.length}명 (투수 ${pit} · 야수 ${list.length - pit}) · 우리 구단 ${mine}명 · 퓨처스 ${sm ? `${sm.w}승 ${sm.l}패` : "-"}</div>
+    ${rows || `<div class="sub-info">복무 중인 선수가 없어요.</div>`}`;
+}
+
 // 퓨처스 개인 기록은 p.stats2 (1군 기록·통산과 분리)
 function ensureStats2(p) { if (!p.stats2) p.stats2 = createEmptyStats(); return p.stats2; }
 function futuresRoster(st) {
@@ -5549,7 +5574,7 @@ const DRAFT_SUBS = ["ROOKIE", "SECOND_DRAFT", "CAMP_MIL", "TRYOUT"];
 function switchMarketSubTab(sub) {
   activeMarketSubTab = sub;
   if (sub === "SALARY" || sub === "ARB_POST") { openSalaryTalksTab(sub === "SALARY" ? "SALTALK" : "ARB"); return; }
-  showSubPanels("marketPanel_", ["FA", "WAIVER", "ULSAN", "TRADE", "COACH"], sub);
+  showSubPanels("marketPanel_", ["FA", "WAIVER", "ULSAN", "SANGMU", "TRADE", "COACH"], sub);
   showSubPanels("draftPanel_", DRAFT_SUBS, sub);
   markSubTab("market", sub);
   if (DRAFT_SUBS.includes(sub)) { activeDraftSubTab = sub; renderDraftTab(); }
@@ -5647,6 +5672,8 @@ function renderMarketTab() {
     renderFreeAgentMarket();
   } else if (activeMarketSubTab === "ULSAN") {
     setHtml("ulsanMarketBox", ulsanMarketHtml());
+  } else if (activeMarketSubTab === "SANGMU") {
+    setHtml("sangmuMarketBox", sangmuMarketHtml());
   } else if (activeMarketSubTab === "TRADE") {
     renderTradeMarket();
   } else if (activeMarketSubTab === "ARB_POST") {

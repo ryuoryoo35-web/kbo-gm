@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=6.4.4" />
+  <link rel="stylesheet" href="style.css?v=6.5.0" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -468,6 +468,7 @@
           <button class="btn-sm" data-subtab="FA" onclick="switchMarketSubTab('FA')">FA 시장</button>
           <button class="btn-sub" data-subtab="WAIVER" onclick="switchMarketSubTab('WAIVER')">자유계약선수</button>
           <button class="btn-sub" data-subtab="ULSAN" onclick="switchMarketSubTab('ULSAN')">울산 웨일즈</button>
+          <button class="btn-sub" data-subtab="SANGMU" onclick="switchMarketSubTab('SANGMU')">상무</button>
           <button class="btn-sub" data-subtab="TRADE" onclick="switchMarketSubTab('TRADE')">트레이드</button>
           <button class="btn-sub" data-subtab="COACH" onclick="switchMarketSubTab('COACH')">코치 고용</button>
           <button class="btn-sub" data-subtab="ROOKIE" onclick="switchMarketSubTab('ROOKIE')">신인 드래프트</button>
@@ -489,6 +490,11 @@
       <div id="marketPanel_WAIVER" class="card" style="display:none;">
         <div class="section-title">자유계약선수 · 웨이버 · 방출</div>
         <div id="waiverMarketBox"></div>
+      </div>
+
+      <div id="marketPanel_SANGMU" class="card" style="display:none;">
+        <div class="section-title">상무 (국군체육부대) 선수단</div>
+        <div id="sangmuMarketBox"></div>
       </div>
 
       <div id="marketPanel_ULSAN" class="card" style="display:none;">
@@ -1252,6 +1258,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=6.4.4" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=6.5.0" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>
