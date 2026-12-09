@@ -5336,9 +5336,10 @@ function pickAvailableNumberForStaffOrPlayer(team, preferredNum, excludeId = nul
   teamNumberHolders(team).forEach(({ o }) => { if (o.id !== excludeId && o.role !== GM_ROLE) blocked.add(parseInt(o.number, 10)); });
   let candidate = clampJerseyNumber(preferredNum, 1);
   if (!blocked.has(candidate)) return candidate;
-  for (let n = 1; n <= 200; n++) {
-    if (!blocked.has(n)) return n;
-  }
+  // 이적·입단 때 원래 번호가 막혀 있으면: 그보다 큰 수 중 가장 가까운 빈 번호 (99까지) → 없으면 아래쪽 가장 가까운 번호 → 100번 이상
+  for (let n = candidate + 1; n <= 99; n++) if (!blocked.has(n)) return n;
+  for (let n = Math.min(candidate, 100) - 1; n >= 1; n--) if (!blocked.has(n)) return n;
+  for (let n = Math.max(100, candidate + 1); n <= 200; n++) if (!blocked.has(n)) return n;
   return candidate;
 }
 function pickStaffNumber(team, preferredNum, excludeId = null) {
