@@ -3,7 +3,15 @@
 const STORAGE_KEY = "ootp_kbo_600_v19";
 const IDB_DB_NAME = "KboGmSimulatorDB";
 const IDB_STORE_NAME = "saves";
-const IDB_RECORD_KEY = "main_save_v1";
+const IDB_RECORD_KEY = "main_save_v1"; // 1번 슬롯 (예전 세이브와 같은 자리)
+// 저장 슬롯 3칸: 1번은 기존 키 그대로, 2·3번은 새 키
+const SAVE_SLOT_COUNT = 3;
+const ACTIVE_SLOT_KEY = "kbo_gm_active_slot";
+let activeSlot = (() => { try { const v = parseInt(localStorage.getItem(ACTIVE_SLOT_KEY), 10); return v >= 1 && v <= SAVE_SLOT_COUNT ? v : 1; } catch (_) { return 1; } })();
+const slotRecordKey = n => n === 1 ? IDB_RECORD_KEY : `save_slot_${n}`;
+const slotMetaKey = n => `slot_meta_${n}`;
+const slotLocalKey = n => n === 1 ? STORAGE_KEY : `${STORAGE_KEY}_s${n}`;
+function setActiveSlot(n) { activeSlot = n; try { localStorage.setItem(ACTIVE_SLOT_KEY, String(n)); } catch (_) {} }
 
 const MIN_SALARY_WON = 33000000;
 const FIRST_SQUAD_LIMIT = 29; // 2026년 1군 등록 29명 · 출장 27명
@@ -215,7 +223,7 @@ const DEFAULT_OFFICE_SLOTS = [
   { id: "MAILBOX", title: "메일함", enabled: true },
   { id: "TEAM_SUMMARY", title: "내 구단 핵심 지표", enabled: true },
   { id: "LEAGUE_TRANSACTIONS", title: "최신 리그 뉴스", enabled: true },
-  { id: "STANDINGS_PREVIEW", title: "1군 순위 TOP 5", enabled: true },
+  { id: "STANDINGS_PREVIEW", title: "리그 순위 TOP 5", enabled: true },
   { id: "ROSTER_HEALTH", title: "1군·2군·IL 엔트리 현황", enabled: true }
 ];
 
@@ -2118,29 +2126,61 @@ function openSaveDb() {
   return saveDbPromise;
 }
 
-async function idbSetSave(jsonStr) {
+async function idbPut(key, val) {
+  const db = await openSaveDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(IDB_STORE_NAME, "readwrite");
+    if (val === undefined) tx.objectStore(IDB_STORE_NAME).delete(key); else tx.objectStore(IDB_STORE_NAME).put(val, key);
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+async function idbGet(key) {
   try {
     const db = await openSaveDb();
     return await new Promise((resolve, reject) => {
+      const req = db.transaction(IDB_STORE_NAME, "readonly").objectStore(IDB_STORE_NAME).get(key);
+      req.onsuccess = () => resolve(req.result ?? null);
+      req.onerror = () => reject(req.error);
+    });
+  } catch (_) { return null; }
+}
+// 슬롯 목록에 보여 줄 요약 (전체 세이브를 열지 않고 표시)
+function currentSlotMeta() {
+  try {
+    const t = getUserTeam();
+    return { team: t.name, c1: t.colors[0], c2: t.colors[1], gm: state.managerName || "", season: state.seasonYear,
+      date: isOffseason() ? `오프시즌 ${offseasonDateLabel(state.offseason.day)}` : formatGameDateLabel(state.seasonYear, state.gamesPlayed),
+      wl: wlText(t), savedAt: Date.now() };
+  } catch (_) { return null; }
+}
+
+async function idbSetSave(jsonStr, slot = activeSlot) {
+  try {
+    const meta = currentSlotMeta();
+    if (meta) idbPut(slotMetaKey(slot), meta).catch(() => {});
+    const db = await openSaveDb();
+    return await new Promise((resolve, reject) => {
       const tx = db.transaction(IDB_STORE_NAME, "readwrite");
-      tx.objectStore(IDB_STORE_NAME).put(jsonStr, IDB_RECORD_KEY);
+      tx.objectStore(IDB_STORE_NAME).put(jsonStr, slotRecordKey(slot));
       tx.oncomplete = () => resolve(true);
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error);
     });
   } catch (e) {
     console.warn("IndexedDB 저장 실패, localStorage로 대체:", e);
-    try { localStorage.setItem(STORAGE_KEY, jsonStr); } catch (_) {}
+    try { localStorage.setItem(slotLocalKey(slot), jsonStr); } catch (_) {}
     return false;
   }
 }
 
-async function idbGetSave() {
+async function idbGetSave(slot = activeSlot) {
   try {
     const db = await openSaveDb();
     return await new Promise((resolve, reject) => {
       const tx = db.transaction(IDB_STORE_NAME, "readonly");
-      const req = tx.objectStore(IDB_STORE_NAME).get(IDB_RECORD_KEY);
+      const req = tx.objectStore(IDB_STORE_NAME).get(slotRecordKey(slot));
       req.onsuccess = () => resolve(req.result || null);
       req.onerror = () => reject(req.error);
     });
@@ -2210,17 +2250,17 @@ function refreshSaveSizeLabel() {
   el.textContent = `현재 세이브 데이터 크기: ${kb} KB (${mb} MB) · IndexedDB 저장`;
 }
 
-async function loadFromStorage() {
+async function loadFromStorage(slot = activeSlot) {
   try {
-    // 1. 기존 localStorage 세이브가 있으면 IndexedDB로 자동 이전
-    const legacyRaw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem("ootp_kbo_600_v18") || localStorage.getItem("ootp_kbo_600_v14");
-    const dbRaw = await idbGetSave();
+    // 1. 기존 localStorage 세이브가 있으면 IndexedDB로 자동 이전 (1번 슬롯만 예전 키 확인)
+    const legacyRaw = localStorage.getItem(slotLocalKey(slot)) || (slot === 1 ? (localStorage.getItem("ootp_kbo_600_v18") || localStorage.getItem("ootp_kbo_600_v14")) : null);
+    const dbRaw = await idbGetSave(slot);
 
     let chosenRaw = dbRaw;
     if (!chosenRaw && legacyRaw) {
       chosenRaw = legacyRaw;
-      await idbSetSave(legacyRaw);
-      try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+      await idbSetSave(legacyRaw, slot);
+      try { localStorage.removeItem(slotLocalKey(slot)); } catch (_) {}
     }
     if (!chosenRaw) return false;
     lastSaveBytes = chosenRaw.length;
@@ -2261,6 +2301,7 @@ function applySaveText(raw) {
       notify("10개 구단 형식의 올바른 게임 데이터가 아닙니다.");
       return false;
     }
+    commitStartTargetSlot();
     state = migrateSaveState(parsed);
     hasSaveData = true;
     saveNow();
@@ -2315,7 +2356,8 @@ function pickSaveFile() {
 function onSaveFileSelected(input) {
   const file = input.files && input.files[0];
   if (!file) return;
-  if (hasSaveData && !confirm(`현재 진행 중인 게임을 '${file.name}' 파일로 덮어씁니다. 계속할까요?`)) return;
+  const tgt = startTargetSlot || activeSlot;
+  if ((startTargetSlot ? slotHasData[tgt] : hasSaveData) && !confirm(`${tgt}번 슬롯의 게임을 '${file.name}' 파일로 덮어씁니다. 계속할까요?`)) return;
   const reader = new FileReader();
   reader.onload = () => applySaveText(String(reader.result || ""));
   reader.onerror = () => notify("파일을 읽지 못했습니다.");
@@ -12216,7 +12258,7 @@ function onRosterFileSelected(input) {
     try {
       const isXlsx = /\.xlsx$/i.test(file.name) || new Uint8Array(reader.result.slice(0, 2))[0] === 0x50;
       const { league, report, skipped } = isXlsx ? await buildLeagueFromRosterXlsx(reader.result) : buildLeagueFromRosterCsv(decodeCsvBuffer(reader.result));
-      showStartScreen();
+      showStartScreen(true);
       openTeamPicker(league);
       notify(`로스터를 불러왔습니다. 맡을 구단을 고르세요.\n\n${report.join("\n")}${skipped.length ? `\n\n알 수 없어 건너뜀: ${skipped.slice(0, 5).join(", ")}${skipped.length > 5 ? ` 외 ${skipped.length - 5}줄` : ""}` : ""}`, "로스터 불러오기");
     } catch (e) {
@@ -12248,19 +12290,98 @@ let pickTeamId = null;
 
 const WEALTH_LABEL = { HIGH: "재정 넉넉", MID: "재정 보통", LOW: "재정 빠듯" };
 
-function showStartScreen() {
-  const box = byId("startContinueBox");
-  if (hasSaveData && state) {
-    const t = getUserTeam();
-    box.innerHTML = `
-      <div class="start-continue" style="--c1:${t.colors[0]};--c2:${t.colors[1]}">
-        <div class="start-continue-name">${esc(t.name)}</div>
-        <div class="sub-info">${state.seasonYear} 시즌 · ${formatGameDateLabel(state.seasonYear, state.gamesPlayed)} · ${wlText(t)}</div>
-      </div>`;
-  } else {
-    box.innerHTML = "";
+/* ---------- 저장 슬롯 3칸 ---------- */
+let startTargetSlot = null;   // 시작 화면에서 고른 슬롯 (새 게임·파일 불러오기가 여기에 저장)
+let slotHasData = {};
+let slotMetas = {};
+// 새 게임/불러오기 확정 직전: 진행 중이던 게임은 원래 슬롯에 저장하고 대상 슬롯으로 전환
+function commitStartTargetSlot() {
+  if (!startTargetSlot || startTargetSlot === activeSlot) { startTargetSlot = null; return; }
+  if (hasSaveData) flushPendingSave();
+  setActiveSlot(startTargetSlot);
+  startTargetSlot = null;
+}
+async function refreshSlotList() {
+  for (let n = 1; n <= SAVE_SLOT_COUNT; n++) {
+    let meta = await idbGet(slotMetaKey(n));
+    let has = !!meta;
+    if (!has) {
+      const raw = await idbGetSave(n);
+      has = !!raw || !!(() => { try { return localStorage.getItem(slotLocalKey(n)); } catch (_) { return null; } })();
+      if (has && n === activeSlot && hasSaveData) { meta = currentSlotMeta(); if (meta) idbPut(slotMetaKey(n), meta).catch(() => {}); }
+    }
+    if (n === activeSlot && hasSaveData) { meta = currentSlotMeta() || meta; has = true; }
+    slotHasData[n] = has;
+    slotMetas[n] = meta;
   }
-  byId("btnStartContinue").style.display = hasSaveData ? "" : "none";
+  renderSlotList();
+}
+function renderSlotList() {
+  const box = byId("startContinueBox");
+  if (!box) return;
+  const sel = startTargetSlot || activeSlot;
+  box.innerHTML = `<div class="slot-list">${Array.from({ length: SAVE_SLOT_COUNT }, (_, i) => i + 1).map(n => {
+    const m = slotMetas[n];
+    const has = slotHasData[n];
+    const style = has && m ? `style="--c1:${m.c1};--c2:${m.c2}"` : "";
+    return `<div class="slot-card ${has ? "start-continue" : "is-empty"} ${n === sel ? "is-sel" : ""}" ${style} onclick="selectStartSlot(${n})">
+      <div class="slot-head"><span class="slot-no">슬롯 ${n}</span>${n === activeSlot && hasSaveData ? `<span class="slot-tag">최근 플레이</span>` : ""}</div>
+      ${has ? `<div class="start-continue-name">${esc(m ? m.team : "저장된 게임")}</div>
+        <div class="sub-info">${m ? `${m.season} 시즌 · ${esc(m.date)} · ${esc(m.wl)}${m.gm ? ` · 단장 ${esc(m.gm)}` : ""}` : "정보를 불러오려면 이어하기를 누르세요"}</div>
+        <div class="slot-btns">
+          <button class="btn-main" onclick="event.stopPropagation();continueSlot(${n})">이어하기</button>
+          <button class="btn-sub" onclick="event.stopPropagation();newGameInSlot(${n})">새 게임</button>
+          <button class="btn-xs btn-danger-xs" onclick="event.stopPropagation();deleteSlot(${n})">삭제</button>
+        </div>`
+      : `<div class="sub-info">빈 슬롯</div>
+        <div class="slot-btns"><button class="btn-main" onclick="event.stopPropagation();newGameInSlot(${n})">새 게임</button></div>`}
+    </div>`;
+  }).join("")}</div>
+  <div class="sub-info slot-hint">아래 파일 불러오기는 선택한 <b>슬롯 ${sel}</b>에 저장됩니다.</div>`;
+}
+function selectStartSlot(n) { startTargetSlot = n; renderSlotList(); }
+async function continueSlot(n) {
+  if (n === activeSlot && hasSaveData) { startTargetSlot = null; continueGame(); return; }
+  if (hasSaveData) await saveNow();
+  const prevSlot = activeSlot;
+  setActiveSlot(n);
+  const ok = await loadFromStorage(n);
+  if (!ok) { setActiveSlot(prevSlot); await loadFromStorage(prevSlot); notify(`${n}번 슬롯을 불러오지 못했습니다.`); refreshSlotList(); return; }
+  hasSaveData = true;
+  startTargetSlot = null;
+  lineupDraftResetAfterLoad();
+  populateAllSelects();
+  continueGame();
+  notify(`${n}번 슬롯 · ${getUserTeam().name} (${state.seasonYear} 시즌)을 불러왔습니다.`);
+}
+function lineupDraftResetAfterLoad() { luDraft = null; }
+function newGameInSlot(n) {
+  if (slotHasData[n] && !confirm(`${n}번 슬롯의 저장된 게임을 지우고 새 게임을 시작합니다. 구단을 고르면 덮어씁니다. 계속할까요?`)) return;
+  startTargetSlot = n;
+  openTeamPicker();
+}
+async function deleteSlot(n) {
+  const m = slotMetas[n];
+  if (!confirm(`${n}번 슬롯${m ? `(${m.team} · ${m.season} 시즌)` : ""}을 삭제합니다. 되돌릴 수 없습니다. 계속할까요?`)) return;
+  try { await idbPut(slotRecordKey(n), undefined); await idbPut(slotMetaKey(n), undefined); } catch (_) {}
+  try { localStorage.removeItem(slotLocalKey(n)); } catch (_) {}
+  if (n === activeSlot) {
+    clearTimeout(saveTimer); saveTimer = null;
+    hasSaveData = false;
+    state = createFreshLeague(2026);
+    populateAllSelects();
+  }
+  if (startTargetSlot === n) startTargetSlot = null;
+  notify(`${n}번 슬롯을 삭제했습니다.`);
+  refreshSlotList();
+}
+
+function showStartScreen(keepTarget = false) {
+  if (hasSaveData && state) flushPendingSave();
+  if (!keepTarget) startTargetSlot = null;
+  renderSlotList();
+  refreshSlotList();
+  byId("btnStartContinue").style.display = "none";
   closeTeamPicker();
   byId("startScreen").style.display = "flex";
   document.body.classList.add("start-open");
@@ -12350,6 +12471,7 @@ function confirmTeamPick() {
     pickPreview.userNationality = pendingProfile.nationality;
     pickPreview.userBirthYear = (pickPreview.seasonYear || 2026) - pendingProfile.age;
   }
+  commitStartTargetSlot();
   state = pickPreview;
   pickPreview = null;
   hasSaveData = true;
