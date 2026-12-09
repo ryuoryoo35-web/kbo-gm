@@ -536,7 +536,7 @@ function advContractSet(p) {
   const c = p.contract || {};
   const u = isForeignPlayer(p) ? 10000 * USD_KRW : 10000;
   const yrs = Math.max(1, Math.min(10, c.years || 1));
-  setVal("pAdvCtKind", c.isFA ? "FA" : yrs > 1 ? "MULTI" : "RESERVE");
+  setVal("pAdvCtKind", c.isFA ? "FA" : (yrs > 1 || c.multi) ? "MULTI" : "RESERVE");
   setVal("pAdvCtYears", String(yrs));
   setVal("pAdvCtBonus", c.bonus ? Math.round(c.bonus / u * 10) / 10 : "");
   setVal("pAdvCtIncentive", c.incentiveWon ? Math.round(c.incentiveWon / u * 10) / 10 : "");
@@ -555,8 +555,9 @@ function advContractApply(p) {
   const kind = getVal("pAdvCtKind") || "RESERVE";
   if (!p.isForeign) {
     c.isFA = kind === "FA";
-    if (kind === "MULTI" && yrs < 2) yrs = 2;
+    c.multi = kind === "MULTI"; // 다년 계약은 잔여 1년(마지막 해)도 가능
     if (kind === "RESERVE") yrs = 1;
+    if (kind === "MULTI" && yrs === 1 && !(c.elapsed > 0)) c.elapsed = 1;
   }
   c.years = yrs;
   c.salary = p.salaryWon;
@@ -2983,7 +2984,7 @@ function advanceNextSeasonYear() {
       }
       p.loyalty = Math.min(100, getLoyalty(p) + 3);
       p.underContract = !!(p.contract && p.contract.years > 1);
-      if (p.contract && p.contract.years > 1) p.contract.years -= 1;
+      if (p.contract && p.contract.years > 1) { p.contract.years -= 1; p.contract.multi = true; } else if (p.contract && p.contract.multi) delete p.contract.multi; // 다년 계약 표시 유지 (마지막 해 = 잔여 1년)
       else if (p.contract && p.contract.isFA) { p.contract.isFA = false; expiringFaIds.add(p.id); }
     });
     t.releasePaidWon = 0;
@@ -6796,7 +6797,7 @@ function contractTabHtml(p, team, personal, status) {
   const c = p.contract || {};
   const yrs = Math.max(1, c.years || 1);
   const endYear = state.seasonYear + yrs - 1;
-  const kind = p.level === "육성" || p.isDevelopmental ? "육성선수 계약" : p.isForeign ? contractTypeLabel(foreignContractType(p)) : c.isFA ? "FA 계약" : yrs > 1 ? "다년 계약" : "1년 계약 (보류선수)";
+  const kind = p.level === "육성" || p.isDevelopmental ? "육성선수 계약" : p.isForeign ? contractTypeLabel(foreignContractType(p)) : c.isFA ? "FA 계약" : yrs > 1 ? "다년 계약" : c.multi ? "다년 계약 (마지막 해)" : "1년 계약 (보류선수)";
   const remain = Array.from({ length: yrs }, (_, i) => [`${state.seasonYear + i} 시즌`, salaryText(p)]);
   if (c.optYears) for (let i = 0; i < c.optYears; i++) remain.push([`${endYear + i + 1} 시즌 <span class="sub-info">(연장 옵션)</span>`, salaryText(p)]);
   const totalLeft = (p.salaryWon || 0) * yrs;
@@ -6875,6 +6876,7 @@ function multiYearCategory(p) {
   const c = p.contract || {};
   if ((c.years || 1) > 1) return "";
   if (c.isFA) return "FA_LAST";
+  if (c.multi) return "MULTI_LAST";
   const d = p.serviceDays || 0;
   if (d >= FA_SERVICE_DAYS) return "FA_NOW";
   if (d >= FA_SERVICE_DAYS - 145) return "FA_1Y";
@@ -6884,7 +6886,7 @@ let multiYearFilter = "ALL";
 function setMultiYearFilter(k) { multiYearFilter = k; setHtml("multiYearBox", multiYearHtml()); }
 function multiYearHtml() {
   const team = getUserTeam();
-  const CAT = { FA_LAST: ["FA 계약 마지막 해", "is-asia"], FA_NOW: ["FA 자격 충족 · 1년 계약", "is-foreign"], FA_1Y: ["FA 자격 1년 전", "is-pre"] };
+  const CAT = { FA_LAST: ["FA 계약 마지막 해", "is-asia"], FA_NOW: ["FA 자격 충족 · 1년 계약", "is-foreign"], FA_1Y: ["FA 자격 1년 전", "is-pre"], MULTI_LAST: ["다년 계약 마지막 해", "is-asia"] };
   const all = team.roster.map(p => ({ p, cat: multiYearCategory(p) })).filter(x => x.cat);
   const list = all.filter(x => multiYearFilter === "ALL" || x.cat === multiYearFilter)
     .sort((a, b) => getPlayerOvrMetrics(b.p).current2080 - getPlayerOvrMetrics(a.p).current2080);
@@ -6894,7 +6896,7 @@ function multiYearHtml() {
     const m = getPlayerOvrMetrics(p);
     const c = p.contract || {};
     const d = p.serviceDays || 0;
-    const fa = cat === "FA_LAST" ? "계약 끝나면 다시 FA" : d >= FA_SERVICE_DAYS ? "FA 자격 충족" : `FA 자격까지 ${FA_SERVICE_DAYS - d}일`;
+    const fa = cat === "MULTI_LAST" ? (d >= FA_SERVICE_DAYS ? "FA 자격 충족" : `FA 자격까지 ${FA_SERVICE_DAYS - d}일`) : cat === "FA_LAST" ? "계약 끝나면 다시 FA" : d >= FA_SERVICE_DAYS ? "FA 자격 충족" : `FA 자격까지 ${FA_SERVICE_DAYS - d}일`;
     const ei = (state.extensionRequests || []).findIndex(r => r.player && r.player.id === p.id);
     const btn = p.pendingContract ? `<span class="sub-info">합의 완료</span>`
       : ei >= 0 ? `<button class="btn-main" onclick="openNegotiation('EXT', ${ei})">협상 계속</button>`
@@ -6907,7 +6909,7 @@ function multiYearHtml() {
       <div class="trade-meta">서비스 타임 ${Math.floor(d / 145)}년 ${d % 145}일 · ${fa}</div>`, btn);
   }).join("");
   const cnt = k => all.filter(x => x.cat === k).length;
-  const chips = [["ALL", `전체 ${all.length}`], ["FA_LAST", `FA 계약 마지막 해 ${cnt("FA_LAST")}`], ["FA_1Y", `FA 1년 전 ${cnt("FA_1Y")}`], ["FA_NOW", `FA 자격 충족 ${cnt("FA_NOW")}`]]
+  const chips = [["ALL", `전체 ${all.length}`], ["FA_LAST", `FA 계약 마지막 해 ${cnt("FA_LAST")}`], ["MULTI_LAST", `다년 계약 마지막 해 ${cnt("MULTI_LAST")}`], ["FA_1Y", `FA 1년 전 ${cnt("FA_1Y")}`], ["FA_NOW", `FA 자격 충족 ${cnt("FA_NOW")}`]]
     .map(([k, l]) => `<button class="${multiYearFilter === k ? "btn-sm" : "btn-sub"}" onclick="setMultiYearFilter('${k}')">${l}</button>`).join("");
   return `<div class="sub-info mb-8">이번 시즌이 끝나면 FA가 될 수 있는 우리 선수들이에요. 시즌 중에는 [다년 제안]으로 먼저 다년 재계약을 제안할 수 있어요 (오프시즌에는 연봉 협상에서 계약). 이름을 누르면 프로필을 볼 수 있어요.</div>
     <div class="filter-row mb-8">${chips}</div>
@@ -9301,7 +9303,7 @@ function isWalkYear(p) {
   if (p.isForeign || p.pendingContract) return false;
   const c = p.contract || {};
   if (c.years > 1) return false;
-  if (c.isFA && !c.optYears) return true;
+  if ((c.isFA || c.multi) && !c.optYears) return true;
   return (p.serviceDays || 0) >= 145 * 7 && p.age <= 36;
 }
 
