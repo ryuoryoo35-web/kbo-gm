@@ -4961,7 +4961,6 @@ function teamInfoHtml(team) {
   ensureTeamRosterRulesState(team);
   const o = ensureOwnerProfile(team); ensureOwnerGoal(team);
   const st2 = getSecondTeamForFirstTeam(team);
-  const sw = c => `<span class="color-dot" style="background:${esc(c)}"></span>${esc(String(c || "").toUpperCase())}`;
   const rank = 1 + state.teams.filter(t => winPct(t.w, t.l) > winPct(team.w, team.l)).length;
   return `<div class="pd-panels">
     ${pdPanel("구단", pdKv([
@@ -4969,9 +4968,7 @@ function teamInfoHtml(team) {
       ["연고지 / 홈구장", esc(team.city || "-")],
       ["연고 지역", esc(team.homeRegion || "-")],
       ["구장 수용인원", `${(team.stadiumCap || 0).toLocaleString()}명`],
-      ["파크팩터", parkFactorText(team)],
       ["2군", st2 ? `${esc(st2.name)}${st2.city ? ` · ${esc(st2.city)}` : ""}` : "-"],
-      ["대표 색상", (team.colors || []).map(sw).join(" ")],
       ["영구결번", (team.retiredNumbers || []).length ? team.retiredNumbers.map(n => `#${n}`).join(", ") : "없음"]
     ]))}
     ${pdPanel("시즌 · 재정", pdKv([
@@ -4999,7 +4996,7 @@ function renderTeamDetailPage() {
   setHtml("teamInfoViewBox", edit ? "" : teamInfoHtml(team));
   { const bb = byId("teamBasicEditorBox"); if (bb) bb.style.display = edit ? "block" : "none"; }
   setHtml("teamDetailSummary", `
-    <div><strong>${esc(team.name)}</strong> · 연고지: <strong>${esc(team.homeRegion)}</strong> (${esc(team.city)}) · 수용 ${team.stadiumCap.toLocaleString()}명 · ${parkFactorText(team)}</div>
+    <div><strong>${esc(team.name)}</strong> · 연고지: <strong>${esc(team.homeRegion)}</strong> (${esc(team.city)}) · 수용 ${team.stadiumCap.toLocaleString()}명${detailCtx.teamEdit ? ` · ${parkFactorText(team)}` : ""}</div>
     <div class="sub-info">선수 총연봉: ${formatWon(getTeamPayrollWon(team))} · 예산: ${formatWon(team.budgetWon)} · 팬 관심도: ${team.fanInterest ?? 50}</div>
   `);
   setVal("tBasicName", team.name);
