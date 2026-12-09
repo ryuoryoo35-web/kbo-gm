@@ -1531,3 +1531,4 @@ td.role-cell .role-sub { font-size: 0.85em; opacity: 0.75; white-space: nowrap; 
 .scout-pref { display: flex; flex-wrap: wrap; gap: 4px; }
 .scout-need { display: inline-block; padding: 0 6px; border-radius: 8px; background: rgba(230, 150, 40, .2); font-size: .8em; font-weight: 600; }
 td.role-cell { word-break: keep-all; min-width: 4.5em; }
+.slot-vacant td { opacity: .55; font-style: italic; }
