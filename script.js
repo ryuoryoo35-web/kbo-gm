@@ -4313,10 +4313,14 @@ function runSingleDayStep(options = {}) {
 // 오늘의 대진: 정규 경기일은 10팀 무작위 5경기, 잔여 일정일은 우천 순연 경기만 (팀당 하루 1경기)
   const matchups = [];
   if (!isMakeupDay) {
-    const shuffled = [...state.teams].sort(() => Math.random() - 0.5);
-    for (let i = 0; i < shuffled.length; i += 2) {
-      const isHomeA = (i / 2 + state.gamesPlayed) % 2 === 0;
-      matchups.push({ home: isHomeA ? shuffled[i] : shuffled[i + 1], away: isHomeA ? shuffled[i + 1] : shuffled[i] });
+    const planned = seriesMatchupsForDay(state.gamesPlayed - 1);
+    if (planned) planned.forEach(m => matchups.push(m));
+    else {
+      const shuffled = [...state.teams].sort(() => Math.random() - 0.5);
+      for (let i = 0; i < shuffled.length; i += 2) {
+        const isHomeA = (i / 2 + state.gamesPlayed) % 2 === 0;
+        matchups.push({ home: isHomeA ? shuffled[i] : shuffled[i + 1], away: isHomeA ? shuffled[i + 1] : shuffled[i] });
+      }
     }
     fixSharedStadiumHomes(matchups);
   } else {
@@ -10256,6 +10260,92 @@ function onStadiumPick(name) {
 // 같은 구장을 쓰는 두 팀(예: 잠실)이 같은 날 둘 다 홈이면 한 경기의 홈·원정을 바꿈
 // 시즌 동안 홈경기 수가 적은 팀이 홈을 가져가서 양쪽 홈경기 수가 비슷하게 유지됨
 let sharedHomeTally = { year: 0, n: {} };
+/* ---------- 시즌 일정: 같은 팀과 3연전 위주 (월요일은 경기 없음) ----------
+   10팀이면 라운드(모든 팀이 한 번씩 짝을 이루는 대진) 9개 × 16경기일 = 144경기.
+   한 라운드의 16경기 = 3연전 4번 + 2연전 2번, 홈은 시리즈마다 번갈아 (상대별 홈 8 · 원정 8).
+   대진표는 시즌 연도로 정해지는 시드로 만들어 세이브에 따로 저장하지 않음 */
+let seriesPlanCache = null;
+function seededRng(seed) {
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+function buildSeriesPlan() {
+  const teams = [...state.teams].sort((a, b) => a.id - b.id);
+  const n = teams.length;
+  if (n < 4 || n % 2 || SEASON_GAMES % (n - 1)) return null;
+  const perRound = SEASON_GAMES / (n - 1); // 16
+  const n3 = Math.floor((perRound - 4) / 3), n2 = (perRound - n3 * 3) / 2; // 16 → 3연전 4 + 2연전 2
+  if (!Number.isInteger(n2) || n2 % 2) return null;
+  const rng = seededRng((state.seasonYear || 2026) * 7919 + teams.reduce((a, t) => a + t.id * 31, 0));
+  // 원형 방식 라운드 대진
+  const rest = teams.slice(1);
+  const rounds = [];
+  for (let r = 0; r < n - 1; r++) {
+    const circle = [teams[0], ...rest];
+    const pairs = [];
+    for (let i = 0; i < n / 2; i++) {
+      const a = circle[i], b = circle[n - 1 - i];
+      pairs.push((i + r) % 2 === 0 ? [a, b] : [b, a]);
+    }
+    // 같은 구장을 쓰는 두 팀은 같은 날 동시에 홈이 되지 않게 방향을 반대로
+    teams.forEach(t => stadiumSharers(t).forEach(o => {
+      if (o.id < t.id) return;
+      const pt = pairs.find(p => p.includes(t)), po = pairs.find(p => p.includes(o));
+      if (!pt || !po || pt === po) return;
+      if ((pt[0] === t) === (po[0] === o)) po.reverse();
+    }));
+    rounds.push(pairs);
+    rest.unshift(rest.pop());
+  }
+  // 라운드별 시리즈 블록: [길이, 홈 뒤집기]
+  const blocks = { 3: [], 2: [] };
+  rounds.forEach((_, r) => {
+    for (let k = 0; k < n3; k++) blocks[3].push({ r, len: 3, flip: k % 2 });
+    for (let k = 0; k < n2; k++) blocks[2].push({ r, len: 2, flip: k % 2 });
+  });
+  // 6경기일(=1주) 단위: 대부분 3+3, 2연전은 2+2+2 주로 묶어 고르게 배치
+  const weeks2 = blocks[2].length / 3, weeks3 = blocks[3].length / 2;
+  const totalWeeks = weeks2 + weeks3;
+  const lens = [];
+  for (let w = 0; w < totalWeeks; w++) {
+    const is2 = Number.isInteger(weeks2) && Math.floor((w + 1) * weeks2 / totalWeeks) > Math.floor(w * weeks2 / totalWeeks);
+    if (is2) lens.push(2, 2, 2); else lens.push(3, 3);
+  }
+  if (!Number.isInteger(weeks2) || !Number.isInteger(weeks3)) return null;
+  for (let attempt = 0; attempt < 300; attempt++) {
+    const pool = { 3: [...blocks[3]], 2: [...blocks[2]] };
+    const seq = [];
+    let ok = true;
+    for (const L of lens) {
+      const last = seq.length ? seq[seq.length - 1].r : -1;
+      const cand = pool[L].map((b, i) => i).filter(i => pool[L][i].r !== last);
+      if (!cand.length) { ok = false; break; }
+      const pick = cand[Math.floor(rng() * cand.length)];
+      seq.push(pool[L][pick]); pool[L].splice(pick, 1);
+    }
+    if (!ok) continue;
+    const dayBlock = [];
+    seq.forEach(b => { for (let d = 0; d < b.len; d++) dayBlock.push(b); });
+    return { key: seriesPlanKey(), rounds: rounds.map(ps => ps.map(([h, a]) => [h.id, a.id])), dayBlock };
+  }
+  return null;
+}
+function seriesPlanKey() { return `${state.seasonYear}|${state.teams.map(t => `${t.id}:${stadiumKeyOf(t) || ""}`).join(",")}`; }
+function seriesPlan() {
+  const key = seriesPlanKey();
+  if (!seriesPlanCache || seriesPlanCache.key !== key) seriesPlanCache = buildSeriesPlan() || { key, none: true };
+  return seriesPlanCache.none ? null : seriesPlanCache;
+}
+// dayIdx: 0부터 (정규 경기일 기준)
+function seriesMatchupsForDay(dayIdx) {
+  const plan = seriesPlan();
+  if (!plan || dayIdx < 0 || dayIdx >= plan.dayBlock.length) return null;
+  const b = plan.dayBlock[dayIdx];
+  return plan.rounds[b.r].map(([h, a]) => {
+    const home = getTeamById(b.flip ? a : h), away = getTeamById(b.flip ? h : a);
+    return { home, away };
+  });
+}
 function fixSharedStadiumHomes(matchups) {
   const yr = state.seasonYear;
   if (sharedHomeTally.year !== yr) sharedHomeTally = { year: yr, n: {} };
@@ -13654,7 +13744,7 @@ function liveRenderPre(g) {
       <div class="lvp-lineups">${liveLineupTable(g.away, "원정")}${liveLineupTable(g.home, "홈")}</div>
     </div>`;
 }
-const LIVE_FIELD_XY = { C: [50, 93], "1B": [72, 60], "2B": [61, 44], SS: [39, 44], "3B": [28, 60], LF: [17, 26], CF: [50, 13], RF: [83, 26] };
+const LIVE_FIELD_XY = { C: [50, 93], "1B": [81, 52], "2B": [64, 35], SS: [36, 35], "3B": [19, 52], LF: [14, 20], CF: [50, 10], RF: [86, 20] };
 // 이름표 색: 팀 주색 배경 + 강조색 테두리, 글자색은 밝기에 맞춰 자동
 function liveTagStyle(team, mode) {
   if (!team || !Array.isArray(team.colors)) return "";
@@ -13679,14 +13769,14 @@ function liveFieldHtml(g) {
     const [x, y] = LIVE_FIELD_XY[pos];
     tags.push(`<div class="lvf-tag" style="left:${x}%;top:${y}%;${fs}"><b>${esc(p.name)}</b><span>${posKorean({ pos })} 수비 ${toScale20To80(pos === "C" ? (p.catcherAbility || 50) : ((p.glove || 50) + (p.range || 50)) / 2)}</span></div>`);
   });
-  tags.push(`<div class="lvf-tag is-p" style="left:50%;top:66%;${ps}"><b>${esc(rec.p.name)}</b><span>${liveThrow(rec.p)}투 · ${rec.pitches}구</span></div>`);
-  const RB = [[67, 70], [50, 54], [33, 70]];
+  tags.push(`<div class="lvf-tag is-p" style="left:50%;top:69%;${ps}"><b>${esc(rec.p.name)}</b><span>${liveThrow(rec.p)}투 · ${rec.pitches}구</span></div>`);
+  const RB = [[75, 74], [50, 52], [25, 74]];
   g.bases.forEach((r, i) => { if (r) tags.push(`<div class="lvf-run" style="left:${RB[i][0]}%;top:${RB[i][1]}%;${rs}">${esc(r.p.name)}<small>주력:${toScale20To80(r.p.speed || 50)}</small></div>`); });
   if (!g.over) {
     // 우타자는 3루 쪽(왼쪽) 타석, 좌타자는 1루 쪽(오른쪽). 양타는 투수 반대 손으로
     const b = liveCurBatter(g);
     const lefty = b.bats === "L" || (b.bats === "S" && rec.p.throws !== "L");
-    tags.push(`<div class="lvf-run is-bat" style="left:${lefty ? 70 : 30}%;top:85%;${bs}">${esc(b.name)}<small>${lefty ? "좌타" : "우타"}${b.bats === "S" ? "(양)" : ""}</small></div>`);
+    tags.push(`<div class="lvf-run is-bat" style="left:${lefty ? 70 : 30}%;top:90%;${bs}">${esc(b.name)}<small>${lefty ? "좌타" : "우타"}${b.bats === "S" ? "(양)" : ""}</small></div>`);
   }
   return `<div class="lv-field"><div class="lvf-grass"></div><div class="lvf-diamond"></div>${tags.join("")}</div>`;
 }
