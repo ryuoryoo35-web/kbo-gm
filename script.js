@@ -681,9 +681,9 @@ function normalizeHex(v) {
   if (/^[0-9a-fA-F]{3}$/.test(h)) h = h.split("").map(c => c + c).join("");
   return /^[0-9a-fA-F]{6}$/.test(h) ? `#${h.toLowerCase()}` : null;
 }
-function onHexColorInput(i) {
-  const hex = normalizeHex(getVal(`tBasicColor${i}`));
-  const sw = byId(`tBasicColorSw${i}`), inp = byId(`tBasicColor${i}`);
+function onHexColorInput(i, pre = "tBasicColor") {
+  const hex = normalizeHex(getVal(`${pre}${i}`));
+  const sw = byId(`${pre}Sw${i}`), inp = byId(`${pre}${i}`);
   if (sw) sw.style.background = hex || "transparent";
   if (inp) inp.classList.toggle("is-bad", !hex);
 }
@@ -3985,7 +3985,8 @@ function futuresExtraEditorHtml(x) {
   const pool = isU ? x.roster || [] : sangmuPlayers();
   const parks = futuresStadiumList();
   const parkCur = x.city || (isU ? "울산 문수야구장" : "문경 상무 야구장");
-  const colors = x.colors || (isU ? ["#0B3C7A", "#F2A900"] : ["#3B5323", "#C9A227"]);
+  const colors = [...(x.colors || (isU ? ["#0B3C7A", "#F2A900", "#FFFFFF"] : ["#3B5323", "#C9A227", "#FFFFFF"]))];
+  while (colors.length < 3) colors.push("#FFFFFF");
   const roster = [...pool].sort((a, b) => (isPitcherPos(a.pos) - isPitcherPos(b.pos)) || getPlayerOvrMetrics(b).current2080 - getPlayerOvrMetrics(a).current2080).map(p => {
     const m = getPlayerOvrMetrics(p);
     const owner = isU ? null : sangmuOwnerOf(p);
@@ -3999,9 +4000,10 @@ function futuresExtraEditorHtml(x) {
       <div class="field"><label for="fxName">구단명</label><input type="text" id="fxName" maxlength="20" value="${esc(x.name)}" /></div>
       <div class="field"><label for="fxPark">홈구장</label><select id="fxPark">${stadiumOptionsHtml(parks, parkCur)}</select></div>
       <div class="field"><label for="fxMgr">감독 이름</label><input type="text" id="fxMgr" maxlength="12" value="${esc(x.managerName || "")}" placeholder="예: 김감독" /></div>
-      <div class="field"><label>팀 색상</label><div class="filter-row"><input type="color" id="fxC1" value="${esc(colors[0])}" /><input type="color" id="fxC2" value="${esc(colors[1])}" /></div></div>
     </div>
-    <button class="btn-main btn-block mt-6" onclick="saveFuturesExtra('${x.extra}')">${esc(x.name)} 정보 저장</button>
+    <div class="sub-sec-label">구단 대표 색상 (1·2·3 색상)</div>
+    <div class="color-row">${[1, 2, 3].map(i => `<div class="hex-field"><span class="hex-swatch" id="fxCSw${i}" style="background:${esc(normalizeHex(colors[i - 1]) || "transparent")}"></span><input type="text" id="fxC${i}" class="hex-input" maxlength="7" placeholder="#FFFFFF" aria-label="구단 색상 ${i}" value="${esc(String(colors[i - 1] || "").toUpperCase())}" oninput="onHexColorInput(${i}, 'fxC')" /></div>`).join("")}</div>
+    <button class="btn-main btn-block mt-10" onclick="saveFuturesExtra('${x.extra}')">${esc(x.name)} 정보 저장</button>
     <div class="section-title mt-10">선수단 ${pool.length}명</div>
     <div class="sub-info mb-6">${isU ? `선수 이름을 바로 고칠 수 있어요. 방출하면 새 선수가 입단해 ${ULSAN_ROSTER_SIZE}명을 맞춰요. 외국인 ${pool.filter(p => p.isForeign).length}/${ULSAN_FOREIGN_MAX}명.` : "상무 선수는 원소속 구단 선수예요. 이름·능력은 각 구단 선수단에서 고칠 수 있어요."}</div>
     ${roster || `<div class="sub-info">선수가 없어요.</div>`}`;
@@ -4015,7 +4017,10 @@ function saveFuturesExtra(kind) {
   x.name = name;
   x.city = getVal("fxPark") || x.city;
   x.managerName = getVal("fxMgr").trim();
-  x.colors = [getVal("fxC1") || "#333333", getVal("fxC2") || "#999999"];
+  const prevC = x.colors || ["#333333", "#999999", "#ffffff"];
+  const bad = [1, 2, 3].filter(i => !normalizeHex(getVal(`fxC${i}`)));
+  if (bad.length) { notify(`색상 ${bad.join(", ")}번의 HEX 코드가 올바르지 않아요. 예: #1A2B3C`); return; }
+  x.colors = [1, 2, 3].map(i => normalizeHex(getVal(`fxC${i}`)) || prevC[i - 1]);
   saveToStorage(); renderAll();
   notify(`${name} 정보를 저장했어요.`);
 }
