@@ -15384,3 +15384,13 @@ function capRuleV3() {
   if (state.rules.capLowerWon === CAP_LOWER_BASE) state.rules.capLowerWon = scheduledCapLower(y);
   state.capRuleV = 3;
 }
+
+
+// 상단 헤더 높이를 CSS 변수로 (라인업 조작 영역을 헤더 바로 아래에 고정하는 데 씀)
+(function watchTopbarHeight() {
+  if (typeof document === "undefined") return;
+  const apply = () => { const tb = document.querySelector(".topbar"); if (tb) document.documentElement.style.setProperty("--topbar-h", `${tb.offsetHeight}px`); };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", apply); else apply();
+  window.addEventListener("resize", apply);
+  try { const tb = document.querySelector(".topbar"); if (tb && typeof ResizeObserver !== "undefined") new ResizeObserver(apply).observe(tb); } catch (_) {}
+})();

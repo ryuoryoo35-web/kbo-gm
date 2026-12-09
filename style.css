@@ -1587,3 +1587,5 @@ td.role-cell { word-break: keep-all; min-width: 4.5em; }
 .act-btns button { width: 88px; padding: 8px 0; }
 .tag-pick { display: flex; gap: 6px; flex-wrap: wrap; }
 .tag-pick .btn-xs { min-width: 64px; }
+/* 라인업: 구단·1군/2군·AI 추천·저장·투수/야수 탭 영역을 헤더 아래에 고정 */
+.lineup-sticky { position: sticky; top: var(--topbar-h, 0px); z-index: 20; background: var(--bg-card); box-shadow: 0 6px 12px -8px rgba(0, 0, 0, 0.7); }
