@@ -4549,9 +4549,6 @@ function renderRoster() {
     const originText = p.isForeign || (p.nationality && p.nationality !== "대한민국")
       ? esc(p.nationality || "외국")
       : esc(`대한민국 · ${p.birthRegion}/${p.highSchool}${p.college ? `(${p.college})` : ""}`);
-    const coreText = isPitcherPos(p.pos)
-      ? `구${toScale20To80(p.stuff)}/무${toScale20To80(p.movement)}/제${toScale20To80(p.control)}`
-      : `컨${toScale20To80(p.contact)}/파${toScale20To80(p.power)}/선${toScale20To80(p.eye)}`;
 
     const earlyReturnBtn = (team.isUser && p.level === "IL" && p.injury && p.injury.daysLeft > 0 && p.injury.daysLeft <= 3 && !(p.injury.ilLeft > 0))
       ? `<button class="btn-xs" onclick="earlyReturnFromIl(${team.id}, '${p.id}')">조기복귀</button>`
@@ -4568,7 +4565,7 @@ function renderRoster() {
         <td>${p.pos}</td>
         <td><div>${bodyText}</div><div class="sub-info">${originText}</div></td>
         <td>${salaryText(p)}</td>
-        <td><div class="stars">${starGlyphs(ovr.currentStars)}</div><div>${coreText}</div></td>
+        <td><span class="stars">${starGlyphs(ovr.currentStars)}</span></td>
         <td>
           ${p.level === "IL" ? (ilReady(p) && team.isUser ? `<button class="btn-xs" onclick="activateFromIl(${team.id}, '${p.id}', '1군')">1군 등록</button> <button class="btn-xs" onclick="activateFromIl(${team.id}, '${p.id}', '2군')">2군</button>` : `<span class="sub-info">${p.injury && p.injury.daysLeft > 0 ? `회복 ${p.injury.daysLeft}일` : p.injury ? `등록 ${p.injury.ilLeft}일` : ""}</span>`)
             : `<button class="btn-xs" onclick="togglePlayerSquad(${team.id}, '${p.id}')">${p.level === "1군" ? "말소" : "등록"}</button>`}
