@@ -218,7 +218,7 @@ const DEFAULT_RULES = {
   // KBO 경쟁균형세(샐러리캡): 2025년 137억1165만원 → 2026~2028년 매년 5% 인상 (2026년 143억9723만원)
   // 산정: 연봉 상위 40명 합계 (외국인·아시아쿼터·신인 제외). 초과 1회 50% · 2회 연속 100% · 3회 연속 150%
   capUpperWon: 14397230000,
-  capLowerWon: 4500000000,
+  capLowerWon: 6065380000, // 2026 KBO 하한액 60억6538만원
   capPenaltyPct: 50,
   expectDropPct: 12,
   fireThresholdPct: 35,
@@ -3964,7 +3964,7 @@ function renderFront() {
       finRow("FA·영입 가용 금액", formatWon(room), pos(room)),
       finRow("코칭스태프 연봉", formatWon(staffPay)),
       finRow("스카우터 연봉 · 스카우트 비용", `${formatWon((team.scouter && team.scouter.salaryWon) || 0)} · ${formatWon(team.scoutBudgetWon || 0)}`)
-    ]) + (deficitStatusHtml(team) ? `<div class="cap-alert mt-6">${deficitStatusHtml(team)}</div>` : ""));
+    ]) + (deficitStatusHtml(team) ? `<div class="cap-alert mt-6">${deficitStatusHtml(team)}</div>` : "") + capCheckHtml(team));
     const o = ensureOwnerProfile(team);
     setHtml("frontOwnerInfoBox", finTable("구단주 정보", [
       finRow("이름", esc(o.name)),
@@ -6791,7 +6791,7 @@ function makeForeignPlayer(p, kind, usedNames) {
   if (isPitcherPos(p.pos)) p.velocity = clampInt(p.velocity + rand(1, 4), 135, 160, 148);
   setAgeWithBirth(p, foreignGenAge(kind));
   p.kboStartYear = 0; p.startYear = curSeasonYear(); p.serviceDays = 0; // KBO 계약 전
-  p.salaryWon = kind === "ASIA" ? rand(8, 29) * 10000000 : rand(70, 140) * 10000000;
+  p.salaryWon = kind === "ASIA" ? rand(8, 27) * 10000000 : Math.min(FOREIGN_RULES.newForeignMaxSalaryWon, rand(70, 135) * 10000000); // 아시아쿼터 20만 달러 · 신규 외국인 100만 달러 이하
   p.contract = { years: 1, salary: p.salaryWon, option: null };
   p.eyeSpeed = Math.round((p.eye + p.speed) / 2);
   p.pitching = Math.round((p.stuff + p.movement + p.control) / 3);
@@ -13875,4 +13875,42 @@ function ensureStaffRulesOnce() {
   state.teams.forEach(t => ensureTeamBoardAndBudget(t));
   if (moved.length) setTimeout(() => notify(`코치 정원 규칙(1군 감독 제외 9명 · QC/전력분석 있으면 10명, 2군 7자리)에 맞춰 정리했습니다.\n코치 시장으로 이동: ${moved.join(", ")}\n(코치 연봉도 역량·경력 기준으로 5천만~3억 사이로 다시 맞췄습니다)`), 300);
   try { saveToStorage(); } catch (_) {}
+}
+// ===== 재정: 선수 연봉 종류별 내역 · 샐러리캡 점검 =====
+// 국내: KBO 경쟁균형세(상위 40명, 외국인·아시아쿼터·신인 제외) · 외국인: 3명 총액 400만 달러 + 재계약 연차 가산(1년당 10만 달러) · 아시아쿼터: 1인 20만 달러
+const FOREIGN_TEAM_CAP_USD = 4000000, FOREIGN_RESIGN_BONUS_USD = 100000;
+function foreignCapBonusWon(p) {
+  const yrs = Math.max(0, curSeasonYear() - (p.kboStartYear || curSeasonYear()));
+  return yrs * FOREIGN_RESIGN_BONUS_USD * USD_KRW;
+}
+function payrollBreakdown(team) {
+  const act = (team.roster || []).filter(p => p.level !== "군보류");
+  const sal = p => Math.max(MIN_SALARY_WON, parseInt(p.salaryWon, 10) || MIN_SALARY_WON);
+  const dom = act.filter(p => !p.isForeign && !p.asiaQuota);
+  const reg = act.filter(p => isRegularForeign(p));
+  const asia = act.filter(p => p.asiaQuota);
+  const sum = a => a.reduce((x, p) => x + sal(p), 0);
+  const rules = ensureRulesShape(state.rules);
+  const capPay = getCapPayrollWon(team);
+  const fCap = FOREIGN_TEAM_CAP_USD * USD_KRW + reg.reduce((x, p) => x + foreignCapBonusWon(p), 0);
+  const asiaMax = FOREIGN_RULES.asiaMaxSalaryWon;
+  return {
+    dom: { n: dom.length, total: sum(dom), capPay, upper: rules.capUpperWon, lower: rules.capLowerWon, over: capPay > rules.capUpperWon, under: capPay < rules.capLowerWon },
+    reg: { n: reg.length, total: sum(reg), cap: fCap, over: sum(reg) > fCap },
+    asia: { n: asia.length, total: sum(asia), cap: asiaMax, overList: asia.filter(p => sal(p) > asiaMax) }
+  };
+}
+function capCheckHtml(team) {
+  const b = payrollBreakdown(team);
+  const ok = t => `<span class="money-pos">✅ 준수</span>`;
+  const bad = t => `<span class="res-loss">⚠️ ${t}</span>`;
+  const row = (label, total, capTxt, status) => `<tr><th>${label}</th><td>${total}</td><td class="sub-info">${capTxt}</td><td>${status}</td></tr>`;
+  return `<div class="section-title mt-10">선수 연봉 내역 · 샐러리캡 점검</div>
+    <div class="table-wrap"><table class="fin-table cap-check-tbl"><thead><tr><th>구분</th><th>연봉 합계</th><th>적용 기준</th><th>판정</th></tr></thead><tbody>
+    ${row(`국내 선수 <span class="sub-info">${b.dom.n}명</span>`, formatWon(b.dom.total), `상위 40명 ${formatWon(b.dom.capPay)}<br>상한 ${formatWon(b.dom.upper)} · 하한 ${formatWon(b.dom.lower)}`,
+      b.dom.over ? bad(`상한 ${formatWon(b.dom.capPay - b.dom.upper)} 초과`) : b.dom.under ? bad(`하한 ${formatWon(b.dom.lower - b.dom.capPay)} 미달`) : ok())}
+    ${row(`외국인 선수 <span class="sub-info">${b.reg.n}명</span>`, formatUsd(b.reg.total), `3명 총액 ${formatUsd(b.reg.cap)}<br>(400만 달러 + 재계약 연차 가산)`, b.reg.over ? bad(`${formatUsd(b.reg.total - b.reg.cap)} 초과`) : ok())}
+    ${row(`아시아쿼터 <span class="sub-info">${b.asia.n}명</span>`, formatUsd(b.asia.total), `1인 ${formatUsd(b.asia.cap)}`, b.asia.overList.length ? bad(`${b.asia.overList.map(p => esc(p.name)).join(", ")} 초과`) : ok())}
+    </tbody></table></div>
+    <div class="sub-info mt-6">국내 샐러리캡은 KBO 경쟁균형세 기준이에요 (외국인·아시아쿼터·신인·군보류 제외 상위 40명). 외국인 3명은 총액 400만 달러에 재계약 1년마다 10만 달러씩 더해져요. 아시아쿼터는 1인 20만 달러까지예요.</div>`;
 }

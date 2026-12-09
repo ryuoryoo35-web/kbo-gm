@@ -1534,3 +1534,5 @@ td.role-cell { word-break: keep-all; min-width: 4.5em; }
 .slot-vacant td { opacity: .55; font-style: italic; }
 .scout-pref { display: grid !important; grid-template-columns: repeat(var(--n, 5), minmax(0, 1fr)); gap: 4px; }
 .scout-pref button { width: 100%; min-width: 0; padding: 6px 2px; line-height: 1.25; white-space: normal; word-break: keep-all; font-size: .82em; }
+.cap-check-tbl th, .cap-check-tbl td { font-size: .85em; vertical-align: middle; }
+.cap-check-tbl td { text-align: right; }
