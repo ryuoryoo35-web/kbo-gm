@@ -67,6 +67,7 @@ function migrateStaffRoleNames(st) {
     if (STAFF_ROLE_RENAMES[s.role]) s.role = STAFF_ROLE_RENAMES[s.role];
     if (STAFF_ROLE_RENAMES[s.subRole]) s.subRole = STAFF_ROLE_RENAMES[s.subRole];
     if (STAFF_ROLE_RENAMES[s.specialtyRole]) s.specialtyRole = STAFF_ROLE_RENAMES[s.specialtyRole];
+    if (s.role === "감독" || s.role === "단장" || s.subRole === "감독" || s.subRole === "단장") s.subRole = ""; // 감독·단장은 겸임 불가 (겸임으로 맡을 수도 없음)
   };
   const fixVac = o => { if (o && Array.isArray(o.vacantRoles)) o.vacantRoles = o.vacantRoles.map(r => STAFF_ROLE_RENAMES[r] || r); };
   (st.teams || []).forEach(t => { (t.staffList || []).forEach(fix); fixVac(t); });
@@ -75,7 +76,7 @@ function migrateStaffRoleNames(st) {
 }
 // 겸임(겸업): 코치 한 명이 부보직을 하나 더 맡음. 부보직 효과는 60% (감독·단장은 부보직 불가)
 const SUB_ROLE_EFF = 0.6;
-const SUB_ROLE_OPTIONS = ALL_STAFF_ROLES.filter(r => r !== "감독");
+const SUB_ROLE_OPTIONS = ALL_STAFF_ROLES.filter(r => r !== "감독" && r !== "단장");
 // 해당 보직을 맡은 사람과 효과 비율 (본보직 1.0 → 없으면 겸임자 중 가장 나은 사람 0.6)
 const PREF_ROLE_BONUS = 1.2;
 function staffForRole(team, roles, key) {
@@ -2316,6 +2317,8 @@ function migrateSaveState(rawParsed) {
     staffPrefHitV: rawParsed.staffPrefHitV || 0,
     lastSeasonSummary: rawParsed.lastSeasonSummary || null,
     stadiums: Array.isArray(rawParsed.stadiums) ? rawParsed.stadiums : null,
+    futuresExtra: Array.isArray(rawParsed.futuresExtra) ? rawParsed.futuresExtra : null,
+    secondHomeV: rawParsed.secondHomeV || 0,
     futuresStadiums: Array.isArray(rawParsed.futuresStadiums) ? rawParsed.futuresStadiums : null,
     opBudgetV: rawParsed.opBudgetV || 0,
     capRuleV: rawParsed.capRuleV || 0,
@@ -2848,12 +2851,13 @@ function advanceNextSeasonYear() {
   state.seasonYear = prevYear + 1;
   // 전역: 전역 예정 연도가 된 복무 선수는 군필로 2군 복귀
   state.teams.forEach(t => t.roster.forEach(p => {
-    if (p.military === "복무중" && p.militaryEndYear && state.seasonYear >= p.militaryEndYear) {
+    if (p.military === "복무중" && p.militaryEndYear && (state.seasonYear > p.militaryEndYear || (state.seasonYear === p.militaryEndYear && !p.militaryEndMonth))) {
       p.military = "군필"; delete p.militaryEndYear;
       if (p.level === "군보류") { p.level = "2군"; p.squad = "SECOND"; }
       if (t.isUser) pushLeagueNews("영입", { 팀: t.name, 선수: `${p.name}(${p.pos}) 전역 · 2군 합류`, 금액: "" });
     }
   }));
+  try { ulsanNewSeason(); } catch (e) { console.warn(e); }
   state.gamesPlayed = 0;
   state.postponedGames = []; // 지난 시즌 미편성 순연 경기 정리
   state.logs = [];
@@ -2935,6 +2939,8 @@ function advanceNextSeasonYear() {
   state.tryout = [];
   state.tryoutNextDay = calDay();
 
+  // 병역: 상무 합격자 입대 + 만 29세 미필 강제 입대(현역). 나이가 1 오른 뒤에 판정
+  try { sangmuIntake(state.seasonYear); forcedEnlistAtSeasonStart(state.seasonYear); } catch (e) { console.warn(e); }
   // 오프시즌 드래프트 풀 준비
   prepareRookieDraftPool();
   setupDraftOrder();
@@ -3375,8 +3381,12 @@ const GATE_BUDGET_SHARE = 0.5;
 const GATE_BUDGET_CAP_PCT = 0.05;
 
 // 좌석 점유율: 팬 관심도 50일 때 평일 약 75%, 주말 +15%, 라이벌전 +8% (리그 평균 약 1만7천명이 되도록 맞춤)
+function venueCap(team) {
+  if (team && team._venue) { const s = stadiumList().find(x => x.name === team._venue); if (s) return s.cap; }
+  return team.stadiumCap || 20000;
+}
 function expectedAttendance(team, { isWeekend = false, isRival = false } = {}) {
-  const cap = team.stadiumCap || 20000;
+  const cap = venueCap(team);
   let rate = 0.58 + (team.fanInterest ?? 50) * 0.0034;
   if (isWeekend) rate *= 1.15;
   if (isRival) rate *= 1.08;
@@ -3384,7 +3394,7 @@ function expectedAttendance(team, { isWeekend = false, isRival = false } = {}) {
 }
 
 function rollAttendance(team, ctx) {
-  const cap = team.stadiumCap || 20000;
+  const cap = venueCap(team);
   const base = expectedAttendance(team, ctx);
   return Math.max(Math.round(cap * 0.3), Math.min(cap, Math.round(base * (0.93 + Math.random() * 0.14))));
 }
@@ -3456,7 +3466,7 @@ function prepareGameContext(teamA, teamB, isHomeA, options = { isDoubleHeaderSec
   const awayStarter = pickTodayStarter(awayTeam);
   const homeBatters = pickTodayBatters(homeTeam, awayStarter);
   const awayBatters = pickTodayBatters(awayTeam, homeStarter);
-  return { homeTeam, awayTeam, isRival, att, homeStarter, awayStarter, homeBatters, awayBatters,
+  return { homeTeam, awayTeam, isRival, att, homeStarter, awayStarter, homeBatters, awayBatters, venue: homeTeam._venue || null,
     dhPenalty: options.isDoubleHeaderSecond ? 2 : 0 };
 }
 
@@ -3695,16 +3705,304 @@ function applyGameResult(ctx, scoreHome, scoreAway, box = null) {
    정규 경기일의 약 80%에 2군 5경기 (시즌 약 116경기 — 실제 퓨처스리그 수준).
    전력은 연결된 1군 구단의 2군 선수(타자 상위 9명 + 투수 상위 5명) 평균 능력치. */
 function getSecondTeamStrength(st) {
-  const ft = getFirstTeamByCode(st.firstTeamCode);
-  const pool = (ft ? ft.roster : []).filter(p => p.level === "2군");
+  const ft = st.extra ? null : getFirstTeamByCode(st.firstTeamCode);
+  const pool = st.extra ? futuresRoster(st) : (ft ? ft.roster : []).filter(p => p.level === "2군");
   const top = (list, n) => list.map(p => getPlayerOvrMetrics(p).rawCurrentOvr).sort((a, b) => b - a).slice(0, n);
   const vals = [...top(pool.filter(p => !isPitcherPos(p.pos)), 9), ...top(pool.filter(p => isPitcherPos(p.pos)), 5)];
   return vals.length ? vals.reduce((a, v) => a + v, 0) / vals.length : 45;
 }
 
+/* ---------- 퓨처스 추가 구단: 상무 · 울산 웨일즈 ----------
+   상무: 10개 구단에서 상무로 복무 중인 선수로 자동 편성 (입대하면 합류, 전역하면 원소속팀 2군)
+   울산 웨일즈: 독립구단. 자체 선수단(방출·미지명 선수 + 외국인 최대 4명)
+   · 1군 구단은 포스트시즌 종료 다음 날 ~ 7월 31일에 울산 선수를 이적료를 주고 영입 (리그 전체 한 해 최대 5명) */
+const ULSAN_NAME = "울산 웨일즈";
+const ULSAN_ROSTER_SIZE = 34;
+const ULSAN_FOREIGN_MAX = 4;
+const ULSAN_MOVE_LIMIT = 5;
+function newFuturesExtraTeam(kind) {
+  const st = {
+    extra: kind,
+    code: kind === "SANGMU" ? "SANGMU" : "ULSAN",
+    name: kind === "SANGMU" ? "상무" : ULSAN_NAME,
+    w: 0, l: 0, rotationSize: 5, rotationIdx: 0, rotation: [null, null, null, null, null, null],
+    closerId: "", setupId: "", rpRoles: {},
+    lineups: { RHP: Array.from({ length: 9 }, () => ({ playerId: "", pos: "" })), LHP: Array.from({ length: 9 }, () => ({ playerId: "", pos: "" })) },
+    staffList: []
+  };
+  if (kind === "ULSAN") { st.roster = []; st.moves = { year: curSeasonYear(), n: 0 }; st.city = "울산 문수야구장"; }
+  return st;
+}
+function futuresExtraTeams() {
+  if (!state) return [];
+  if (!Array.isArray(state.futuresExtra) || state.futuresExtra.length < 2) {
+    state.futuresExtra = [newFuturesExtraTeam("SANGMU"), newFuturesExtraTeam("ULSAN")];
+  }
+  // 처음 한 번: 상무 인원 채우기 (내 구단이 정해진 뒤에만, 내 구단 선수는 건드리지 않음)
+  const sm = state.futuresExtra.find(t => t.extra === "SANGMU");
+  if (sm && !sm.seeded && (state.teams || []).some(t => t.isUser)) {
+    sm.seeded = true;
+    if (sangmuPlayers().length < 20) { try { getUserTeam().roster.forEach(p => delete p.sangmuApply); sangmuIntake(state.seasonYear); sangmuIntakeYearBefore(); } catch (e) { console.warn(e); } }
+  }
+  const u = state.futuresExtra.find(t => t.extra === "ULSAN");
+  if (u && (!Array.isArray(u.roster) || !u.roster.length)) { u.roster = []; refillUlsanRoster(u); }
+  return state.futuresExtra;
+}
+function ulsanTeam() { return futuresExtraTeams().find(t => t.extra === "ULSAN"); }
+function sangmuPlayers() {
+  return (state.teams || []).flatMap(t => t.roster.filter(p => p.military === "복무중" && (p.militaryBranch || "상무") === "상무"));
+}
+// 상무 입대: 매 시즌 시작(1월 입대 가정) · 다음 해 6월 전역 (약 18개월)
+const SANGMU_YEAR_MAX = 30;
+function sangmuEnlist(team, p, year) {
+  p.military = "복무중"; p.militaryBranch = "상무";
+  p.militaryEndYear = year + 1; p.militaryEndMonth = 6;
+  p.level = "군보류"; p.squad = "MILITARY";
+  delete p.sangmuApply;
+  addCareerEvent(p, "상무 입대", team, year);
+}
+function sangmuCandidates(team) {
+  return team.roster.filter(p => !p.isForeign && p.military === "미필" && (p.age || 25) >= 20 && (p.age || 25) <= 28 && p.level !== "군보류");
+}
+function sangmuIntake(year) {
+  let taken = 0;
+  const user = getUserTeam();
+  const done = [];
+  // 내 구단: 지원한 선수만. 실력이 좋을수록 합격 확률↑
+  const userApps = sangmuCandidates(user).filter(p => p.sangmuApply);
+  const userResults = [];
+  userApps.forEach(p => {
+    const cur = getPlayerOvrMetrics(p).current2080;
+    const ok = taken < SANGMU_YEAR_MAX && Math.random() < Math.max(0.3, Math.min(0.95, 0.55 + (cur - 40) * 0.025));
+    if (ok) { sangmuEnlist(user, p, year); taken++; done.push(p); }
+    else delete p.sangmuApply;
+    userResults.push(`${p.name} ${ok ? "합격" : "불합격"}`);
+  });
+  // AI 구단: 28세가 된 미필은 우선, 그다음 2군 미필 중 1~2명
+  state.teams.filter(t => !t.isUser).sort(() => Math.random() - 0.5).forEach(t => {
+    const c = sangmuCandidates(t).filter(p => p.level !== "1군" || (p.age || 25) >= 28)
+      .sort((a, b) => (b.age >= 27) - (a.age >= 27) || getPlayerOvrMetrics(a).current2080 - getPlayerOvrMetrics(b).current2080);
+    let n = 0;
+    const want = rand(1, 3);
+    for (const p of c) {
+      if (taken >= SANGMU_YEAR_MAX || n >= want) break;
+      sangmuEnlist(t, p, year);
+      if (rosterShortage(t)) { p.military = "미필"; delete p.militaryEndYear; delete p.militaryEndMonth; delete p.militaryBranch; p.level = "2군"; p.squad = "SECOND"; continue; }
+      taken++; n++;
+    }
+    ensureTeamLineup(t);
+  });
+  ensureTeamLineup(user);
+  if (userResults.length) pushLeagueNews("영입", { 팀: user.name, 선수: `상무 지원 결과 · ${userResults.join(", ")}`, 금액: "" });
+  return taken;
+}
+// 처음 만들 때: 지난해 입대한 기수(올해 6월 전역)도 채워 둠
+function sangmuIntakeYearBefore() {
+  state.teams.filter(t => !t.isUser).forEach(t => {
+    const c = sangmuCandidates(t).filter(p => p.level !== "1군");
+    const p = c[rand(0, Math.max(0, c.length - 1))];
+    if (!p) return;
+    sangmuEnlist(t, p, state.seasonYear - 1);
+    if (rosterShortage(t)) { p.military = "미필"; delete p.militaryEndYear; delete p.militaryEndMonth; delete p.militaryBranch; p.level = "2군"; p.squad = "SECOND"; }
+    ensureTeamLineup(t);
+  });
+}
+// 만 29세까지 미필이면 강제 입대(현역): 시즌 시작 때 1월 입대 · 다음 해 6월 전역, 복무 중 성장 멈춤
+const FORCED_ENLIST_AGE = 29;
+function forcedEnlistAtSeasonStart(year) {
+  state.teams.forEach(t => {
+    let n = 0;
+    t.roster.forEach(p => {
+      if (p.isForeign || p.military !== "미필" || (p.age || 0) < FORCED_ENLIST_AGE) return;
+      p.military = "복무중"; p.militaryBranch = "현역";
+      p.militaryEndYear = year + 1; p.militaryEndMonth = 6;
+      p.level = "군보류"; p.squad = "MILITARY";
+      delete p.sangmuApply;
+      addCareerEvent(p, "현역 입대", t, year);
+      if (t.isUser) pushLeagueNews("영입", { 팀: t.name, 선수: `${p.name}(${p.pos}) ${p.age}세 미필 · 현역 입대 (${year + 1}년 6월 전역 예정)`, 금액: "" });
+      n++;
+    });
+    if (n) { ensureTeamLineup(t); t.rating = calcTeamRating(t); }
+  });
+}
+function sangmuMidDischarge() {
+  const d = getCurrentSeasonDate();
+  if (d.getMonth() + 1 < 6) return;
+  state.teams.forEach(t => t.roster.forEach(p => {
+    if (p.military === "복무중" && p.militaryEndMonth && p.militaryEndYear && state.seasonYear >= p.militaryEndYear) {
+      p.military = "군필"; delete p.militaryEndYear; delete p.militaryEndMonth;
+      if (p.level === "군보류") { p.level = "2군"; p.squad = "SECOND"; }
+      if (t.isUser) pushLeagueNews("영입", { 팀: t.name, 선수: `${p.name}(${p.pos}) ${p.militaryBranch || "상무"} 전역 · 2군 합류`, 금액: "" });
+    }
+  }));
+}
+function toggleSangmuApply(pid) {
+  const p = getUserTeam().roster.find(x => x.id === pid);
+  if (!p) return;
+  p.sangmuApply = !p.sangmuApply;
+  saveToStorage(); renderDraftTab();
+}
+function sangmuPanelHtml() {
+  const user = getUserTeam();
+  const serving = user.roster.filter(p => p.military === "복무중");
+  const cands = sangmuCandidates(user).sort((a, b) => b.age - a.age);
+  const sm = futuresExtraTeams().find(t => t.extra === "SANGMU");
+  return `<div class="section-title mt-10">상무 지원</div>
+    <div class="sub-info mb-6">만 28세 이하 미필 선수가 지원할 수 있어요. 다음 시즌이 시작될 때 결과가 나오고, 합격하면 1월에 입대해 다음 해 6월에 전역해요(약 18개월). 복무 중에는 퓨처스리그 상무 팀에서 뛰며 성장 보너스를 받아요. 실력이 좋을수록 합격 확률이 높아요.</div>
+    <div class="sub-info mb-6">상무 퓨처스 ${sm ? `${sm.w}승 ${sm.l}패` : "-"} · 우리 구단 복무 ${serving.length}명${serving.length ? ` (${serving.map(p => `${esc(p.name)} ${p.militaryEndYear || ""}${p.militaryEndMonth ? `.${p.militaryEndMonth}` : ""} 전역`).join(", ")})` : ""}</div>
+    ${cands.length ? cands.map(p => { const m = getPlayerOvrMetrics(p); return `<div class="trade-row"><span class="trade-name"><b>${esc(p.name)}</b> <span class="sub-info">${esc(p.pos)} · ${p.age}세 · ${esc(p.level)}</span></span>
+      <span class="trade-meta">현재 ${m.current2080} · 잠재 ${m.potential2080}</span>
+      <button class="btn-xs ${p.sangmuApply ? "btn-main" : "btn-sub"}" onclick="toggleSangmuApply('${p.id}')">${p.sangmuApply ? "지원함 ✓" : "지원"}</button></div>`; }).join("") : `<div class="sub-info">지원할 수 있는 미필 선수가 없어요.</div>`}`;
+}
+function futuresCanPlay(st) {
+  const pool = futuresRoster(st);
+  const pit = pool.filter(p => isPitcherPos(p.pos)).length;
+  return pit >= 5 && pool.length - pit >= 9;
+}
+function sangmuOwnerOf(p) { return (state.teams || []).find(t => t.roster.includes(p)) || null; }
+function allUsedPlayerNames() {
+  return new Set([...(state.teams || []).flatMap(t => t.roster.map(p => p.name)), ...((ulsanTeam && state.futuresExtra) ? (state.futuresExtra.find(t => t.extra === "ULSAN") || {}).roster || [] : []).map(p => p.name)]);
+}
+// 울산 선수 생성: 프로에서 기회를 못 받은 젊은 선수 + 재도전하는 베테랑
+function makeUlsanPlayer(pos, used, i) {
+  const p = generatePlayer(pos, used, 70 + i, null);
+  const vet = Math.random() < 0.35;
+  setAgeWithBirth(p, vet ? rand(28, 34) : rand(20, 27));
+  setPlayerOverallTarget(p, vet ? rand(38, 50) : rand(32, 47));
+  p.potential = vet ? Math.min(p.potential, sampleNormal(45, 6, 30, 60)) : sampleNormal(50, 9, 30, 75);
+  p.military = p.age >= 26 && Math.random() < 0.7 ? "군필" : "미필";
+  p.level = "2군"; p.squad = "SECOND";
+  p.salaryWon = MIN_SALARY_WON;
+  p.ulsanSince = curSeasonYear();
+  ensurePlayerShape(p, i, null);
+  return p;
+}
+function refillUlsanRoster(u) {
+  const used = allUsedPlayerNames();
+  u.roster.forEach(p => used.add(p.name));
+  const need = posList => posList.forEach((pos, i) => u.roster.push(makeUlsanPlayer(pos, used, u.roster.length + i)));
+  const cnt = cond => u.roster.filter(cond).length;
+  const pitchers = cnt(p => isPitcherPos(p.pos)), catchers = cnt(p => p.pos === "C");
+  const want = [];
+  for (let i = pitchers; i < 16; i++) want.push(i % 2 ? "RP" : "SP");
+  for (let i = catchers; i < 3; i++) want.push("C");
+  const fieldPos = ["SS", "2B", "3B", "1B", "CF", "LF", "RF", "SS", "2B", "3B", "CF", "1B", "LF", "RF", "DH"];
+  let k = 0;
+  while (u.roster.length + want.length < ULSAN_ROSTER_SIZE) want.push(fieldPos[k++ % fieldPos.length]);
+  need(want);
+  // 외국인 최대 4명 (아시아 3 + 기타 1). 연봉 총액 10만 달러 이하
+  let foreign = u.roster.filter(p => p.isForeign).length;
+  const domesticPit = () => u.roster.filter(p => !p.isForeign && isPitcherPos(p.pos));
+  while (foreign < ULSAN_FOREIGN_MAX) {
+    const pool = foreign % 2 === 0 ? domesticPit() : u.roster.filter(p => !p.isForeign && !isPitcherPos(p.pos) && p.pos !== "C");
+    const p = pool[rand(0, pool.length - 1)];
+    if (!p) break;
+    makeForeignPlayer(p, foreign === 3 ? "REG" : "ASIA", used);
+    setPlayerOverallTarget(p, rand(42, 52));
+    p.salaryWon = rand(6, 13) * 10000000;
+    p.contract = { years: 1, salary: p.salaryWon, option: null };
+    foreign++;
+  }
+  u.roster.forEach((p, i) => { if (!p.number) p.number = i + 1; });
+}
+function ulsanFeeWon(p) {
+  if (p.isForeign) return Math.max(5000000, Math.round((p.salaryWon || 0) / 10 / 1000000) * 1000000); // 외국인: 월급 1개월 수준
+  const m = getPlayerOvrMetrics(p);
+  return Math.round((30000000 + Math.max(0, m.current2080 - 35) * 4000000 + Math.max(0, m.potential2080 - 50) * 2000000) / 1000000) * 1000000;
+}
+function ulsanMovesLeft() {
+  const u = ulsanTeam();
+  if (!u.moves || u.moves.year !== state.seasonYear) u.moves = { year: state.seasonYear, n: 0 };
+  return Math.max(0, ULSAN_MOVE_LIMIT - u.moves.n);
+}
+function ulsanWindowOpen() { return isTradeWindowOpen(); }
+function ulsanMoveBlock(team, p) {
+  if (!ulsanWindowOpen()) return "울산 선수 영입은 포스트시즌이 끝난 다음 날부터 7월 31일까지만 할 수 있어요.";
+  if (ulsanMovesLeft() <= 0) return `올해 울산에서 1군 구단으로 갈 수 있는 인원(${ULSAN_MOVE_LIMIT}명)이 다 찼어요.`;
+  const c = canSignPlayer(team, p);
+  if (!c.ok) return c.reason;
+  return foreignTeamCapBlock(team, p.salaryWon || MIN_SALARY_WON, p) || "";
+}
+function doUlsanMove(team, p) {
+  const u = ulsanTeam();
+  const fee = ulsanFeeWon(p);
+  u.roster = u.roster.filter(x => x.id !== p.id);
+  ulsanMovesLeft(); u.moves.n += 1;
+  team.tradeCashWon = (team.tradeCashWon || 0) + fee;
+  const sal = p.isForeign ? p.salaryWon : Math.max(MIN_SALARY_WON, Math.round((MIN_SALARY_WON + fee * 0.4) / 1000000) * 1000000);
+  addCareerEvent(p, `${ULSAN_NAME} 입단`, { name: ULSAN_NAME }, p.ulsanSince || state.seasonYear);
+  delete p.ulsanSince;
+  addPlayerToTeam(team, p, sal, `${ULSAN_NAME}에서 이적`);
+  ensureTeamBoardAndBudget(team);
+  pushLeagueNews("영입", { 팀: team.name, 선수: `${p.name}(${p.pos}) ← ${ULSAN_NAME} · 이적료 ${formatWon(fee)}`, 금액: salaryText(p), 출신지역: "", 출신고: "", 출신대: "" });
+  return fee;
+}
+function signUlsanPlayer(pid) {
+  const team = getUserTeam(), u = ulsanTeam();
+  const p = u.roster.find(x => x.id === pid);
+  if (!p) return;
+  const block = ulsanMoveBlock(team, p);
+  if (block) { notify(block); return; }
+  const fee = ulsanFeeWon(p);
+  if (!confirm(`${p.name}(${p.pos} · ${p.age}세)을(를) ${ULSAN_NAME}에서 데려올까요?\n\n이적료 ${formatWon(fee)} (예산에서 빠짐)\n올해 남은 울산 이적 인원: ${ulsanMovesLeft()}명\n\n영입 선수는 2군에 등록됩니다.`)) return;
+  doUlsanMove(team, p);
+  refillUlsanRoster(u);
+  saveNow(); renderAll();
+  notify(`${p.name} 영입 완료! 이적료 ${formatWon(fee)}를 냈고 2군에 등록됐어요.`);
+}
+// AI 구단: 매주, 2군 평균보다 확실히 나은 울산 선수가 있으면 가끔 영입
+function aiUlsanWeekly() {
+  const u = ulsanTeam();
+  if (!u || !ulsanWindowOpen() || ulsanMovesLeft() <= 0 || Math.random() > 0.25) return;
+  const best = [...u.roster].sort((a, b) => getPlayerOvrMetrics(b).current2080 - getPlayerOvrMetrics(a).current2080).slice(0, 3);
+  for (const t of [...state.teams].filter(t => !t.isUser).sort(() => Math.random() - 0.5)) {
+    const two = t.roster.filter(x => x.level === "2군");
+    const avg = two.length ? two.reduce((a, x) => a + getPlayerOvrMetrics(x).current2080, 0) / two.length : 40;
+    const pick = best.find(p => getPlayerOvrMetrics(p).current2080 >= avg + 4 && !ulsanMoveBlock(t, p) && aiCapFits(t, capAddOf([p])));
+    if (pick) { doUlsanMove(t, pick); refillUlsanRoster(u); return; }
+  }
+}
+// 오프시즌: 나이 +1, 기록 정리, 35세 이상·부진 선수 정리 후 새 선수로 채움
+function ulsanNewSeason() {
+  const u = ulsanTeam();
+  if (!u) return;
+  u.w = 0; u.l = 0;
+  futuresExtraTeams().forEach(t => { t.w = 0; t.l = 0; });
+  u.roster.forEach(p => { p.age = (p.age || 25) + 1; p.lastStats2 = { ...(p.stats2 || createEmptyStats()) }; p.stats2 = createEmptyStats(); p.recentPitchLog3d = []; if (p.injury) p.injury = null; });
+  u.roster = u.roster.filter(p => {
+    const m = getPlayerOvrMetrics(p);
+    if (p.age >= 35) return false;
+    if (!p.isForeign && m.current2080 < 32 && Math.random() < 0.5) return false;
+    return Math.random() > 0.12; // 일부는 스스로 떠남
+  });
+  refillUlsanRoster(u);
+}
+function ulsanMarketHtml() {
+  const team = getUserTeam(), u = ulsanTeam();
+  const open = ulsanWindowOpen(), left = ulsanMovesLeft();
+  const ctx = scoutCtx(team);
+  const st = p => {
+    const s = p.stats2 || {};
+    if (isPitcherPos(p.pos)) return s.ipOuts ? `${s.g}경기 ${(s.er * 27 / s.ipOuts).toFixed(2)} ${s.w}승${s.l}패${s.sv ? ` ${s.sv}세` : ""}` : "기록 없음";
+    return s.ab ? `${s.g}경기 ${(s.h / s.ab).toFixed(3).replace(/^0/, "")} ${s.hr}홈런` : "기록 없음";
+  };
+  const rows = [...u.roster].sort((a, b) => getPlayerOvrMetrics(b).current2080 - getPlayerOvrMetrics(a).current2080).map(p => {
+    const m = getPlayerOvrMetrics(p);
+    const block = ulsanMoveBlock(team, p);
+    return `<div class="trade-row"><span class="trade-name"><b>${esc(p.name)}</b> <span class="sub-info">${esc(p.pos)} · ${p.age}세${p.isForeign ? ` · ${esc(p.nationality)}` : ""}</span>${scoutTagHtml(team, p, ctx)}</span>
+      <span class="trade-meta">현재 ${m.current2080} · 잠재 ${m.potential2080} · 퓨처스 ${st(p)} · 이적료 ${formatWon(ulsanFeeWon(p))}</span>
+      <button class="btn-xs ${block ? "btn-sub" : "btn-main"}" ${block ? `title="${esc(block)}"` : ""} onclick="signUlsanPlayer('${p.id}')">영입</button></div>`;
+  }).join("");
+  return `<div class="sub-info mb-8">${ULSAN_NAME}는 퓨처스리그에 참가하는 독립구단이에요. 1군 구단은 이적료를 내고 선수를 데려올 수 있어요.<br>
+    영입 기간: 포스트시즌 끝난 다음 날 ~ 7월 31일 · ${open ? "<b class='money-pos'>지금 영입 가능</b>" : "<span class='res-loss'>지금은 영입 기간이 아니에요</span>"} · 올해 남은 이적 인원 <b>${left}/${ULSAN_MOVE_LIMIT}명</b> (리그 전체)</div>
+    <div class="sub-info mb-8">선수단 ${u.roster.length}명 · 외국인 ${u.roster.filter(p => p.isForeign).length}/${ULSAN_FOREIGN_MAX}명 · 퓨처스 ${u.w}승 ${u.l}패</div>${rows}`;
+}
+
 // 퓨처스 개인 기록은 p.stats2 (1군 기록·통산과 분리)
 function ensureStats2(p) { if (!p.stats2) p.stats2 = createEmptyStats(); return p.stats2; }
 function futuresRoster(st) {
+  if (st.extra === "SANGMU") return sangmuPlayers().filter(p => !p.injury);
+  if (st.extra === "ULSAN") return (st.roster || []).filter(p => !p.injury);
   const ft = getFirstTeamByCode(st.firstTeamCode);
   return ft ? ft.roster.filter(p => p.level === "2군" && !p.injury) : [];
 }
@@ -3774,7 +4072,7 @@ function applyFuturesSide(side, oppSide) {
   buildBatterLines(batters, oppSide.starter, runs).forEach(L => { addBatterLine(ensureStats2(L.p), L); g(L.p); });
 }
 function simulateFuturesDay() {
-  const teams = state.secondTeams || [];
+  const teams = [...(state.secondTeams || []), ...futuresExtraTeams().filter(futuresCanPlay)];
   if (teams.length < 2 || Math.random() > 0.8) return;
   const shuffled = [...teams].sort(() => Math.random() - 0.5);
   for (let i = 0; i + 1 < shuffled.length; i += 2) {
@@ -3887,6 +4185,7 @@ function runSingleDayStep(options = {}) {
   processDeficitDaily();
   processFaCompDaily();
   if (isWeeklyTick) aiWeeklyRosterMoves();
+  if (isWeeklyTick) { try { aiUlsanWeekly(); sangmuMidDischarge(); } catch (e) { console.warn(e); } }
   if (isWeeklyTick) processExtensionRequestsWeekly();
   if (isWeeklyTick) updateUnhappyWeekly();
   if (isWeeklyTick) aiTradesWeekly();
@@ -3894,7 +4193,10 @@ function runSingleDayStep(options = {}) {
   if (isWeeklyTick) aiDeficitCleanupWeekly();
 
   const dayResults = [];
-  matchups.forEach(({ home, away }) => {
+  if (!isMakeupDay) assignSecondHomeVenues(matchups);
+  matchups.forEach(({ home, away, venue }) => {
+    home._venue = venue || null;
+    try {
     // 직접 지휘: 내 경기는 준비만 하고 경기 화면에서 진행
     if (options.liveUser && (home.isUser || away.isUser)) {
       const ctx = prepareGameContext(home, away, true);
@@ -3906,9 +4208,10 @@ function runSingleDayStep(options = {}) {
       dayResults.unshift(`<span class="highlight">[내 팀] ${esc(ctx.msg)}</span>`);
       return;
     }
-    const res = simulateDetailedGame(home, away, true);
+    const res = simulateDetailedGame(home, away, true) + (venue ? ` · ${venue}(제2 홈구장)` : "");
     if (home.isUser || away.isUser) dayResults.unshift(`<span class="highlight">[내 팀] ${esc(res)}</span>`);
     else dayResults.push(esc(res));
+    } finally { delete home._venue; }
   });
   const dayTitle = `${state.seasonYear} · ${formatGameDateLabel(state.seasonYear, state.gamesPlayed)}${isMakeupDay ? " 잔여 일정" : ` · ${state.gamesPlayed}경기일`}`;
   // 날짜별로 묶어 저장 (뉴스 탭에서 접었다 펼침). items는 이스케이프된 HTML 한 줄씩
@@ -4078,7 +4381,7 @@ function renderActiveTab(tabName) {
 // 헤더 + 지금 보이는 화면만 다시 그림 (상세 페이지가 열려 있으면 상세 페이지도 갱신)
 function renderAll() {
   if (!state) return;
-  try { ensureAllScouters(); ensureStaffRulesOnce(); ensureOpBudgetOnce(); ensureCapRuleOnce(); } catch (e) { console.error(e); }
+  try { ensureAllScouters(); ensureStaffRulesOnce(); ensureOpBudgetOnce(); ensureCapRuleOnce(); ensureSecondHomeOnce(); futuresExtraTeams(); } catch (e) { console.error(e); }
   applyThemeFromState();
   renderHeader();
   const activeView = document.querySelector(".view.active");
@@ -4496,9 +4799,9 @@ function renderStandings() {
     `;
   }).join(""));
 
-  const sTeams = sortByWinPct(state.secondTeams || []);
+  const sTeams = sortByWinPct([...(state.secondTeams || []), ...futuresExtraTeams()]);
   setHtml("secondStandingsBody", sTeams.map((st, idx) => {
-    const ft = getFirstTeamByCode(st.firstTeamCode);
+    const ft = st.extra ? { name: st.extra === "SANGMU" ? "국군체육부대" : "독립구단" } : getFirstTeamByCode(st.firstTeamCode);
     return `
       <tr>
         <td>${idx + 1}</td>
@@ -5111,7 +5414,7 @@ const DRAFT_SUBS = ["ROOKIE", "SECOND_DRAFT", "CAMP_MIL", "TRYOUT"];
 function switchMarketSubTab(sub) {
   activeMarketSubTab = sub;
   if (sub === "SALARY" || sub === "ARB_POST") { openSalaryTalksTab(sub === "SALARY" ? "SALTALK" : "ARB"); return; }
-  showSubPanels("marketPanel_", ["FA", "WAIVER", "TRADE", "COACH"], sub);
+  showSubPanels("marketPanel_", ["FA", "WAIVER", "ULSAN", "TRADE", "COACH"], sub);
   showSubPanels("draftPanel_", DRAFT_SUBS, sub);
   markSubTab("market", sub);
   if (DRAFT_SUBS.includes(sub)) { activeDraftSubTab = sub; renderDraftTab(); }
@@ -5207,6 +5510,8 @@ function renderMarketTab() {
     renderSalaryTalks();
   } else if (activeMarketSubTab === "WAIVER") {
     renderFreeAgentMarket();
+  } else if (activeMarketSubTab === "ULSAN") {
+    setHtml("ulsanMarketBox", ulsanMarketHtml());
   } else if (activeMarketSubTab === "TRADE") {
     renderTradeMarket();
   } else if (activeMarketSubTab === "ARB_POST") {
@@ -5259,7 +5564,8 @@ function renderDraftTab() {
 
   renderSecondDraftPanel();
   byId("campMilitaryBox").innerHTML = `
-    <div class="sub-info">스프링캠프 훈련 방향(타격/투구/수비/체력/균형) 및 만 27세 이하 미필 상무 지원(연간 최대 30명) 관리</div>
+    <div class="sub-info">스프링캠프 훈련 방향(타격/투구/수비/체력/균형) 및 미필 선수 상무 지원(연간 최대 30명) 관리</div>
+    ${sangmuPanelHtml()}
   `;
 }
 
@@ -5866,6 +6172,7 @@ function teamInfoHtml(team) {
       ["연고지 / 홈구장", esc(team.city || "-")],
       ["연고 지역", esc(team.homeRegion || "-")],
       ["구장 수용인원", `${(team.stadiumCap || 0).toLocaleString()}명`],
+      ["제2 홈구장", team.secondHome ? `${esc(team.secondHome)} (시즌 ${SECOND_HOME_GAMES}경기 안팎)` : "없음"],
       ["2군", st2 ? `${esc(st2.name)}${st2.city ? ` · ${esc(st2.city)}` : ""}` : "-"],
       ["영구결번", (team.retiredNumbers || []).length ? team.retiredNumbers.map(n => { const i = (team.retiredNumberInfo || []).find(x => x.num === n); return `#${n}${i ? ` ${esc(i.name)}(${i.year})` : ""}`; }).join(", ") : "없음"]
     ]))}
@@ -5904,6 +6211,8 @@ function renderTeamDetailPage() {
   setVal("tBasic2Name", st2 ? st2.name : "");
   { const fl = futuresStadiumList(); setHtml("tBasic2City", stadiumOptionsHtml(fl, st2 ? (st2.city || fl[FUTURES_DEFAULT_BY_TEAM[team.id] ?? 0] || "") : "")); }
   setHtml("tBasicCity", stadiumOptionsHtml(stadiumList(), team.city || ""));
+  setHtml("tBasicSecondHome", `<option value="">없음</option>` + stadiumOptionsHtml(stadiumList().filter(x => x.name !== team.city), team.secondHome || ""));
+  setVal("tBasicSecondHome", team.secondHome || "");
   { const share = stadiumSharers(team); setText("tBasicCityHint", share.length ? `${share.map(t => t.name).join(", ")}와(과) 같은 구장을 써요.` : ""); }
   setVal("tBasicHomeRegion", team.homeRegion || "서울");
   setVal("tBasicStadiumCap", team.stadiumCap || 20000);
@@ -6049,6 +6358,7 @@ function saveTeamBasicEditor() {
   const newCity = getVal("tBasicCity").trim() || team.city;
   if (newCity !== team.city) { team.parkR = undefined; team.parkHr = undefined; } // 구장을 바꾸면 파크팩터는 새 구장 기본값
   team.city = newCity;
+  { const sh = getVal("tBasicSecondHome", team.secondHome || ""); team.secondHome = sh && sh !== newCity ? sh : ""; }
   const shortVal = getVal("tBasicShort").trim().slice(0, 4);
   team.shortName = shortVal || null;
   const region = getVal("tBasicHomeRegion", team.homeRegion);
@@ -6558,6 +6868,7 @@ function savePlayerAdvancedEditor() {
       p.militaryBranch = getVal("pAdvMilBranch", "상무") || "상무";
       const ey = parseInt(getVal("pAdvMilEndYear"), 10);
       p.militaryEndYear = Number.isNaN(ey) ? state.seasonYear + 1 : Math.max(state.seasonYear, ey);
+      delete p.militaryEndMonth;
       p.level = "군보류"; p.squad = "MILITARY";
     } else {
       delete p.militaryEndYear;
@@ -6755,6 +7066,7 @@ function renderStaffDetailPage() {
   if (state.advancedEditorEnabled) {
     setVal("sAdvRole", staff.role);
     setVal("sAdvSubRole", staff.subRole || "");
+    syncAdvSubRoleLock();
     advSalarySet("s", staff.salaryWon, !!(staff.nationality && staff.nationality !== "대한민국"));
     setVal("sAdvYears", String(staff.contractYears || 1));
     setVal("sAdvAutoExtend", String(Boolean(staff.autoExtend)));
@@ -7026,7 +7338,9 @@ function releaseUserCoach(stayOnPage = false) {
   releaseCoachToMarket(ownerObj, staff, is2nd ? `${parentTeam.name} 2군` : parentTeam.name, "해고");
   markRoleVacantIfUncovered(ownerObj, parentTeam, firedSub);
   if (deputy) {
-    deputy.role = "감독"; deputy.interim = true;
+    const depSub = deputy.subRole || "";
+    deputy.role = "감독"; deputy.interim = true; deputy.subRole = ""; // 감독은 겸임 불가
+    if (depSub) markRoleVacantIfUncovered(ownerObj, parentTeam, depSub);
     ownerObj.vacantRoles = [...new Set([...(ownerObj.vacantRoles || []), "수석코치"])];
   } else {
     ownerObj.vacantRoles = [...new Set([...(ownerObj.vacantRoles || []), role])];
@@ -7054,6 +7368,15 @@ function extendUserCoach(years) {
   staff.salaryWon = newSal;
   saveToStorage();
   renderStaffDetailPage();
+}
+// 심화 에디터: 보직이 감독·단장이면 겸임 칸을 잠금
+function syncAdvSubRoleLock() {
+  const r = getVal("sAdvRole"), el = byId("sAdvSubRole");
+  if (!el) return;
+  const lock = r === "감독" || r === "단장";
+  el.disabled = lock;
+  if (lock) el.value = "";
+  el.title = lock ? "감독·단장은 겸임할 수 없어요" : "";
 }
 function subRoleSelectHtml(staff) {
   if (staff.role === "감독" || staff.role === GM_ROLE) return `<div class="sub-info mt-10">감독·단장은 겸임할 수 없어요.</div>`;
@@ -9596,6 +9919,27 @@ function fixSharedStadiumHomes(matchups) {
   });
   matchups.forEach(m => { if (stadiumSharersCount(m.home) > 0) tally[m.home.id] = (tally[m.home.id] || 0) + 1; });
 }
+// 제2 홈구장: 시즌에 약 6경기를 그 구장에서. 남은 홈경기 수에 맞춰 확률을 조절해 거의 정확히 6경기
+const SECOND_HOME_GAMES = 6;
+function assignSecondHomeVenues(matchups) {
+  const used = new Set(matchups.map(m => stadiumKeyOf(m.home)));
+  matchups.forEach(m => {
+    const t = m.home, v = t.secondHome;
+    if (!v || used.has(v) || !stadiumList().some(x => x.name === v)) return;
+    if (!t.secondHomeTally || t.secondHomeTally.year !== state.seasonYear) t.secondHomeTally = { year: state.seasonYear, n: 0 };
+    const left = SECOND_HOME_GAMES - t.secondHomeTally.n;
+    if (left <= 0) return;
+    const homeLeft = Math.max(1, (SEASON_GAMES - (state.gamesPlayed || 0)) / 2);
+    if (Math.random() < left / homeLeft) { m.venue = v; used.add(v); t.secondHomeTally.n += 1; }
+  });
+}
+// 기본 제2 홈구장 (한 번만): 대구 → 포항, 대전 → 청주, 부산 → 울산
+function ensureSecondHomeOnce() {
+  if (state.secondHomeV === 1) return;
+  const map = [["삼성라이온즈파크", "포항 야구장"], ["한화생명", "청주 야구장"], ["사직", "울산 문수야구장"]];
+  state.teams.forEach(t => { if (t.secondHome === undefined) { const hit = map.find(([k]) => (t.city || "").includes(k)); t.secondHome = hit ? hit[1] : ""; } });
+  state.secondHomeV = 1;
+}
 function stadiumSharersCount(team) { const k = stadiumKeyOf(team); return k ? state.teams.filter(t => t !== team && stadiumKeyOf(t) === k).length : 0; }
 function parkPresetFor(team) {
   const name = `${(team && (team.stadium || team.city)) || ""}`;
@@ -9605,6 +9949,7 @@ function parkPresetFor(team) {
   return hit ? { r: hit[1], hr: hit[2] } : { r: 100, hr: 100 };
 }
 function getParkFactor(team) {
+  if (team && team._venue) return parkPresetFor({ city: team._venue }); // 제2 홈구장 경기
   const d = parkPresetFor(team);
   return {
     r: Number.isFinite(team && team.parkR) ? team.parkR : d.r,
@@ -11911,7 +12256,7 @@ function liveMakeSide(team, batters, starter) {
 }
 
 function createLiveGame(ctx) {
-  livePark = getParkFactor(ctx.homeTeam);
+  livePark = ctx.venue ? parkPresetFor({ city: ctx.venue }) : getParkFactor(ctx.homeTeam);
   const g = {
     ctx,
     away: liveMakeSide(ctx.awayTeam, ctx.awayBatters, ctx.awayStarter),
@@ -12748,7 +13093,7 @@ function openLiveGame(ctx, onDone) {
   const temp = { 4: 15, 5: 21, 6: 25, 7: 28, 8: 29, 9: 24, 10: 17 }[month] + rand(-3, 3);
   const sky = ["맑음", "맑음", "구름 조금", "흐림"][rand(0, 3)];
   const windDir = ["좌측 외야로", "우측 외야로", "홈 쪽으로", "중앙 외야로"][rand(0, 3)];
-  g.pre = { attendance: typeof ctx.att === "number" ? ctx.att : Math.round(cap * fill / 10) * 10, temp, sky, wind: `${windDir} ${rand(1, 6)}m/s`, stadium: home.stadium || home.city || "홈구장", park: parkFactorText(home) };
+  g.pre = { attendance: typeof ctx.att === "number" ? ctx.att : Math.round(cap * fill / 10) * 10, temp, sky, wind: `${windDir} ${rand(1, 6)}m/s`, stadium: ctx.venue ? `${ctx.venue} (제2 홈구장)` : home.stadium || home.city || "홈구장", park: ctx.venue ? (f => `파크팩터 득점 ${f.r} · 홈런 ${f.hr}`)(parkPresetFor({ city: ctx.venue })) : parkFactorText(home) };
   livePush(g, `플레이볼! 선발 ${esc(g.away.pitchers[0].p.name)} vs ${esc(g.home.pitchers[0].p.name)}`);
   g.log[0].text = g.log[0].text.replace(/^1회초 /, "");
   byId("liveGameScreen").style.display = "flex";
