@@ -35,7 +35,7 @@ const NATIONALITIES = [
 const PITCH_TYPES = ["직구", "슬라이더", "커브", "체인지업", "포크", "커터", "싱커"];
 const FIELD_POS_LIST = ["C", "1B", "2B", "3B", "SS", "LF", "CF", "RF"];
 const LINEUP_DEFENSE_SLOTS = ["C", "1B", "2B", "3B", "SS", "LF", "CF", "RF", "DH"];
-const BULLPEN_ROLES = ["필승조", "추격조", "원포인트", "스윙맨"];
+const BULLPEN_ROLES = ["필승조", "추격조", "롱릴리프", "원포인트", "스윙맨"];
 const PITCHER_SPECIFIC_ROLES = ["선발", "롱릴리프", "셋업", "마무리", "추격조"];
 
 const SECOND_REQUIRED_COACH_ROLES = ["감독", "투수코치", "타격코치"];
@@ -5253,11 +5253,14 @@ function renderPitchingStaff(firstTeam, target, pitchers, rotSize) {
   }).join(""));
 
   // 불펜: 보직(마무리/셋업/필승조/추격조/원포인트/스윙맨)
-  const pen = pitchers.filter(p => !inRotation.has(p.id)).sort((a, b) => (b.id === target.closerId) - (a.id === target.closerId) || (b.id === target.setupId) - (a.id === target.setupId) || (lvStats(b).ipOuts || 0) - (lvStats(a).ipOuts || 0));
+  // 보직 순서대로 자동 정렬: 마무리 → 셋업 → 필승조 → 추격조 → 롱릴리프 → 원포인트 → 스윙맨 (같은 보직은 이닝 많은 순)
   const roleOpts = ["마무리", "셋업", ...BULLPEN_ROLES];
+  const penRole = p => p.id === target.closerId ? "마무리" : p.id === target.setupId ? "셋업" : (target.rpRoles[p.id] || "추격조");
+  const roleRank = p => { const i = roleOpts.indexOf(penRole(p)); return i < 0 ? 99 : i; };
+  const pen = pitchers.filter(p => !inRotation.has(p.id)).sort((a, b) => roleRank(a) - roleRank(b) || (lvStats(b).ipOuts || 0) - (lvStats(a).ipOuts || 0));
   setHtml("bullpenRoleList", pen.length ? `<div class="table-wrap"><table class="lu-pen"><thead><tr><th>투</th><th>불펜</th><th>보직</th><th>이닝</th><th>K/9</th><th>ERA</th><th>세</th><th>홀</th><th>최근 투구</th></tr></thead><tbody>${pen.map(p => {
     const s = { ...createEmptyStats(), ...lvStats(p) };
-    const role = p.id === target.closerId ? "마무리" : p.id === target.setupId ? "셋업" : (target.rpRoles[p.id] || "추격조");
+    const role = penRole(p);
     return `<tr><td>${p.throws}</td><td class="ta-left">${nameLink(p)}</td>
       <td><select class="role-select" aria-label="${esc(p.name)} 보직" onchange="updateBullpenRole('${p.id}', this.value)">${optionsHtml(roleOpts.map(r => [r, r]), role)}</select></td>
       <td>${ipText(s.ipOuts)}</td><td>${per9(s.k, s.ipOuts)}</td><td>${per9(s.er, s.ipOuts)}</td><td>${s.sv}</td><td>${s.hld}</td><td>${lastPitch(p)}</td></tr>`;
@@ -12871,7 +12874,12 @@ function liveAiPickReliever(g, side) {
   const byId = id => pen.find(x => x.p.id === id);
   if (g.inning >= 9 && lead >= 1 && lead <= 3 && byId(side.team.closerId)) return byId(side.team.closerId).p;
   if (g.inning >= 8 && lead >= 0 && lead <= 3 && byId(side.team.setupId)) return byId(side.team.setupId).p;
-  const score = x => pitcherOvr(x.p) - x.recentPitches * 0.4 - (x.yest ? 6 : 0)
+  // 보직 가산: 접전 후반엔 필승조, 초반 조기 강판엔 롱릴리프, 지고 있을 땐 추격조
+  const role = x => (side.team.rpRoles || {})[x.p.id] || "추격조";
+  const roleBonus = x => role(x) === "필승조" ? (g.inning >= 7 && Math.abs(lead) <= 3 ? 8 : -3)
+    : role(x) === "롱릴리프" ? (g.inning <= 5 ? 10 : -4)
+    : role(x) === "추격조" ? (lead < 0 ? 5 : 0) : 0;
+  const score = x => pitcherOvr(x.p) - x.recentPitches * 0.4 - (x.yest ? 6 : 0) + roleBonus(x)
     - ([side.team.closerId, side.team.setupId].includes(x.p.id) ? 30 : 0);
   return pen.sort((a, b) => score(b) - score(a))[0].p;
 }
