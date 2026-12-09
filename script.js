@@ -297,6 +297,8 @@ const ROSTER_TEMPLATE_60 = [
 const NEWS_TEMPLATES = {
   방출: ["{팀}, {선수} 방출 결정 ({출신지역}·{출신고})"],
   영입: ["{팀}, {선수} 영입 발표 ({금액})"],
+  등록: ["{팀}, {선수} 1군 등록"],
+  말소: ["{팀}, {선수} 1군 등록 말소"],
   계약: ["{팀} · {선수} {금액}"],
   트레이드: ["{팀} 트레이드 성사: {선수} 합류 ({금액})"],
   FA: ["{팀}, FA {선수}와 계약 체결 ({금액})"],
@@ -2720,8 +2722,18 @@ function pushLeagueNews(category, vars = {}, customDateLabel = null) {
   return entry;
 }
 
+// 예전 세이브: 1군 등록/말소가 [영입]/[방출] 뉴스로 저장돼 있던 것을 등록/말소로 고쳐 보여줌
+function fixSquadMoveNews(n) {
+  if (!n || (n.category !== "영입" && n.category !== "방출")) return n;
+  const t = String(n.title || "");
+  let m = n.category === "영입" && t.match(/^(.+?, #\S+ .+?\([A-Z0-9]+\)) 1군 영입 발표/);
+  if (m) return { ...n, category: "등록", title: `${m[1]} 1군 등록` };
+  m = n.category === "방출" && t.match(/^(.+?, #\S+ .+?\([A-Z0-9]+\)) 2군 방출 결정/);
+  if (m) return { ...n, category: "말소", title: `${m[1]} 1군 등록 말소` };
+  return n;
+}
 function getSortedChronologicalNews() {
-  return [...(state.news || [])].sort((a, b) => {
+  return [...(state.news || [])].map(fixSquadMoveNews).sort((a, b) => {
     if ((b.year || 2026) !== (a.year || 2026)) return (b.year || 2026) - (a.year || 2026);
     if ((b.gameNo || 0) !== (a.gameNo || 0)) return (b.gameNo || 0) - (a.gameNo || 0);
     return (b.timestamp || 0) - (a.timestamp || 0);
@@ -5052,9 +5064,9 @@ function togglePlayerSquad(teamId, playerId) {
   if (player.level === "IL") player.injury = null;
   player.level = nextLevel;
   player.squad = nextLevel === "1군" ? "FIRST" : "SECOND";
-  pushLeagueNews(nextLevel === "1군" ? "영입" : "방출", {
+  pushLeagueNews(nextLevel === "1군" ? "등록" : "말소", {
     팀: team.name,
-    선수: `#${player.number} ${player.name}(${player.pos}) ${nextLevel}`,
+    선수: `#${player.number} ${player.name}(${player.pos})`,
     금액: salaryText(player),
     출신지역: player.birthRegion || "",
     출신고: player.highSchool || "",
