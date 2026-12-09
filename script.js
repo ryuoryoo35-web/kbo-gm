@@ -4820,6 +4820,15 @@ function renderPitchingStaff(firstTeam, target, pitchers, rotSize) {
 // AI 자동 추천: 수비 위치별로 그 포지션 숙련도까지 반영해 가장 적합한 타자를 배치하고,
 // 로테이션(선발 능력순)·마무리·셋업도 비어 있으면 채움.
 // 기존 문제: ① 포지션 무시하고 타격 상위 9명을 C·1B… 순서로 배정 ② 2군 라인업인데 1군 선수까지 후보에 포함
+// 타순 모두 지우기: 지금 보고 있는 타순(대 우투/대 좌투)의 9자리를 비움. [되돌리기]로 원래대로, [저장]해야 확정
+function clearLineupSlots() {
+  const { target } = getActiveLineupTargetTeam();
+  ensureLineupSlots(target);
+  target.lineups[activeBatterSplit] = createEmptyLineupSlots();
+  luClearedKey = activeBatterSplit; // 빈 타순을 기본 타순으로 다시 채우지 않음
+  renderLineup();
+}
+let luClearedKey = null;
 function autoFillBestLineup() {
   const { target, rosterSource } = getActiveLineupTargetTeam();
   ensureLineupSlots(target);
@@ -4894,7 +4903,8 @@ function renderLineup() {
   renderPitchingStaff(firstTeam, target, pitchers, rotSize);
 
   // 야수 1~9번 타순 & 중복 불가 포지션 (비어 있으면 실제 경기에 쓰는 기본 타순으로 미리 채워 보여줌)
-  if (!target.lineups[activeBatterSplit].some(x => x.playerId)) {
+  if (luClearedKey === activeBatterSplit && !luDirty()) luClearedKey = null;
+  if (luClearedKey !== activeBatterSplit && !target.lineups[activeBatterSplit].some(x => x.playerId)) {
     const base = (Array.isArray(target.lineup) ? target.lineup : []).map(id => batters.find(p => p.id === id)).filter(p => p && !p.injury);
     batters.filter(p => !base.includes(p) && !p.injury).sort((a, b) => batterOvr(b) - batterOvr(a)).forEach(p => { if (base.length < 9) base.push(p); });
     if (base.length) {
