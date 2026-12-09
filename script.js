@@ -5370,6 +5370,7 @@ function refreshPlayerCareerPreview() {
 // 선수 심화 에디터 숫자 칸: [요소 id, 선수 속성, 최소, 최대]  → 화면 채우기·저장을 같은 목록으로 처리
 const PLAYER_ADV_FIELDS = [
   ["pAdvAge", "age", 18, 46],
+  ["pAdvServiceDays", "serviceDays", 0, 5000],
   ["pAdvPotential", "potential", 20, 99],
   ["pAdvDurability", "durability", 20, 99],
   ["pAdvStuff", "stuff", 20, 99],
@@ -5446,7 +5447,9 @@ function renderPlayerDetailPage() {
     onMilitaryEditChange();
     setVal("pAdvThrows", p.throws);
     setVal("pAdvBats", p.bats);
-    PLAYER_ADV_FIELDS.forEach(([id, key]) => setVal(id, p[key]));
+    PLAYER_ADV_FIELDS.forEach(([id, key]) => setVal(id, p[key] ?? 0));
+    setVal("pAdvCareerLog", careerLogToText(ensureCareerLog(p, team && team.id !== -1 ? team : null)));
+    refreshServicePreview();
     PITCH_TYPES.forEach(k => setVal(`pAdvPitch_${k}`, p.pitches[k] || 0));
     FIELD_POS_LIST.forEach(pos => setVal(`pAdvPosRating_${pos}`, p.posRatings[pos] || 50));
   }
@@ -5494,6 +5497,27 @@ function savePlayerBasicEditor() {
 function onMilitaryEditChange() {
   const serving = getVal("pAdvMilitary") === "복무중";
   ["pAdvMilBranch", "pAdvMilEndYear"].forEach(id => { const el = byId(id); if (el) el.style.display = serving ? "" : "none"; });
+}
+// 입단·이적 기록 ↔ 편집 칸: 한 줄에 "연도 | 내용 | 팀"
+function careerLogToText(log) { return (log || []).map(e => `${e.y} | ${e.text}${e.team ? ` | ${e.team}` : ""}`).join("\n"); }
+function parseCareerLogText(txt) {
+  if (txt == null) return null;
+  const out = [];
+  String(txt).split(/\r?\n/).forEach(line => {
+    const t = line.trim();
+    if (!t) return;
+    const parts = t.split("|").map(x => x.trim());
+    const m = parts[0].match(/^(\d{4})/);
+    if (!m) return;
+    const text = parts.length > 1 ? parts[1] : parts[0].replace(/^\d{4}\s*년?\s*/, "");
+    if (!text) return;
+    out.push({ y: parseInt(m[1], 10), text: text.slice(0, 60), team: (parts[2] || "").slice(0, 24) });
+  });
+  return out.sort((a, b) => a.y - b.y);
+}
+function refreshServicePreview() {
+  const d = clampInt(getVal("pAdvServiceDays"), 0, 5000, 0);
+  setText("pAdvServicePreview", `${Math.floor(d / 145)}시즌 ${d % 145}일 · ${d >= 145 * 8 ? "FA 자격 충족" : `FA 자격까지 ${145 * 8 - d}일`} (145일 = 1시즌)`);
 }
 function savePlayerAdvancedEditor() {
   if (!state.advancedEditorEnabled) {
@@ -5557,6 +5581,7 @@ function savePlayerAdvancedEditor() {
   if (["L", "R", "S"].includes(batsVal)) p.bats = batsVal;
 
   PLAYER_ADV_FIELDS.forEach(([id, key, min, max]) => { p[key] = clampInt(getVal(id), min, max, p[key]); });
+  { const parsed = parseCareerLogText(getVal("pAdvCareerLog")); if (parsed) p.careerLog = parsed; }
 
   const nextPitches = createEmptyPitches();
   PITCH_TYPES.forEach(k => {
