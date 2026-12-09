@@ -13902,15 +13902,24 @@ function payrollBreakdown(team) {
 }
 function capCheckHtml(team) {
   const b = payrollBreakdown(team);
-  const ok = t => `<span class="money-pos">✅ 준수</span>`;
-  const bad = t => `<span class="res-loss">⚠️ ${t}</span>`;
+  const ok = t => `<span class="money-pos">✅<br>준수</span>`;
+  const bad = t => `<span class="res-loss">⚠️<br>${t.replace(/ (초과|미달)$/, "<br>$1")}</span>`;
   const row = (label, total, capTxt, status) => `<tr><th>${label}</th><td>${total}</td><td class="sub-info">${capTxt}</td><td>${status}</td></tr>`;
-  return `<div class="section-title mt-10">선수 연봉 내역 · 샐러리캡 점검</div>
-    <div class="table-wrap"><table class="fin-table cap-check-tbl"><thead><tr><th>구분</th><th>연봉 합계</th><th>적용 기준</th><th>판정</th></tr></thead><tbody>
+  const usdW = w => `${formatUsd(w)}<div class="cap-won">≈ ${formatWon(w)}</div>`;
+  return `<div class="section-title mt-10">선수 연봉 내역 · 샐러리캡 점검 <button class="help-q" aria-label="샐러리캡 기준 설명" onclick="openCapHelp()">?</button></div>
+    <div><table class="fin-table cap-check-tbl"><thead><tr><th>구분</th><th>연봉 합계</th><th>적용 기준</th><th>판정</th></tr></thead><tbody>
     ${row(`국내 선수 <span class="sub-info">${b.dom.n}명</span>`, formatWon(b.dom.total), `상위 40명 ${formatWon(b.dom.capPay)}<br>상한 ${formatWon(b.dom.upper)} · 하한 ${formatWon(b.dom.lower)}`,
       b.dom.over ? bad(`상한 ${formatWon(b.dom.capPay - b.dom.upper)} 초과`) : b.dom.under ? bad(`하한 ${formatWon(b.dom.lower - b.dom.capPay)} 미달`) : ok())}
-    ${row(`외국인 선수 <span class="sub-info">${b.reg.n}명</span>`, formatUsd(b.reg.total), `3명 총액 ${formatUsd(b.reg.cap)}<br>(400만 달러 + 재계약 연차 가산)`, b.reg.over ? bad(`${formatUsd(b.reg.total - b.reg.cap)} 초과`) : ok())}
-    ${row(`아시아쿼터 <span class="sub-info">${b.asia.n}명</span>`, formatUsd(b.asia.total), `1인 ${formatUsd(b.asia.cap)}`, b.asia.overList.length ? bad(`${b.asia.overList.map(p => esc(p.name)).join(", ")} 초과`) : ok())}
-    </tbody></table></div>
-    <div class="sub-info mt-6">국내 샐러리캡은 KBO 경쟁균형세 기준이에요 (외국인·아시아쿼터·신인·군보류 제외 상위 40명). 외국인 3명은 총액 400만 달러에 재계약 1년마다 10만 달러씩 더해져요. 아시아쿼터는 1인 20만 달러까지예요.</div>`;
+    ${row(`외국인 선수 <span class="sub-info">${b.reg.n}명</span>`, usdW(b.reg.total), `3명 총액 ${formatUsd(b.reg.cap)}<div class="cap-won">≈ ${formatWon(b.reg.cap)}</div>`, b.reg.over ? bad(`${formatUsd(b.reg.total - b.reg.cap)} 초과`) : ok())}
+    ${row(`아시아쿼터 <span class="sub-info">${b.asia.n}명</span>`, usdW(b.asia.total), `1인 ${formatUsd(b.asia.cap)}<div class="cap-won">≈ ${formatWon(b.asia.cap)}</div>`, b.asia.overList.length ? bad(`${b.asia.overList.map(p => esc(p.name)).join(", ")} 초과`) : ok())}
+    </tbody></table></div>`;
+}
+function openCapHelp() {
+  setText("actionModalTitle", "샐러리캡 적용 기준");
+  setHtml("actionModalBody", `<div class="cap-help">
+    <p><b>국내 선수</b><br>KBO 경쟁균형세 기준이에요. 외국인·아시아쿼터·신인·군보류를 뺀 연봉 상위 40명의 합계로 판정해요. 상한을 넘거나 하한에 못 미치면 위반이에요.</p>
+    <p><b>외국인 선수</b><br>3명 연봉 총액이 400만 달러를 넘을 수 없어요. 재계약한 선수는 KBO 1년마다 상한이 10만 달러씩 늘어나요.</p>
+    <p><b>아시아쿼터</b><br>1인 20만 달러까지예요.</p>
+    <p class="sub-info">원화 환산은 1달러 = ${USD_KRW.toLocaleString()}원 기준이에요.</p></div>`);
+  byId("actionModalBackdrop").style.display = "flex";
 }

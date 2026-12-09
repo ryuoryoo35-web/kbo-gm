@@ -1536,3 +1536,10 @@ td.role-cell { word-break: keep-all; min-width: 4.5em; }
 .scout-pref button { width: 100%; min-width: 0; padding: 6px 2px; line-height: 1.25; white-space: normal; word-break: keep-all; font-size: .82em; }
 .cap-check-tbl th, .cap-check-tbl td { font-size: .85em; vertical-align: middle; }
 .cap-check-tbl td { text-align: right; }
+.cap-check-tbl th, .cap-check-tbl td { font-size: 1em; }
+.cap-check-tbl .cap-won { font-size: .82em; opacity: .7; margin-top: 2px; }
+.help-q { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; margin-left: 4px; border-radius: 50%; border: 1.5px solid currentColor; background: transparent; color: inherit; font-size: 12px; font-weight: 700; line-height: 1; vertical-align: middle; cursor: pointer; opacity: .8; }
+.cap-help p { margin: 0 0 10px; line-height: 1.5; }
+.cap-check-tbl { width: 100%; }
+.cap-check-tbl th, .cap-check-tbl td { padding: 8px 4px !important; white-space: normal; word-break: keep-all; }
+.cap-check-tbl td:last-child { white-space: nowrap; text-align: center; }
