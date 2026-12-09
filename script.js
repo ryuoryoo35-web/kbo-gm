@@ -1462,6 +1462,8 @@ function getPlayerGrowthMultiplier(player, team = null, out = null) {
 
 // 병역 면제 부여 헬퍼 (국제대회 아시안게임 금메달 / 올림픽 동메달 이상 연동용)
 function isMilExempt(v) { return String(v || "").startsWith("면제"); }
+// 화면 표시는 미필 / 필(군필·면제 포함) / 복무중 / 해당 없음 (저장값은 그대로)
+function milLabel(v) { return v === "군필" || isMilExempt(v) ? "필" : (v || "-"); }
 function grantMilitaryExemption(player, reason = "국제대회 병역 특례") {
   migratePlayerRosterFields(player);
   player.military = "면제(국제대회)";
@@ -4129,13 +4131,13 @@ function renderOffice() {
   // 병역 현황
   const unfulfilled = userTeam.roster.filter(p => p.military === "미필");
   const serving = userTeam.roster.filter(p => p.military === "복무중");
-  const exIll = userTeam.roster.filter(p => p.military === "면제(질병)").length, exIntl = userTeam.roster.filter(p => p.military === "면제(국제대회)").length;
+  const done = userTeam.roster.filter(p => p.military === "군필" || isMilExempt(p.military)).length;
   byId("militarySectionBox").innerHTML = `
     <div class="section-title">🎖️ 병역 현황 (군보류 65인 한도 제외)</div>
     <div class="sub-info">
       미필 ${unfulfilled.length}명 (${unfulfilled.slice(0, 4).map(p => `${esc(p.name)} ${p.age}세`).join(", ") || "없음"}) ·
       복무중 ${serving.length}명 (${serving.slice(0, 3).map(p => `${esc(p.name)} ${p.militaryBranch || "상무"}`).join(", ") || "없음"}) ·
-      면제 질병 ${exIll}명 · 국제대회 ${exIntl}명
+      필 ${done}명 (면제 포함)
     </div>
   `;
 
@@ -6050,7 +6052,7 @@ function renderPlayerProfileHtml(p, team) {
     ["계약", `${c.years > 1 ? `잔여 ${c.years}년` : "1년"}${c.isFA ? " · FA 계약" : ""}${c.option ? ` · ${esc(c.option)}` : ""}`],
     ["경력", `${yrs}년차 (${p.startYear || "-"} 입단)`],
     ["서비스 타임", serviceTimeText(p.serviceDays)],
-    ["병역", esc(p.military === "복무중" ? `복무중 (${p.militaryBranch || "상무"}${p.militaryEndYear ? ` · ${p.militaryEndYear} 전역 예정` : ""})` : (p.military || "-"))],
+    ["병역", esc(p.military === "복무중" ? `복무중 (${p.militaryBranch || "상무"}${p.militaryEndYear ? ` · ${p.militaryEndYear} 전역 예정` : ""})` : milLabel(p.military))],
     ["기분", mood],
     ["포지션", posKorean(p)]
   ]);
@@ -6305,7 +6307,7 @@ function renderPlayerDetailPage() {
     setVal("pAdvPos", normalizePos(p.pos));
     setVal("pAdvSquad", p.level === "1군" ? "1군" : p.level === "IL" ? "IL" : p.level === "군보류" ? "군보류" : "2군");
     advSalarySet("p", p.salaryWon, isForeignPlayer(p));
-    setVal("pAdvMilitary", p.military || "미필");
+    setVal("pAdvMilitary", p.military === "군필" || isMilExempt(p.military) ? "군필" : (p.military || "미필"));
     setVal("pAdvMilBranch", p.militaryBranch || "상무");
     setVal("pAdvMilEndYear", p.militaryEndYear || "");
     onMilitaryEditChange();
@@ -6433,7 +6435,8 @@ function savePlayerAdvancedEditor() {
   const milVal = getVal("pAdvMilitary", p.military);
   if (MILITARY_VALUES.includes(milVal)) {
     const wasServing = p.military === "복무중";
-    p.military = p.isForeign ? "해당 없음" : (milVal === "해당 없음" ? (p.military === "해당 없음" ? "미필" : p.military) : milVal);
+    const keepExempt = milVal === "군필" && isMilExempt(p.military); // '필'을 고르면 기존 면제 사유는 그대로 둠
+    p.military = p.isForeign ? "해당 없음" : keepExempt ? p.military : (milVal === "해당 없음" ? (p.military === "해당 없음" ? "미필" : p.military) : milVal);
     if (p.military === "복무중") {
       p.militaryBranch = getVal("pAdvMilBranch", "상무") || "상무";
       const ey = parseInt(getVal("pAdvMilEndYear"), 10);
