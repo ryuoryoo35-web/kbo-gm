@@ -5205,7 +5205,9 @@ function renderBatterLineupTables(firstTeam, batters, slots, batterItems, posIte
     </tr>`;
   }).join("")}</tbody></table></div>`);
 
-  const bench = sorted.filter(p => !slotOf.has(p.id));
+  // 벤치: 포지션순 자동 정렬 (C → 1B → 2B → 3B → SS → LF → CF → RF → DH), 같은 포지션은 타석 많은 순
+  const posRank = p => { const i = TABLE_POS_ORDER.indexOf(p.pos); return i < 0 ? 99 : i; };
+  const bench = sorted.filter(p => !slotOf.has(p.id)).sort((a, b) => posRank(a) - posRank(b));
   setHtml("batterBenchList", bench.length ? `<div class="table-wrap"><table class="lu-pen"><thead><tr><th>타</th><th>이름</th><th>포지션</th><th>타율</th><th>홈런</th><th>도루</th><th>상태</th></tr></thead><tbody>${bench.map(p => {
     const s = { ...createEmptyStats(), ...lvStats(p) };
     const resting = (firstTeam.restingTwo || []).includes(p.id);
