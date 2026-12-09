@@ -4619,6 +4619,45 @@ function resetAutoRestPlayers() {
 
 /* ==================== 영입/이적/웨이버/연봉조정/코치/드래프트/기록실/설정 ==================== */
 
+// [영입/이적] 하위 메뉴 순서 편집 (이 기기 화면 설정 → localStorage)
+const SUBTAB_ORDER_KEY = "kbo_gm_market_subtab_order";
+function marketSubtabRow() { return document.querySelector('[data-subtab-group="market"]'); }
+function applyMarketSubtabOrder() {
+  const row = marketSubtabRow();
+  if (!row) return;
+  let order = [];
+  try { order = JSON.parse(localStorage.getItem(SUBTAB_ORDER_KEY) || "[]"); } catch (_) {}
+  if (!Array.isArray(order) || !order.length) return;
+  const btns = [...row.querySelectorAll("[data-subtab]")];
+  const rank = k => { const i = order.indexOf(k); return i < 0 ? 999 : i; };
+  btns.sort((a, b) => rank(a.dataset.subtab) - rank(b.dataset.subtab)).forEach(b => row.appendChild(b));
+  const edit = row.querySelector(".subtab-edit-btn"); if (edit) row.appendChild(edit);
+}
+function openMarketSubtabOrder() {
+  const row = marketSubtabRow();
+  const items = [...row.querySelectorAll("[data-subtab]")].map(b => ({ k: b.dataset.subtab, t: b.textContent.trim() }));
+  setText("actionModalTitle", "영입/이적 메뉴 순서");
+  setHtml("actionModalBody", `<div class="sub-info mb-8">▲▼로 순서를 바꾸면 바로 적용됩니다. (이 기기에 저장)</div>
+    <div class="order-list">${items.map((x, i) => `<div class="order-row"><span>${i + 1}. ${esc(x.t)}</span><span><button class="btn-xs" ${i === 0 ? "disabled" : ""} onclick="moveMarketSubtab('${x.k}', -1)">▲</button> <button class="btn-xs" ${i === items.length - 1 ? "disabled" : ""} onclick="moveMarketSubtab('${x.k}', 1)">▼</button></span></div>`).join("")}</div>
+    <button class="btn-sub btn-block mt-8" onclick="resetMarketSubtabOrder()">기본 순서로</button>`);
+  const bd = byId("actionModalBackdrop"); if (bd) bd.style.display = "flex";
+}
+function moveMarketSubtab(k, dir) {
+  const keys = [...marketSubtabRow().querySelectorAll("[data-subtab]")].map(b => b.dataset.subtab);
+  const i = keys.indexOf(k), j = i + dir;
+  if (i < 0 || j < 0 || j >= keys.length) return;
+  [keys[i], keys[j]] = [keys[j], keys[i]];
+  try { localStorage.setItem(SUBTAB_ORDER_KEY, JSON.stringify(keys)); } catch (_) {}
+  applyMarketSubtabOrder();
+  openMarketSubtabOrder();
+}
+const MARKET_SUBTAB_DEFAULT = ["FA", "SALARY", "WAIVER", "TRADE", "ARB_POST", "COACH", "ROOKIE", "SECOND_DRAFT", "TRYOUT", "CAMP_MIL"];
+function resetMarketSubtabOrder() {
+  try { localStorage.setItem(SUBTAB_ORDER_KEY, JSON.stringify(MARKET_SUBTAB_DEFAULT)); } catch (_) {}
+  applyMarketSubtabOrder();
+  openMarketSubtabOrder();
+}
+
 // 드래프트 탭을 없애고 [영입/이적] 탭 하위로 합침 (패널 id는 draftPanel_* 그대로)
 const DRAFT_SUBS = ["ROOKIE", "SECOND_DRAFT", "CAMP_MIL", "TRYOUT"];
 function switchMarketSubTab(sub) {
@@ -13214,6 +13253,7 @@ function loadSavedFontFamily() {
 
 window.addEventListener("DOMContentLoaded", async () => {
   loadSavedFontFamily();
+  applyMarketSubtabOrder();
   const loaded = await loadFromStorage();
   hasSaveData = !!loaded;
   // 저장된 게임이 없으면 화면 뒤를 채울 임시 리그만 만들고 저장은 구단 선택 후에

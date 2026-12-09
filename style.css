@@ -1510,3 +1510,7 @@ td.role-cell .role-sub { font-size: 0.85em; opacity: 0.75; white-space: nowrap; 
 .sd-row input { width: 20px; height: 20px; flex-shrink: 0; }
 
 .tag-dev { display:inline-block; padding:0 5px; border-radius:6px; font-size:0.68rem; background: rgba(56,189,248,0.15); color:#7dd3fc; border:1px solid rgba(56,189,248,0.35); }
+
+.subtab-edit-btn { align-self: center; opacity: 0.8; }
+.order-row { display: flex; justify-content: space-between; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--border-color); }
+.order-row .btn-xs { padding: 5px 10px; }
