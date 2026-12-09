@@ -3916,29 +3916,50 @@ function sangmuIntakeYearBefore() {
     ensureTeamLineup(t);
   });
 }
-// 만 29세까지 미필이면 강제 입대(현역): 시즌 시작 때 1월 입대 · 다음 해 6월 전역, 복무 중 성장 멈춤
+// 만 29세가 된 미필 선수는 그날 바로 현역 입대 (시즌 중이면 시즌 도중 이탈 · 페널티)
+// 복무 18개월, 복무 중 성장 멈춤. 개막 전에 생일이 지난 선수는 새 시즌 시작 때 입대
 const FORCED_ENLIST_AGE = 29;
-function forcedEnlistAtSeasonStart(year) {
+const ACTIVE_DUTY_MONTHS = 18;
+function manAgeOn(p, date) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(p.birthDate || ""));
+  if (!m) return (p.age || 0) - 1; // 생일 정보 없으면 '올해 나이 - 1'로 보수적으로
+  const y = date.getFullYear(), mo = date.getMonth() + 1, d = date.getDate();
+  const bm = parseInt(m[2], 10), bd = parseInt(m[3], 10);
+  return y - parseInt(m[1], 10) - ((mo < bm || (mo === bm && d < bd)) ? 1 : 0);
+}
+function forcedEnlistCheck(date = getCurrentSeasonDate()) {
+  const end = new Date(date.getFullYear(), date.getMonth() + ACTIVE_DUTY_MONTHS, 1);
   state.teams.forEach(t => {
     let n = 0;
     t.roster.forEach(p => {
-      if (p.isForeign || p.military !== "미필" || (p.age || 0) < FORCED_ENLIST_AGE) return;
+      if (p.isForeign || p.military !== "미필" || manAgeOn(p, date) < FORCED_ENLIST_AGE) return;
       p.military = "복무중"; p.militaryBranch = "현역";
-      p.militaryEndYear = year + 1; p.militaryEndMonth = 6;
-      p.level = "군보류"; p.squad = "MILITARY";
+      p.militaryEndYear = end.getFullYear(); p.militaryEndMonth = end.getMonth() + 1;
+      const wasFirst = p.level === "1군";
       delete p.sangmuApply;
-      addCareerEvent(p, "현역 입대", t, year);
-      if (t.isUser) pushLeagueNews("영입", { 팀: t.name, 선수: `${p.name}(${p.pos}) ${p.age}세 미필 · 현역 입대 (${year + 1}년 6월 전역 예정)`, 금액: "" });
+      addCareerEvent(p, "현역 입대", t, date.getFullYear());
+      // 병역 관리 실패 페널티: 팬 관심도 · 구단주 신뢰 하락 (주전급·1군 선수면 더 크게)
+      const core = wasFirst || getPlayerOvrMetrics(p).current2080 >= 55;
+      const fanHit = core ? 3 : 2, trustHit = core ? 4 : 2;
+      t.fanInterest = Math.max(0, (t.fanInterest ?? 50) - fanHit);
+      p.level = "군보류"; p.squad = "MILITARY";
+      if (t.isUser) {
+        pushLeagueNews("영입", { 팀: t.name, 선수: `${p.name}(${p.pos}) 만 ${FORCED_ENLIST_AGE}세 미필 · 현역 입대 (${p.militaryEndYear}년 ${p.militaryEndMonth}월 전역 예정) — 병역 관리 실패에 팬·구단주 실망`, 금액: "" });
+        notify(`🪖 ${p.name} 선수가 만 ${FORCED_ENLIST_AGE}세가 되어 현역으로 입대했습니다 (${p.militaryEndYear}년 ${p.militaryEndMonth}월 전역 예정). 병역 관리 실패로 팬 관심도 -${fanHit}, 구단주 신뢰 -${trustHit}.`);
+      }
+      adjustOwnerTrust(t, -trustHit);
       n++;
     });
     if (n) { ensureTeamLineup(t); t.rating = calcTeamRating(t); }
   });
 }
+// 예전 이름 호환
+function forcedEnlistAtSeasonStart() { forcedEnlistCheck(getCurrentSeasonDate()); }
 function sangmuMidDischarge() {
   const d = getCurrentSeasonDate();
-  if (d.getMonth() + 1 < 6) return;
+  const mo = d.getMonth() + 1;
   state.teams.forEach(t => t.roster.forEach(p => {
-    if (p.military === "복무중" && p.militaryEndMonth && p.militaryEndYear && state.seasonYear >= p.militaryEndYear) {
+    if (p.military === "복무중" && p.militaryEndMonth && p.militaryEndYear && (state.seasonYear > p.militaryEndYear || (state.seasonYear === p.militaryEndYear && mo >= p.militaryEndMonth))) {
       p.military = "군필"; delete p.militaryEndYear; delete p.militaryEndMonth;
       if (p.level === "군보류") { p.level = "2군"; p.squad = "SECOND"; }
       if (t.isUser) pushLeagueNews("영입", { 팀: t.name, 선수: `${p.name}(${p.pos}) ${p.militaryBranch || "상무"} 전역 · 2군 합류`, 금액: "" });
@@ -3948,7 +3969,7 @@ function sangmuMidDischarge() {
   const sm = sangmuTeam();
   if (sm && Array.isArray(sm.roster)) {
     sm.roster = sm.roster.filter(p => {
-      if (!(p.militaryEndYear && state.seasonYear >= p.militaryEndYear)) return true;
+      if (!(p.militaryEndYear && (state.seasonYear > p.militaryEndYear || (state.seasonYear === p.militaryEndYear && mo >= (p.militaryEndMonth || 6))))) return true;
       p.military = "군필"; delete p.militaryEndYear; delete p.militaryEndMonth; delete p.sangmuFree;
       p.level = "2군"; p.squad = "SECOND";
       if (!Array.isArray(state.freeAgentPool)) state.freeAgentPool = [];
@@ -4332,6 +4353,7 @@ function runSingleDayStep(options = {}) {
   state.calendarDay = calDay() + 1;
 
   const today = getCurrentSeasonDate();
+  try { forcedEnlistCheck(today); } catch (e) { console.warn(e); } // 만 29세 생일이 된 미필 → 즉시 현역 입대
   const isMakeupDay = state.gamesPlayed > SEASON_GAMES;
   // 주간 처리는 일요일 경기 뒤에 한 번 (기존: 7경기일마다 → 실제 달력과 어긋남)
   const isWeeklyTick = today.getDay() === 0;
