@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=5.28.3" />
+  <link rel="stylesheet" href="style.css?v=5.29.0" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -272,7 +272,9 @@
             <option value="ALL">전체 (보류선수)</option>
             <option value="1군">1군</option>
             <option value="2군">2군</option>
-            <option value="IL">IL (부상자명단)</option>
+            <option value="IL">IL (부상자명단 전체)</option>
+            <option value="IL10">IL-10 (10일 명단)</option>
+            <option value="IL60">IL-60 (60일 명단)</option>
             <option value="MILITARY">군보류 (상무/현역)</option>
           </select>
           <select id="posFilter" aria-label="투수/야수 필터" onchange="onPosGroupChange()">
@@ -1168,6 +1170,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=5.28.3" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=5.29.0" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>

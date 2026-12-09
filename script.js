@@ -83,6 +83,122 @@ function staffOccupation(role) {
 }
 
 const INJURY_BODY_PARTS = ["어깨", "팔꿈치", "햄스트링", "허리", "손목", "발목"];
+// 부상 유형: [이름, 부위, 최소일, 최대일, 대상(P=투수 · B=타자 · A=공통), 가중치]
+// 예상 회복 30일 이하는 10일 부상자 명단, 31일 이상은 60일 부상자 명단
+const INJURY_TYPES = [
+  ["허리 근육 뭉침", "허리", 7, 14, "A", 10],
+  ["햄스트링 경미한 염좌", "햄스트링", 10, 21, "A", 9],
+  ["발목 염좌", "발목", 7, 20, "A", 8],
+  ["종아리 근육 경련", "종아리", 7, 14, "A", 6],
+  ["무릎 타박상", "무릎", 7, 14, "A", 5],
+  ["옆구리 근육 미세 손상", "옆구리", 14, 30, "A", 6],
+  ["허벅지 앞쪽 근육 미세 손상", "허벅지", 10, 25, "A", 4],
+  ["감기 몸살", "전신", 7, 10, "A", 3],
+  ["손가락 물집", "손가락", 7, 12, "P", 7],
+  ["팔꿈치 염증", "팔꿈치", 10, 28, "P", 8],
+  ["어깨 염증", "어깨", 10, 28, "P", 8],
+  ["전완근 뭉침", "팔뚝", 10, 21, "P", 6],
+  ["몸에 맞는 공 손등 타박상", "손", 7, 14, "B", 7],
+  ["손목 염좌", "손목", 10, 25, "B", 6],
+  ["옆구리(내복사근) 부분 파열", "옆구리", 35, 56, "A", 3],
+  ["햄스트링 부분 파열", "햄스트링", 40, 70, "A", 3],
+  ["발목 인대 파열", "발목", 45, 80, "A", 2],
+  ["허리 디스크", "허리", 40, 75, "A", 2],
+  ["무릎 반월판 손상 수술", "무릎", 60, 100, "A", 1.2],
+  ["아킬레스건 파열", "발목", 150, 200, "A", 0.3],
+  ["팔꿈치 굴곡근 손상", "팔꿈치", 40, 70, "P", 2.5],
+  ["어깨 회전근개 손상", "어깨", 60, 120, "P", 1.5],
+  ["팔꿈치 뼛조각 제거 수술", "팔꿈치", 60, 90, "P", 1.5],
+  ["팔꿈치 인대 파열 (토미존 수술)", "팔꿈치", 200, 300, "P", 0.6],
+  ["손가락 골절", "손가락", 35, 56, "B", 2],
+  ["손목 유구골 골절", "손목", 42, 60, "B", 1.5],
+  ["갈비뼈 골절", "옆구리", 35, 50, "B", 1]
+];
+const IL_MIN_DAYS = { 10: 10, 60: 60 };
+function rollInjuryType(p) {
+  const kind = isPitcherPos(p.pos) ? "P" : "B";
+  const pool = INJURY_TYPES.filter(x => x[4] === "A" || x[4] === kind);
+  let r = Math.random() * pool.reduce((a, x) => a + x[5], 0);
+  const t = pool.find(x => (r -= x[5]) < 0) || pool[0];
+  const days = rand(t[2], t[3]);
+  return { name: t[0], part: t[1], daysLeft: days, total: days, rec: days > 30 ? 60 : 10, il: 0, ilLeft: 0, severe: days > 30 };
+}
+// 부상으로 출전 불가 (회복 전)
+function isHurt(p) { return !!(p && p.injury && p.injury.daysLeft > 0); }
+// 부상자 명단 종류 (0 = 미등록). 예전 세이브의 IL 선수는 부상 정도로 채움
+function injuryIl(inj, p = null) {
+  if (!inj) return 0;
+  if (!inj.il && p && p.level === "IL") { inj.il = inj.severe || (inj.daysLeft || 0) > 30 ? 60 : 10; inj.ilLeft = 0; }
+  return inj.il || 0;
+}
+function injuryName(inj) { return inj ? (inj.name || `${inj.part} 부상`) : ""; }
+function injuryRec(inj) { return inj ? (inj.rec || ((inj.total || inj.daysLeft || 0) > 30 ? 60 : 10)) : 10; }
+function ilLabel(p) { return p && p.level === "IL" && p.injury ? `IL-${injuryIl(p.injury, p)}` : p ? p.level : ""; }
+function ilReady(p) { return !!(p && p.level === "IL" && (!p.injury || (!(p.injury.daysLeft > 0) && !(p.injury.ilLeft > 0)))); }
+function injuryStatusText(inj, p = null) {
+  if (!inj) return "";
+  const il = injuryIl(inj, p);
+  const head = il ? `${il}일 부상자 명단` : "출전 불가 (부상자 명단 미등록)";
+  if (inj.daysLeft > 0) return `${head} · ${injuryName(inj)} (회복까지 ${inj.daysLeft}일${il && inj.ilLeft > 0 ? ` · 최소 등록 ${inj.ilLeft}일 남음` : ""})`;
+  return inj.ilLeft > 0 ? `${head} · ${injuryName(inj)} 회복 · 최소 등록 기간 ${inj.ilLeft}일 남음` : `${head} · ${injuryName(inj)} 회복 · 엔트리 등록 가능`;
+}
+// 유저: 부상 선수를 10일/60일 부상자 명단에 직접 등록
+function registerInjuredList(teamId, playerId, days) {
+  const team = getTeamById(Number(teamId));
+  const p = team && team.roster.find(x => x.id === playerId);
+  if (!p || !p.injury) return;
+  if (p.level === "IL" || p.level === "군보류") return;
+  days = Number(days) === 60 ? 60 : 10;
+  p.injury.il = days;
+  p.injury.ilLeft = IL_MIN_DAYS[days];
+  p.injury.ilFrom = p.level;
+  p.level = "IL";
+  p.squad = "SECOND";
+  if (Array.isArray(p.injuryLog) && p.injuryLog[0] && p.injuryLog[0].name === injuryName(p.injury)) p.injuryLog[0].il = days;
+  ensureTeamLineup(team);
+  team.rating = calcTeamRating(team);
+  saveToStorage();
+  renderAll();
+  notify(`${p.name} 선수를 ${days}일 부상자 명단에 등록했습니다 (최소 ${days}일).`);
+}
+function openInjuryRegister(teamId, playerId) {
+  const team = getTeamById(Number(teamId));
+  const p = team && team.roster.find(x => x.id === playerId);
+  if (!p || !p.injury) return;
+  const rec = injuryRec(p.injury);
+  setText("actionModalTitle", `부상자 명단 등록 · ${p.name}`);
+  setHtml("actionModalBody", `<div class="sub-info mb-8">${esc(injuryName(p.injury))} · 회복까지 약 ${p.injury.daysLeft}일 · 현재 ${esc(p.level)}</div>
+    <div class="sub-info mb-8">부상자 명단에 올리면 엔트리 자리가 빠지고, 최소 등록 기간이 지나고 회복한 뒤 직접 엔트리에 다시 등록할 수 있습니다. 권장: <b>${rec}일</b></div>
+    <div style="display:flex;gap:8px;">
+      <button class="btn-main" style="flex:1" onclick="closeActionModal();registerInjuredList(${team.id}, '${p.id}', 10)">10일 명단${rec === 10 ? " (권장)" : ""}</button>
+      <button class="btn-main" style="flex:1" onclick="closeActionModal();registerInjuredList(${team.id}, '${p.id}', 60)">60일 명단${rec === 60 ? " (권장)" : ""}</button>
+    </div>`);
+  const bd = byId("actionModalBackdrop"); if (bd) bd.style.display = "flex";
+}
+// 부상자 명단 해제: 1군 또는 2군으로
+function activateFromIl(teamId, playerId, target) {
+  const team = getTeamById(Number(teamId));
+  const p = team && team.roster.find(x => x.id === playerId);
+  if (!p || p.level !== "IL") return;
+  if (!ilReady(p)) { notify(p.injury && p.injury.daysLeft > 0 ? `${p.name}: 아직 회복 중입니다 (${p.injury.daysLeft}일 남음).` : `${p.name}: 최소 등록 기간이 ${p.injury.ilLeft}일 남았습니다.`); return; }
+  if (target === "1군") {
+    const check = validateRosterLevelMove(team, p, "1군", { allowRecallBypass: true });
+    if (!check.ok) { notify(check.reason); return; }
+  }
+  p.injury = null;
+  p.level = target === "1군" ? "1군" : "2군";
+  p.squad = target === "1군" ? "FIRST" : "SECOND";
+  ensureTeamLineup(team);
+  team.rating = calcTeamRating(team);
+  saveToStorage();
+  renderAll();
+  notify(`${p.name} 선수를 부상자 명단에서 해제해 ${p.level}에 등록했습니다.`);
+}
+function logInjury(p, inj) {
+  if (!Array.isArray(p.injuryLog)) p.injuryLog = [];
+  p.injuryLog.unshift({ y: curSeasonYear(), date: typeof formatGameDateLabel === "function" ? formatGameDateLabel(state.seasonYear, state.gamesPlayed).replace(/^\d{4}[-.\s]*/, "") : "", name: injuryName(inj), il: inj.il, days: inj.total || inj.daysLeft });
+  p.injuryLog = p.injuryLog.slice(0, 30);
+}
 
 const DEFAULT_RULES = {
   // KBO 경쟁균형세(샐러리캡): 2025년 137억1165만원 → 2026~2028년 매년 5% 인상 (2026년 143억9723만원)
@@ -367,7 +483,15 @@ function isForeignPlayer(p) { return !!(p && (p.isForeign || (p.nationality && p
 // 나이 = 시즌 연도 - 출생 연도 (생년월일이 있으면 항상 그것을 기준으로)
 const curSeasonYear = () => (typeof state !== "undefined" && state && state.seasonYear) || 2026;
 function birthYearOf(x) { const m = /^(\d{4})/.exec(String((x && x.birthDate) || "")); return m ? parseInt(m[1], 10) : null; }
-function syncAgeFromBirth(p) { const by = birthYearOf(p); if (by) p.age = Math.max(15, Math.min(60, curSeasonYear() - by)); return p.age; }
+// 선수는 만 18세 미만이 될 수 없음 (생년이 너무 늦으면 18세로 보정)
+function syncAgeFromBirth(p) {
+  const by = birthYearOf(p);
+  if (!by) return p.age;
+  const sy = curSeasonYear();
+  if (sy - by < 18) { p.birthDate = `${sy - 18}${String(p.birthDate).slice(4)}`; }
+  p.age = Math.min(60, sy - birthYearOf(p));
+  return p.age;
+}
 // 포수·2루수·3루수·유격수는 우투만
 const RIGHT_THROW_ONLY_POS = ["C", "2B", "3B", "SS"];
 function enforceThrowRule(p) { if (RIGHT_THROW_ONLY_POS.includes(p.pos) && p.throws === "L") { p.throws = "R"; return true; } return false; }
@@ -1033,6 +1157,8 @@ function migratePlayerRosterFields(player, idx = 0) {
   if (!isPitcherPos(player.pos)) player.role = "";
   else if (!player.role) player.role = player.pos === "SP" ? "선발" : player.pos === "CP" ? "마무리" : "추격조";
   syncAgeFromBirth(player);
+  // 고교 졸업(19세) 후 입대해도 18개월 복무 → 21세 미만 군필은 불가능
+  if (!player.isForeign && player.military === "군필" && (player.age || 25) < 21) player.military = "미필";
   enforceThrowRule(player);
   if (!Array.isArray(player.recentPitchLog3d)) player.recentPitchLog3d = [];
   if (!Array.isArray(player.awards)) player.awards = [];
@@ -1057,7 +1183,7 @@ function ensurePlayerShape(player, idx, team = null) {
   if (!player.stats) player.stats = createEmptyStats();
   if (!player.nickname) player.nickname = "";
   if (!player.birthDate) {
-    const by = rand(1992, 2006);
+    const by = curSeasonYear() - rand(20, 34); // 시즌이 지나도 20~34세로 생성
     const bm = String(rand(1, 12)).padStart(2, "0");
     const bd = String(rand(1, 28)).padStart(2, "0");
     player.birthDate = `${by}-${bm}-${bd}`;
@@ -1107,7 +1233,7 @@ function generatePlayer(pos, usedNames, idx, team = null) {
   const nat = "대한민국";
   const isForeign = false;
   const jersey = team ? pickAvailableNumberForStaffOrPlayer(team, idx + 1, null) : (idx + 1);
-  const by = rand(1992, 2006);
+  const by = curSeasonYear() - rand(20, 34); // 시즌이 지나도 20~34세로 생성
   const bm = String(rand(1, 12)).padStart(2, "0");
   const bd = String(rand(1, 28)).padStart(2, "0");
   const age = clampInt(curSeasonYear() - by, 18, 46, 25);
@@ -1365,6 +1491,12 @@ function validateRosterLevelMove(team, player, nextLevel, options = { allowRecal
   const curLevel = normalizePlayerLevel(player.level, player.squad);
   if (curLevel === nextLevel) return { ok: true, reason: "" };
 
+  if (nextLevel === "1군" && isHurt(player)) {
+    return { ok: false, reason: `${player.name}: 부상 중이라 1군에 등록할 수 없습니다 (회복까지 ${player.injury.daysLeft}일).` };
+  }
+  if (curLevel === "IL" && !ilReady(player) && !options.allowRecallBypass) {
+    return { ok: false, reason: player.injury && player.injury.daysLeft > 0 ? `${player.name}: 부상자 명단에서 아직 회복 중입니다.` : `${player.name}: 부상자 명단 최소 등록 기간이 ${player.injury.ilLeft}일 남았습니다.` };
+  }
   if (curLevel === "군보류" || nextLevel === "군보류") {
     return { ok: false, reason: "군보류(병역 복무 중) 선수는 임의로 이동할 수 없습니다." };
   }
@@ -2413,6 +2545,12 @@ function advanceNextSeasonYear() {
     (state.secondTeams || []).forEach(st => { st.w = 0; st.l = 0; });
     t.roster.forEach(p => {
       p.age = (p.age || 25) + 1;
+      // 비시즌 4개월 재활: 회복 120일 진행 · 최소 등록 기간 종료
+      if (p.injury) {
+        p.injury.daysLeft = Math.max(0, (p.injury.daysLeft || 0) - 120);
+        p.injury.ilLeft = 0;
+        if (p.injury.daysLeft === 0 && (p.level !== "IL" || !t.isUser)) { p.injury = null; if (p.level === "IL") { p.level = "2군"; p.squad = "SECOND"; } }
+      }
       p.lastStats = { ...p.stats };
       p.recentPitchLog3d = []; // 새 시즌엔 경기일 번호가 0부터 다시 시작하므로 지난 시즌 투구 기록 정리
       accumulateCareer(p, t);
@@ -2692,7 +2830,7 @@ function logPitchOuting(p, pitches) {
 function pickTodayStarter(team) {
   const size = Math.max(1, team.rotationSize || 5);
   const rosterById = new Map(team.roster.map(p => [p.id, p]));
-  const usable = p => p && p.level === "1군" && isPitcherPos(p.pos);
+  const usable = p => p && p.level === "1군" && isPitcherPos(p.pos) && !isHurt(p);
   // 최근 4경기일 안에 50구 이상 던진 투수는 선발 불가 (빈 자리 때문에 같은 투수가 연속 등판하던 문제 방지)
   const rested = p => !(p.recentPitchLog3d || []).some(l => { const d = (state.gamesPlayed || 0) - l.day; return l.pitches >= 50 && d >= 0 && d < 4; });
   for (let i = 0; i < size; i++) {
@@ -2715,7 +2853,7 @@ function pickTodayBatters(team, oppStarter) {
   const split = oppStarter && oppStarter.throws === "L" ? "LHP" : "RHP";
   const rest = new Set(team.restingTwo || []);
   const rosterById = new Map(team.roster.map(p => [p.id, p]));
-  const usable = p => p && p.level === "1군" && !isPitcherPos(p.pos) && !rest.has(p.id);
+  const usable = p => p && p.level === "1군" && !isPitcherPos(p.pos) && !rest.has(p.id) && !isHurt(p);
   const picked = [];
   const seen = new Set();
   const add = p => { if (usable(p) && !seen.has(p.id) && picked.length < 9) { seen.add(p.id); picked.push(p); } };
@@ -3029,14 +3167,18 @@ function applyGameResult(ctx, scoreHome, scoreAway, box = null) {
       const durMult = Math.max(0.5, Math.min(1.7, 1.6 - ((p.durability || 55) - 30) / 50));
       const ageMult = (p.age || 25) >= 32 ? Math.pow(1.1, p.age - 31) : 1.0;
       if (Math.random() < 0.003 * fatigueMult * durMult * ageMult) {
-        const roll = Math.random();
-        const days = roll < 0.60 ? rand(1, 7) : roll < 0.90 ? rand(8, 30) : roll < 0.98 ? rand(31, 90) : 180;
-        const part = isPitcherPos(p.pos) && Math.random() < 0.55
-          ? (Math.random() < 0.5 ? "팔꿈치" : "어깨")
-          : INJURY_BODY_PARTS[rand(0, INJURY_BODY_PARTS.length - 1)];
-        p.injury = { part, daysLeft: days, severe: days >= 31 };
-        p.level = "IL";
-        p.squad = "SECOND";
+        p.injury = rollInjuryType(p);
+        logInjury(p, p.injury);
+        const ownT = state.teams.find(t => t.roster.includes(p));
+        if (ownT && ownT.isUser) {
+          // 유저 구단: 출전 불가 상태만 걸고, 부상자 명단 등록은 직접
+          notify(`🩹 ${p.name} · ${injuryName(p.injury)} (회복 약 ${p.injury.daysLeft}일) → 출전 불가. 선수단에서 부상자 명단(권장 ${p.injury.rec}일)에 등록하세요.`);
+        } else {
+          p.injury.il = p.injury.rec;
+          p.injury.ilLeft = IL_MIN_DAYS[p.injury.rec];
+          p.level = "IL";
+          p.squad = "SECOND";
+        }
       }
     });
   });
@@ -3194,7 +3336,13 @@ function runSingleDayStep(options = {}) {
           const tr = staffForRole(t, ["트레이너", "재활코치"], "heal");
           const trainer = tr ? 50 + (ensureCoachRatings(tr.s).heal - 50) * tr.eff : 50;
           p.injury.daysLeft = Math.max(0, p.injury.daysLeft - 7 - Math.round((trainer - 50) / 10)); // 트레이너 부상 회복 능력 ±3일
-          if (p.injury.daysLeft === 0 && p.level === "IL") {
+          injuryIl(p.injury, p);
+          if (p.level === "IL") p.injury.ilLeft = Math.max(0, (p.injury.ilLeft || 0) - 7); // 10일/60일 명단 최소 등록 기간
+          if (p.injury.daysLeft === 0 && p.level !== "IL") p.injury = null;
+          else if (p.injury.daysLeft === 0 && p.injury.ilLeft === 0 && p.level === "IL" && t.isUser) {
+            // 유저 구단: 자동 복귀 없이 직접 엔트리 등록
+            if (!p.injury.readyNoticed) { p.injury.readyNoticed = true; notify(`✅ ${p.name} 선수가 회복했습니다. 선수단에서 1군/2군 엔트리에 등록할 수 있습니다.`); }
+          } else if (p.injury.daysLeft === 0 && p.injury.ilLeft === 0 && p.level === "IL") {
             p.injury = null;
             p.level = "2군";
             p.squad = "SECOND";
@@ -3864,11 +4012,12 @@ function renderRoster() {
 
   // 군별 인원을 한 번의 순회로 집계 (기존: filter 5번)
   const counts = { "1군": 0, "2군": 0, IL: 0, "군보류": 0 };
-  team.roster.forEach(p => { counts[p.level] = (counts[p.level] || 0) + 1; });
+  let il10 = 0, il60 = 0;
+  team.roster.forEach(p => { counts[p.level] = (counts[p.level] || 0) + 1; if (p.level === "IL") { if (injuryIl(p.injury, p) === 60) il60++; else il10++; } });
   const reserveCnt = team.roster.length - counts["군보류"];
 
   setText("rosterSquadCounts",
-    `1군 ${counts["1군"]}/${getActiveFirstSquadLimit()}명(출전 ${GAME_ENTRY_LIMIT}명) · 2군 ${counts["2군"]}명 · IL ${counts.IL}명 · 군보류 ${counts["군보류"]}명 · 보류 ${reserveCnt}/${RESERVE_LIST_LIMIT}`);
+    `1군 ${counts["1군"]}/${getActiveFirstSquadLimit()}명(출전 ${GAME_ENTRY_LIMIT}명) · 2군 ${counts["2군"]}명 · IL-10 ${il10}명 · IL-60 ${il60}명 · 군보류 ${counts["군보류"]}명 · 보류 ${reserveCnt}/${RESERVE_LIST_LIMIT}`);
 
   const filtered = team.roster
     .map((p, idx) => ({ p, idx }))
@@ -3876,6 +4025,8 @@ function renderRoster() {
       if (squadFilter === "1군" || squadFilter === "FIRST") return p.level === "1군";
       if (squadFilter === "2군" || squadFilter === "SECOND") return p.level === "2군";
       if (squadFilter === "IL") return p.level === "IL";
+      if (squadFilter === "IL10") return p.level === "IL" && injuryIl(p.injury, p) !== 60;
+      if (squadFilter === "IL60") return p.level === "IL" && injuryIl(p.injury, p) === 60;
       if (squadFilter === "MILITARY") return p.level === "군보류";
       return p.level !== "군보류";
     })
@@ -3924,7 +4075,7 @@ function renderRoster() {
       ? `구${toScale20To80(p.stuff)}/무${toScale20To80(p.movement)}/제${toScale20To80(p.control)}`
       : `컨${toScale20To80(p.contact)}/파${toScale20To80(p.power)}/선${toScale20To80(p.eye)}`;
 
-    const earlyReturnBtn = (p.level === "IL" && p.injury && (p.injury.daysLeft || 0) <= 3)
+    const earlyReturnBtn = (team.isUser && p.level === "IL" && p.injury && p.injury.daysLeft > 0 && p.injury.daysLeft <= 3 && !(p.injury.ilLeft > 0))
       ? `<button class="btn-xs" onclick="earlyReturnFromIl(${team.id}, '${p.id}')">조기복귀</button>`
       : "";
 
@@ -3935,13 +4086,15 @@ function renderRoster() {
           <span class="clickable-name" onclick="openPlayerDetailPage(${team.id}, ${idx}, 'roster')">${esc(p.name)}</span> <span class="sub-info">/ ${handText(p)}</span>
           <div class="sub-info">${p.age}세 · <span class="stars">${starGlyphs(ovr.currentStars)}</span></div>
         </td>
-        <td><span class="${p.level === "1군" ? "tag-1st" : "tag-2nd"}">${p.level}</span></td>
+        <td><span class="${p.level === "1군" ? "tag-1st" : p.level === "IL" ? "tag-il" : "tag-2nd"}" ${p.injury ? `title="${esc(injuryStatusText(p.injury, p))}"` : ""}>${ilLabel(p)}</span>${p.injury ? `<div class="sub-info ${isHurt(p) && p.level !== "IL" ? "res-loss" : ""}">${isHurt(p) && p.level !== "IL" ? "🩹 출전 불가 · " : ""}${esc(injuryName(p.injury))}</div>` : ""}</td>
         <td>${p.pos}</td>
         <td><div>${bodyText}</div><div class="sub-info">${originText}</div></td>
         <td>${salaryText(p)}</td>
         <td>${coreText}</td>
         <td>
-          <button class="btn-xs" onclick="togglePlayerSquad(${team.id}, '${p.id}')">${p.level === "1군" ? "말소" : "등록"}</button>
+          ${p.level === "IL" ? (ilReady(p) && team.isUser ? `<button class="btn-xs" onclick="activateFromIl(${team.id}, '${p.id}', '1군')">1군 등록</button> <button class="btn-xs" onclick="activateFromIl(${team.id}, '${p.id}', '2군')">2군</button>` : `<span class="sub-info">${p.injury && p.injury.daysLeft > 0 ? `회복 ${p.injury.daysLeft}일` : p.injury ? `등록 ${p.injury.ilLeft}일` : ""}</span>`)
+            : `<button class="btn-xs" onclick="togglePlayerSquad(${team.id}, '${p.id}')">${p.level === "1군" ? "말소" : "등록"}</button>`}
+          ${isHurt(p) && p.level !== "IL" && team.isUser ? `<button class="btn-xs btn-danger-xs" onclick="openInjuryRegister(${team.id}, '${p.id}')">🩹 IL 등록</button>` : ""}
           <button class="btn-xs ${compareIds.includes(p.id) ? "is-on" : ""}" onclick="toggleCompare('${p.id}')">${compareIds.includes(p.id) ? "비교 ✓" : "비교"}</button>
           ${earlyReturnBtn}
         </td>
@@ -3965,6 +4118,7 @@ function earlyReturnFromIl(teamId, playerId) {
   if (!team) return;
   const p = team.roster.find(x => x.id === playerId);
   if (!p || !p.injury) return;
+  if (p.injury.ilLeft > 0) { notify(`${p.name}: ${p.injury.il}일 부상자 명단 최소 등록 기간이 ${p.injury.ilLeft}일 남았습니다.`); return; }
   // 주의: 안내 문구의 "재부상 확률 ×3"은 아직 시뮬레이션에 반영되지 않음 (earlyReturnUntil만 기록)
   p.earlyReturn = { part: p.injury.part, untilDay: (state.gamesPlayed || 0) + 14 };
   p.injury = null;
@@ -3987,6 +4141,7 @@ function togglePlayerSquad(teamId, playerId) {
     notify(check.reason);
     return;
   }
+  if (player.level === "IL") player.injury = null;
   player.level = nextLevel;
   player.squad = nextLevel === "1군" ? "FIRST" : "SECOND";
   pushLeagueNews(nextLevel === "1군" ? "영입" : "방출", {
@@ -5291,7 +5446,7 @@ function renderPlayerProfileHtml(p, team) {
     ["포지션", posKorean(p)]
   ]);
   const status = pdKv([
-    ["건강", p.injury ? `<span class="res-loss">부상 · ${esc(p.injury.part)} (${p.injury.daysLeft}일)</span>` : `<span class="money-pos">정상</span>`],
+    ["건강", p.injury ? `<span class="res-loss">${esc(injuryStatusText(p.injury, p))}</span>${team.isUser && isHurt(p) && p.level !== "IL" ? ` <button class="btn-xs btn-danger-xs" onclick="openInjuryRegister(${team.id}, '${p.id}')">🩹 IL 등록</button>` : ""}${team.isUser && ilReady(p) ? ` <button class="btn-xs" onclick="activateFromIl(${team.id}, '${p.id}', '1군')">1군 등록</button> <button class="btn-xs" onclick="activateFromIl(${team.id}, '${p.id}', '2군')">2군</button>` : ""}` : `<span class="money-pos">정상</span>`],
     ["내구성", toScale20To80(p.durability || 50) >= 55 ? "튼튼함" : toScale20To80(p.durability || 50) >= 40 ? "보통" : "잔부상 잦음"],
     ["피로도", `${Math.round(p.fatigue || 0)}%`],
     pitcher ? ["최근 투구", recent || "없음"] : null,
@@ -5309,6 +5464,7 @@ function renderPlayerProfileHtml(p, team) {
       ${pdPanel("개인 정보", personal)}
       ${pdPanel("입단·이적 기록", careerLogHtml(p, team.id === -1 ? null : team))}
       ${pdPanel("상태", status)}
+      ${pdPanel("부상 이력", injuryLogHtml(p))}
       ${pdPanel("능력치", other + `<div class="pd-bars-scroll">${core}${pitchesHtml ? `<div class="pd-sub-title">구종</div>${pitchesHtml}` : ""}</div>`)}
     </div>
     ${pdPanel("최근 5경기", gameLogHtml(p, pitcher), "mt-10")}
@@ -5503,7 +5659,7 @@ function renderPlayerDetailPage() {
   const ovr = getPlayerOvrMetrics(p);
   const tradeValWon = getPlayerTradeValueWon(p);
   const awardsText = (p.awards && p.awards.length > 0) ? `🏆 수상: ${p.awards.join(", ")}` : "🏆 수상 이력 없음";
-  const injText = p.injury ? ` · 부상(${p.injury.part}, 잔여 ${p.injury.daysLeft}일)` : "";
+  const injText = p.injury ? ` · ${injuryStatusText(p.injury, p)}` : "";
 
   const btn = byId("playerDetailModeBadge");
   if (btn) btn.style.display = "none"; // 에디터는 탭으로 이동
@@ -6643,6 +6799,11 @@ function ensureCareerLog(p, team) {
   if (p && !Array.isArray(p.careerLog)) p.careerLog = seedCareerLog(p, team);
   return p ? p.careerLog : [];
 }
+function injuryLogHtml(p) {
+  const log = Array.isArray(p.injuryLog) ? p.injuryLog : [];
+  if (!log.length) return `<div class="sub-info">부상 이력이 없습니다.</div>`;
+  return `<table class="pd-kv career-log"><tbody>${log.map(e => `<tr><th>${e.y}년${e.date ? ` ${esc(e.date)}` : ""}</th><td>${esc(e.name)} <span class="sub-info">· ${e.il ? `${e.il}일 명단` : "명단 미등록"} · 회복 ${e.days}일</span></td></tr>`).join("")}</tbody></table>`;
+}
 function careerLogHtml(p, team) {
   const log = ensureCareerLog(p, team);
   if (!log.length) return `<div class="sub-info">아직 기록이 없습니다.</div>`;
@@ -6778,7 +6939,7 @@ function seedFreeAgentPool(league, target = 24) {
       const p = generatePlayer(pos, used, 40 + i, null);
       const kind = i % 8 === 3 ? "REG" : i % 8 === 6 ? "ASIA" : "DOM";
       if (kind === "DOM") {
-        p.age = rand(29, 37);
+        setAgeWithBirth(p, rand(29, 37));
         const keys = isPitcherPos(pos) ? ["stuff", "movement", "control"] : ["contact", "power", "eye"];
         keys.forEach(k => { p[k] = clampInt(p[k] - rand(0, 6), 20, 99, 50); });
         p.military = "군필";
@@ -10037,7 +10198,7 @@ function openTryout() {
   const posList = ["RP", "SP", "C", "2B", "SS", "3B", "CF", "LF", "RF", "1B", "RP", "SP"];
   state.tryout = Array.from({ length: count }, (_, i) => {
     const p = generatePlayer(posList[rand(0, posList.length - 1)], used, 60 + i, team);
-    p.age = rand(19, 25);
+    setAgeWithBirth(p, rand(19, 25));
     const gem = Math.random() < gemChance;
     setPlayerOverallTarget(p, gem ? rand(36, 46) : rand(25, 38));
     p.potential = gem ? sampleNormal(72, 6, 60, 92) : sampleNormal(48, 9, 30, 70);
@@ -10536,7 +10697,7 @@ function liveSteal(g, base, noPitch = false) {
 function liveBullpen(g, side) {
   const rot = new Set((side.team.rotation || []).slice(0, Math.max(1, side.team.rotationSize || 5)));
   return side.team.roster
-    .filter(p => p.level === "1군" && isPitcherPos(p.pos) && !side.used.has(p.id))
+    .filter(p => p.level === "1군" && isPitcherPos(p.pos) && !side.used.has(p.id) && !isHurt(p))
     .map(p => {
       const recent = (p.recentPitchLog3d || []).filter(x => x.day >= state.gamesPlayed - 2);
       const yest = recent.some(x => x.day === state.gamesPlayed - 1);
