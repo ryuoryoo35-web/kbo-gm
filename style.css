@@ -1554,3 +1554,4 @@ td.role-cell { word-break: keep-all; min-width: 4.5em; }
 .ldr-val { white-space: nowrap; }
 .fa-search-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .fa-search-row input[type="search"] { flex: 1 1 180px; min-width: 0; }
+.start-copy { font-family: -apple-system, "Segoe UI", Roboto, sans-serif; margin-top: 22px; font-size: 11px; line-height: 1.6; color: var(--muted, #8a8f98); text-align: center; opacity: .85; }
