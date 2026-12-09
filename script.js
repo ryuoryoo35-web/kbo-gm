@@ -4561,14 +4561,14 @@ function renderRoster() {
       <tr>
         <td>#${p.number}</td>
         <td>
-          <span class="clickable-name" onclick="openPlayerDetailPage(${team.id}, ${idx}, 'roster')">${esc(p.name)}</span>${franchiseMarkHtml(p, team)} <span class="sub-info">/ ${handText(p)}</span>
-          <div class="sub-info">${p.age}세 · <span class="stars">${starGlyphs(ovr.currentStars)}</span></div>
+          <span class="clickable-name" onclick="openPlayerDetailPage(${team.id}, ${idx}, 'roster')">${esc(p.name)}</span>${franchiseMarkHtml(p, team)}
+          <div class="sub-info">${p.age}세 · ${handText(p)}</div>
         </td>
         <td><span class="${p.level === "1군" ? "tag-1st" : p.level === "IL" ? "tag-il" : "tag-2nd"}" ${p.injury ? `title="${esc(injuryStatusText(p.injury, p))}"` : ""}>${ilLabel(p)}</span>${p.isDevelopmental ? ` <span class="tag-dev">육성</span>` : ""}${p.injury ? `<div class="sub-info ${isHurt(p) && p.level !== "IL" ? "res-loss" : ""}">${isHurt(p) && p.level !== "IL" ? "🩹 출전 불가 · " : ""}${esc(injuryName(p.injury))}</div>` : ""}</td>
         <td>${p.pos}</td>
         <td><div>${bodyText}</div><div class="sub-info">${originText}</div></td>
         <td>${salaryText(p)}</td>
-        <td>${coreText}</td>
+        <td><div class="stars">${starGlyphs(ovr.currentStars)}</div><div>${coreText}</div></td>
         <td>
           ${p.level === "IL" ? (ilReady(p) && team.isUser ? `<button class="btn-xs" onclick="activateFromIl(${team.id}, '${p.id}', '1군')">1군 등록</button> <button class="btn-xs" onclick="activateFromIl(${team.id}, '${p.id}', '2군')">2군</button>` : `<span class="sub-info">${p.injury && p.injury.daysLeft > 0 ? `회복 ${p.injury.daysLeft}일` : p.injury ? `등록 ${p.injury.ilLeft}일` : ""}</span>`)
             : `<button class="btn-xs" onclick="togglePlayerSquad(${team.id}, '${p.id}')">${p.level === "1군" ? "말소" : "등록"}</button>`}
