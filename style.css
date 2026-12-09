@@ -1503,3 +1503,8 @@ td.role-cell .role-sub { font-size: 0.85em; opacity: 0.75; white-space: nowrap; 
 .trim-list { max-height: 55vh; overflow-y: auto; }
 .trim-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--border-color); }
 .trim-row .btn-xs { flex-shrink: 0; padding: 6px 10px; }
+
+.dr-feed-row.is-lost { color: #fca5a5; }
+.sd-row { cursor: pointer; }
+.sd-row.is-on { background: rgba(212,162,76,0.08); }
+.sd-row input { width: 20px; height: 20px; flex-shrink: 0; }

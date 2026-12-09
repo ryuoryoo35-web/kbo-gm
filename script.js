@@ -2025,6 +2025,7 @@ function migrateSaveState(rawParsed) {
     offseason: rawParsed.offseason && typeof rawParsed.offseason === "object" ? rawParsed.offseason : { active: false, day: 0 },
     salaryTalks: Array.isArray(rawParsed.salaryTalks) ? rawParsed.salaryTalks : [],
     draft: rawParsed.draft && Array.isArray(rawParsed.draft.picks) ? rawParsed.draft : null,
+    secondDraft: rawParsed.secondDraft && typeof rawParsed.secondDraft === "object" ? rawParsed.secondDraft : null,
     tradeOffers: Array.isArray(rawParsed.tradeOffers) ? rawParsed.tradeOffers : [],
     mailRead: Array.isArray(rawParsed.mailRead) ? rawParsed.mailRead : [],
     arbHistory: Array.isArray(rawParsed.arbHistory) ? rawParsed.arbHistory : [],
@@ -2554,6 +2555,7 @@ function evaluateBoardForTeam(team, options = { showAlert: false }) {
 
 function advanceNextSeasonYear() {
   const prevYear = parseInt(state.seasonYear || 2026, 10);
+  try { processSecondDraftDuties(prevYear); } catch (e) { console.warn(e); }
   try { snapshotFinanceYear(prevYear); } catch (_) {}
   const sortedByStandings = [...state.teams].sort((a, b) => (b.w / Math.max(1, b.w + b.l)) - (a.w / Math.max(1, a.w + a.l)));
   const psChamp = state.postseason && state.postseason.year === prevYear && state.postseason.champion != null ? getTeamById(state.postseason.champion) : null;
@@ -3398,10 +3400,12 @@ function runSingleDayStep(options = {}) {
   }
   if (isOffseason()) {
     if (draftUnfinished() && draftOpenNow()) return null; // 드래프트 날: 드래프트를 마쳐야 다음 날로
+    if (secondDraftOpenNow()) return null; // 2차 드래프트 날
     offseasonDayStep();
     return null;
   }
   state.gamesPlayed += 1;
+  state.teams.forEach(t => t.roster.forEach(p => { if (p.secondDraftDuty && p.level === "1군") p.secondDraftDuty.days = (p.secondDraftDuty.days || 0) + 1; }));
   state.calendarDay = calDay() + 1;
 
   const today = getCurrentSeasonDate();
@@ -3548,6 +3552,7 @@ function simDays(days, options = {}) {
   if (blockIfRosterShort()) return;
   if (draftOpenNow()) { openDraftRoom(); return; }
   if (state.draft && !draftUnfinished()) draftPostProcess();
+  if (secondDraftOpenNow()) { openSecondDraftRoom(); return; }
   if (blockIfReserveOver()) return;
   const untilSeasonEnd = Boolean(options.untilSeasonEnd);
   if (untilSeasonEnd && isRegularSeasonOver()) {
@@ -3595,6 +3600,7 @@ function simDays(days, options = {}) {
       if (isFiredModalOpen()) { finish(); return; }
       if (!isOffseason() && rosterShortage(getUserTeam())) { finish(); blockIfRosterShort(); return; }
       if (draftOpenNow()) { finish(); notify(`📋 오늘은 신인 드래프트 날입니다 (${draftDayLabel()}). 드래프트장으로 이동합니다.`); openDraftRoom(); return; }
+      if (secondDraftOpenNow()) { finish(); notify(`🔁 오늘은 2차 드래프트 날입니다 (${secondDraftDayLabel()}). 드래프트장으로 이동합니다.`); openSecondDraftRoom(); return; }
       if (untilSeasonEnd) {
         if (isRegularSeasonOver() || step > 400) { totalDays = step; break; }
         totalDays = step + Math.max(1, remainingEstimate());
@@ -4755,9 +4761,7 @@ function renderDraftTab() {
     }).join("")
     : `<div class="sub-info">현재 드래프트 유망주 풀이 비어 있습니다. 시즌을 144경기 진행해 오프시즌으로 진입하면 생성됩니다.</div>`;
 
-  byId("secondDraftBox").innerHTML = `
-    <div class="sub-info">35인 보호선수 기준 · 3라운드 지명/포기 · 라운드별 보상금 4억/3억/2억 · 지명 후 다음 시즌 종료까지 트레이드 불가</div>
-  `;
+  renderSecondDraftPanel();
   byId("campMilitaryBox").innerHTML = `
     <div class="sub-info">스프링캠프 훈련 방향(타격/투구/수비/체력/균형) 및 만 27세 이하 미필 상무 지원(연간 최대 30명) 관리</div>
   `;
@@ -9353,6 +9357,303 @@ function renderDraftRoom() {
 `;
 }
 
+
+/* ==================== 2차 드래프트 (KBO 실제 규정) ====================
+   · 격년(홀수 해 12월) · 신인 드래프트 다음 날 · 드래프트장에서 직접 지명
+   · 구단별 보호선수 35명. 자동 제외(지명 불가·보호 불필요): 입단 1~4년차(육성 포함) · 군보류 · 외국인 · 당해 FA 계약 선수
+   · 라운드마다 직전 시즌 성적 역순. 1~3라운드는 전 구단, 4~5라운드는 하위 3개 구단만(최대 5명)
+   · 패스 후에도 다음 라운드 지명 가능 · 한 구단에서 최대 4명까지만 지명 가능
+   · 양도금 1R 4억 · 2R 3억 · 3R 2억 · 4R 이하 1억 (지명 구단 → 원 소속 구단)
+   · 1R 지명 선수는 다음 2시즌 안에 1군 50일, 2R은 30일 등록 의무. 못 채우면 원 소속 구단 복귀(양도금 50% 반환) 또는 자유계약 */
+const SD_PROTECT = 35;
+const SD_LOSS_MAX = 4;
+const SD_FEE = [0, 400000000, 300000000, 200000000, 100000000, 100000000];
+const SD_DUTY_DAYS = { 1: 50, 2: 30 };
+function isSecondDraftYear() { return (state.seasonYear - 1) % 2 === 1; } // 12월이 홀수 해인 오프시즌 (2027, 2029 …)
+function secondDraftDayIndex() { return draftDayIndex() + 1; }
+function secondDraftDayLabel() { return offseasonDateLabel(secondDraftDayIndex()); }
+function sdYearsIn(p) { return (state.seasonYear - 1) - (p.startYear || state.seasonYear) + 1; }
+// 자동 제외 사유 (없으면 "")
+function sdExcludeReason(p) {
+  if (p.isForeign) return "외국인";
+  if (p.level === "군보류" || p.military === "복무중") return "군보류";
+  if (sdYearsIn(p) <= 4) return p.isDevelopmental ? "육성 1~4년차" : "입단 1~4년차";
+  if (p.contract && p.contract.isFA && p.contract.signedYear === state.seasonYear) return "당해 FA";
+  return "";
+}
+function sdWorth(p) { const m = getPlayerOvrMetrics(p); return m.current2080 * 0.7 + m.potential2080 * 0.3 - Math.max(0, (p.age || 25) - 30) * 1.2; }
+function sdAutoProtect(team) {
+  return team.roster.filter(p => !sdExcludeReason(p)).sort((a, b) => sdWorth(b) - sdWorth(a)).slice(0, SD_PROTECT).map(p => p.id);
+}
+function ensureSecondDraft() {
+  if (!isOffseason() || !isSecondDraftYear()) return null;
+  if (!state.secondDraft || state.secondDraft.year !== state.seasonYear) {
+    state.secondDraft = { year: state.seasonYear, userProtect: null, protect: null, picks: null, cursor: 0, done: false, trimmed: false, lost: {} };
+  }
+  return state.secondDraft;
+}
+function sdUnfinished() { const d = state.secondDraft; return !!(isOffseason() && isSecondDraftYear() && (!d || d.year !== state.seasonYear || !d.done)); }
+function secondDraftOpenNow() { return sdUnfinished() && !draftUnfinished() && state.offseason.day >= secondDraftDayIndex(); }
+function sdUserProtect() {
+  const d = ensureSecondDraft();
+  if (!d) return [];
+  const team = getUserTeam();
+  if (!Array.isArray(d.userProtect)) return sdAutoProtect(team);
+  return d.userProtect.filter(id => team.roster.some(p => p.id === id && !sdExcludeReason(p)));
+}
+// 드래프트 시작: 보호명단 확정 + 지명 순서
+function sdStart() {
+  const d = ensureSecondDraft();
+  if (!d || d.picks) return d;
+  d.protect = {};
+  state.teams.forEach(t => { d.protect[t.id] = t.isUser ? sdUserProtect() : sdAutoProtect(t); });
+  if (!Array.isArray(d.userProtect)) notify("보호선수 명단을 제출하지 않아 추천 명단(35명)으로 자동 제출했습니다.");
+  const prev = (state.seasonArchives || []).slice(-1)[0];
+  let order = state.teams.map(t => t.id);
+  if (prev && prev.standings) order = [...prev.standings].sort((a, b) => b.rank - a.rank).map(x => (state.teams.find(t => t.name === x.name) || {}).id).filter(id => id != null);
+  else order = [...state.teams].sort((a, b) => (a.w / Math.max(1, a.w + a.l)) - (b.w / Math.max(1, b.w + b.l))).map(t => t.id);
+  d.picks = [];
+  for (let r = 1; r <= 5; r++) (r <= 3 ? order : order.slice(0, 3)).forEach((id, i) => d.picks.push({ round: r, slot: i + 1, ownerId: id, pid: null, fromId: null, passed: false }));
+  d.cursor = 0;
+  d.lost = {};
+  return d;
+}
+function sdPool(forTeamId) {
+  const d = state.secondDraft;
+  const out = [];
+  const taken = new Set(d.picks.filter(pk => pk.pid).map(pk => pk.pid)); // 이번에 지명된 선수는 다시 지명 불가
+  state.teams.forEach(t => {
+    if (t.id === forTeamId || (d.lost[t.id] || 0) >= SD_LOSS_MAX) return;
+    const prot = new Set(d.protect[t.id] || []);
+    t.roster.forEach(p => { if (!prot.has(p.id) && !taken.has(p.id) && !sdExcludeReason(p)) out.push({ p, team: t }); });
+  });
+  return out;
+}
+function sdAssign(pk, p, from) {
+  const to = getTeamById(pk.ownerId);
+  const fee = SD_FEE[Math.min(5, pk.round)];
+  movePlayerByTrade(from, to, p);
+  p.careerLog[p.careerLog.length - 1].text = `2차 드래프트 ${pk.round}라운드 (${from.name}에서 이적)`;
+  if (p.level === "1군") { p.level = "2군"; p.squad = "SECOND"; }
+  if (SD_DUTY_DAYS[pk.round]) p.secondDraftDuty = { year: state.seasonYear, need: SD_DUTY_DAYS[pk.round], days: 0, fromId: from.id, fee };
+  to.tradeCashWon = (to.tradeCashWon || 0) + fee;
+  from.tradeCashWon = (from.tradeCashWon || 0) - fee;
+  ensureTeamBoardAndBudget(to); ensureTeamBoardAndBudget(from);
+  ensureTeamLineup(from); from.rating = calcTeamRating(from);
+  pk.pid = p.id; pk.fromId = from.id; pk.name = p.name; pk.pos = p.pos;
+  state.secondDraft.lost[from.id] = (state.secondDraft.lost[from.id] || 0) + 1;
+  pushLeagueNews("영입", { 팀: to.name, 선수: `2차 드래프트 ${pk.round}R ${p.name}(${p.pos}) ← ${from.name}`, 금액: formatEokMan(fee), 출신지역: p.birthRegion || "", 출신고: p.highSchool || "", 출신대: p.college || "없음" });
+  if (from.isUser) notify(`2차 드래프트: ${to.name}이(가) 우리 팀 ${p.name}(${p.pos})을(를) ${pk.round}라운드로 지명했습니다. 양도금 ${formatEokMan(fee)}을 받습니다.`);
+}
+function sdAiPick(pk) {
+  const team = getTeamById(pk.ownerId);
+  const pool = sdPool(team.id).sort((a, b) => sdWorth(b.p) - sdWorth(a.p));
+  const best = pool[0];
+  const mine = team.roster.filter(x => x.level !== "군보류").map(sdWorth).sort((a, b) => b - a);
+  // 우리 팀 하위 15% 선수보다 나으면 지명 (라운드가 내려갈수록 조금 더 깐깐하게 · 3R 이후 일부 패스)
+  const bar = (mine[Math.floor(mine.length * 0.85)] || 35) + (pk.round - 1);
+  if (!best || sdWorth(best.p) < bar || (pk.round >= 3 && Math.random() < 0.25)) { pk.passed = true; return; }
+  sdAssign(pk, best.p, best.team);
+}
+function sdFinish() {
+  const d = state.secondDraft;
+  if (!d || d.done) return;
+  d.done = true;
+  state.teams.forEach(t => { if (!t.isUser) aiMakeRoomForDraft(t); });
+}
+
+let sdRoom = { timer: null, sort: "WORTH", pos: "ALL" };
+function openSecondDraftRoom() {
+  if (!secondDraftOpenNow()) { notify(isSecondDraftYear() && isOffseason() ? `2차 드래프트는 ${secondDraftDayLabel()}에 열립니다.` : "올해는 2차 드래프트가 없습니다 (격년 시행)."); return; }
+  sdStart();
+  byId("draftRoomScreen").style.display = "flex";
+  document.body.classList.add("start-open");
+  renderSecondDraftRoom();
+  sdRun(false);
+}
+function closeSecondDraftRoom() {
+  clearTimeout(sdRoom.timer); sdRoom.timer = null;
+  byId("draftRoomScreen").style.display = "none";
+  document.body.classList.remove("start-open");
+  const d = state.secondDraft;
+  if (d && d.picks && d.cursor >= d.picks.length) sdFinish();
+  saveNow();
+  renderAll();
+  if (d && d.done && userReserveOver()) { openReserveTrim(); return; }
+  if (sdUnfinished()) notify("2차 드래프트가 아직 끝나지 않았습니다. 드래프트를 마쳐야 다음 날로 넘어갈 수 있습니다.");
+}
+function sdRun(fast) {
+  clearTimeout(sdRoom.timer);
+  const d = state.secondDraft;
+  const user = getUserTeam();
+  const stepOne = () => {
+    if (d.cursor >= d.picks.length) { saveNow(); renderSecondDraftRoom(); return; }
+    const pk = d.picks[d.cursor];
+    if (pk.ownerId === user.id) { saveNow(); renderSecondDraftRoom(); return; }
+    sdAiPick(pk);
+    d.cursor += 1;
+    if (fast) { stepOne(); return; }
+    renderSecondDraftRoom();
+    sdRoom.timer = setTimeout(stepOne, 500);
+  };
+  if (fast) stepOne(); else sdRoom.timer = setTimeout(stepOne, 400);
+}
+function sdUserPick(pid) {
+  const d = state.secondDraft;
+  const pk = d && d.picks[d.cursor];
+  if (!pk || pk.ownerId !== getUserTeam().id) return;
+  const x = sdPool(pk.ownerId).find(c => c.p.id === pid);
+  if (!x) return;
+  const fee = SD_FEE[Math.min(5, pk.round)];
+  if (!confirm(`${x.team.name} ${x.p.name}(${x.p.pos}·${x.p.age}세)을(를) ${pk.round}라운드로 지명합니다.\n양도금 ${formatEokMan(fee)}${SD_DUTY_DAYS[pk.round] ? ` · 다음 2시즌 안에 1군 ${SD_DUTY_DAYS[pk.round]}일 등록 의무` : ""}`)) return;
+  sdAssign(pk, x.p, x.team);
+  d.cursor += 1;
+  renderSecondDraftRoom();
+  sdRun(false);
+}
+function sdUserPass() {
+  const d = state.secondDraft;
+  const pk = d && d.picks[d.cursor];
+  if (!pk || pk.ownerId !== getUserTeam().id) return;
+  pk.passed = true;
+  d.cursor += 1;
+  renderSecondDraftRoom();
+  sdRun(false);
+}
+function sdPassRest() {
+  if (!confirm("남은 내 지명을 모두 패스하고 2차 드래프트를 끝까지 진행할까요?")) return;
+  clearTimeout(sdRoom.timer);
+  const d = state.secondDraft;
+  const user = getUserTeam();
+  while (d.cursor < d.picks.length) { const pk = d.picks[d.cursor]; if (pk.ownerId === user.id) pk.passed = true; else sdAiPick(pk); d.cursor += 1; }
+  renderSecondDraftRoom();
+}
+function setSdSort(v) { sdRoom.sort = v; renderSecondDraftRoom(); }
+function setSdPos(v) { sdRoom.pos = v; renderSecondDraftRoom(); }
+function renderSecondDraftRoom() {
+  const box = byId("draftRoomBody");
+  const d = state.secondDraft;
+  if (!box || !d || !d.picks) return;
+  const user = getUserTeam();
+  const done = d.cursor >= d.picks.length;
+  const cur = done ? null : d.picks[d.cursor];
+  const myTurn = cur && cur.ownerId === user.id;
+  let pool = sdPool(user.id);
+  if (sdRoom.pos === "P") pool = pool.filter(x => isPitcherPos(x.p.pos)); else if (sdRoom.pos === "B") pool = pool.filter(x => !isPitcherPos(x.p.pos));
+  pool.forEach(x => { x.m = getPlayerOvrMetrics(x.p); });
+  if (sdRoom.sort === "AGE") pool.sort((a, b) => a.p.age - b.p.age); else if (sdRoom.sort === "SAL") pool.sort((a, b) => (a.p.salaryWon || 0) - (b.p.salaryWon || 0)); else pool.sort((a, b) => sdWorth(b.p) - sdWorth(a.p));
+  const done_ = d.picks.slice(0, d.cursor).reverse();
+  const myLost = done_.filter(pk => pk.fromId === user.id);
+  const line = pk => `<div class="dr-feed-row ${pk.ownerId === user.id ? "is-mine" : pk.fromId === user.id ? "is-lost" : ""}"><span class="dr-slot">${pk.round}R ${pk.slot}</span> <b>${esc(teamShort(getTeamById(pk.ownerId)))}</b> · ${pk.pid ? `${esc(pk.name)} <span class="sub-info">${pk.pos} ← ${esc(teamShort(getTeamById(pk.fromId)))}</span>` : `<span class="sub-info">패스</span>`}</div>`;
+  box.innerHTML = `
+    <div class="dr-head">
+      <div><div class="dr-title">${d.year} KBO 2차 드래프트</div><div class="sub-info">${esc(offseasonDateLabel(state.offseason.day))} · 1~3R 전 구단 · 4~5R 하위 3개 구단 · 남은 순서 ${d.picks.length - d.cursor}</div></div>
+      <button class="btn-sub" onclick="closeSecondDraftRoom()">나가기</button>
+    </div>
+    <div class="dr-now ${myTurn ? "is-mine" : ""}">
+      ${done ? `<b>🏁 2차 드래프트 종료</b>` : `<span class="sub-info">현재</span> <b>${cur.round}라운드 ${cur.slot}순번</b> · ${esc(getTeamById(cur.ownerId).name)} · 양도금 ${formatEokMan(SD_FEE[Math.min(5, cur.round)])}${myTurn ? ` <span class="dr-turn">내 차례</span>` : ` <span class="sub-info">검토 중…</span>`}`}
+    </div>
+    ${myTurn ? `<div class="dr-actions"><button class="btn-sub" onclick="sdUserPass()">이번 라운드 패스</button><button class="btn-sub" onclick="sdPassRest()">남은 지명 모두 패스</button></div>`
+      : done ? `<div class="dr-actions"><button class="btn-main" onclick="closeSecondDraftRoom()">드래프트 마치기</button></div>` : `<div class="dr-actions"><button class="btn-sub" onclick="sdRun(true)">⏩ 내 차례까지 빠르게</button></div>`}
+    <div class="dr-grid">
+      <div class="dr-col">
+        <div class="section-title">지명 가능 선수 <span class="sub-info">(각 구단 보호 35인 외 · 구단당 최대 ${SD_LOSS_MAX}명)</span></div>
+        <div class="dr-filters">
+          <select onchange="setSdSort(this.value)">${optionsHtml([["WORTH", "가치순"], ["AGE", "나이 어린 순"], ["SAL", "연봉 낮은 순"]], sdRoom.sort)}</select>
+          <select onchange="setSdPos(this.value)">${optionsHtml([["ALL", "전체"], ["P", "투수"], ["B", "야수"]], sdRoom.pos)}</select>
+        </div>
+        <div class="dr-list">${pool.slice(0, 50).map(x => `
+          <div class="dr-pros">
+            <div class="dr-pros-main"><b>${esc(x.p.name)}</b> <span class="sub-info">${x.p.pos} · ${handText(x.p)} · ${x.p.age}세 · ${esc(teamShort(x.team))}${x.team.id === user.id ? " (우리 팀)" : ""}</span>
+              <div class="sub-info">현재 ${x.m.current2080} (${scale20To80ToStars(x.m.current2080).toFixed(1)}★) · 잠재 ${x.m.potential2080} · ${salaryText(x.p)} · ${sdYearsIn(x.p)}년차</div></div>
+            ${myTurn && x.team.id !== user.id ? `<button class="btn-main" onclick="sdUserPick('${x.p.id}')">지명</button>` : ""}
+          </div>`).join("") || `<div class="sub-info">지명 가능한 선수가 없습니다.</div>`}</div>
+      </div>
+      <div class="dr-col">
+        <div class="section-title">지명 결과</div>
+        <div class="dr-feed">${done_.map(line).join("") || `<div class="sub-info">아직 지명이 없습니다.</div>`}</div>
+        <div class="section-title mt-8">우리 팀 유출 (${myLost.length}/${SD_LOSS_MAX})</div>
+        <div class="dr-feed">${myLost.map(line).join("") || `<div class="sub-info">없음</div>`}</div>
+      </div>
+    </div>`;
+}
+
+// 드래프트 탭 · 2차 드래프트 패널: 일정 · 규정 · 보호선수 명단 작성
+let sdEditIds = null;
+function renderSecondDraftPanel() {
+  const box = byId("secondDraftBox");
+  if (!box) return;
+  const rules = `<div class="sub-info mb-8">격년 시행 · 신인 드래프트 다음 날 · 보호선수 ${SD_PROTECT}명 · 자동 제외: 입단 1~4년차(육성 포함)·군보류·외국인·당해 FA · 1~3라운드(하위 3개 구단은 5라운드까지) · 성적 역순 · 패스 후 다음 라운드 지명 가능 · 구단당 최대 ${SD_LOSS_MAX}명 유출 · 양도금 4억/3억/2억/1억 · 1R 지명 1군 50일, 2R 30일 등록 의무(2시즌 내, 미충족 시 원 소속 복귀·양도금 50% 반환)</div>`;
+  if (!isOffseason() || !isSecondDraftYear()) {
+    const nextY = isSecondDraftYear() ? state.seasonYear - 1 + 2 : (state.seasonYear - 1) % 2 === 1 ? state.seasonYear + 1 : state.seasonYear;
+    box.innerHTML = rules + `<div class="sub-info">${isOffseason() ? "올해 오프시즌에는 2차 드래프트가 없습니다." : "2차 드래프트는 오프시즌(12월)에 열립니다."} 다음 시행: <b>${(state.seasonYear - 1) % 2 === 1 && !isOffseason() ? state.seasonYear : nextY}년 12월</b> (홀수 해)</div>`;
+    return;
+  }
+  const d = ensureSecondDraft();
+  if (d.picks) {
+    box.innerHTML = rules + `<div>${d.done ? "이번 2차 드래프트가 끝났습니다." : "2차 드래프트 진행 중입니다."}</div>${!d.done ? `<button class="btn-main mt-6" onclick="openSecondDraftRoom()">🎤 2차 드래프트장 입장</button>` : ""}
+      <div class="dr-feed mt-8">${d.picks.filter(pk => pk.pid).map(pk => `<div class="dr-feed-row"><span class="dr-slot">${pk.round}R</span> <b>${esc(teamShort(getTeamById(pk.ownerId)))}</b> · ${esc(pk.name)} <span class="sub-info">${pk.pos} ← ${esc(teamShort(getTeamById(pk.fromId)))}</span></div>`).join("")}</div>`;
+    return;
+  }
+  const team = getUserTeam();
+  if (!sdEditIds || sdEditIds.key !== `${activeSlot}-${state.seasonYear}`) { sdEditIds = new Set(sdUserProtect()); sdEditIds.key = `${activeSlot}-${state.seasonYear}`; }
+  const elig = team.roster.filter(p => !sdExcludeReason(p)).sort((a, b) => sdWorth(b) - sdWorth(a));
+  const excl = team.roster.filter(p => sdExcludeReason(p));
+  const left = secondDraftDayIndex() - state.offseason.day;
+  box.innerHTML = rules + `
+    <div class="dr-now"><b>${secondDraftDayLabel()}</b> 개최${left > 0 ? ` (D-${left})` : " · 오늘"} · 보호선수 <b>${sdEditIds.size}/${SD_PROTECT}</b>명 선택 ${Array.isArray(d.userProtect) ? `<span class="slot-tag">제출 완료</span>` : `<span class="sub-info">(미제출 · 미제출 시 추천 명단으로 자동 제출)</span>`}</div>
+    <div class="dr-actions"><button class="btn-sub" onclick="sdAutoFill()">추천 35명으로 채우기</button><button class="btn-main" onclick="sdSubmitProtect()">보호명단 제출</button>${secondDraftOpenNow() ? `<button class="btn-main" onclick="openSecondDraftRoom()">드래프트장 입장</button>` : ""}</div>
+    <div class="sub-info mb-8">대상 ${elig.length}명 중 ${SD_PROTECT}명을 고르세요. 고르지 않은 ${Math.max(0, elig.length - sdEditIds.size)}명은 다른 구단이 지명할 수 있습니다.</div>
+    <div class="trim-list">${elig.map(p => { const m = getPlayerOvrMetrics(p); const on = sdEditIds.has(p.id);
+      return `<label class="trim-row sd-row ${on ? "is-on" : ""}"><div><b>#${p.number} ${esc(p.name)}</b> <span class="sub-info">${p.pos} · ${p.age}세 · ${p.level} · ${sdYearsIn(p)}년차</span>
+        <div class="sub-info">현재 ${m.current2080} · 잠재 ${m.potential2080} · ${salaryText(p)}</div></div>
+        <input type="checkbox" ${on ? "checked" : ""} onchange="sdToggleProtect('${p.id}', this.checked)"></label>`; }).join("")}</div>
+    <details class="mt-8"><summary class="sub-info">자동 제외 선수 ${excl.length}명 (보호 불필요)</summary>
+      <div class="sub-info">${excl.map(p => `${esc(p.name)}(${sdExcludeReason(p)})`).join(", ")}</div></details>`;
+}
+function sdToggleProtect(pid, on) {
+  if (!sdEditIds) sdEditIds = new Set(sdUserProtect());
+  if (on && sdEditIds.size >= SD_PROTECT) { notify(`보호선수는 ${SD_PROTECT}명까지입니다. 먼저 다른 선수를 빼세요.`); renderSecondDraftPanel(); return; }
+  if (on) sdEditIds.add(pid); else sdEditIds.delete(pid);
+  renderSecondDraftPanel();
+}
+function sdAutoFill() { sdEditIds = new Set(sdAutoProtect(getUserTeam())); sdEditIds.key = `${activeSlot}-${state.seasonYear}`; renderSecondDraftPanel(); }
+function sdSubmitProtect() {
+  const d = ensureSecondDraft();
+  if (!d || d.picks) return;
+  if (!sdEditIds) sdEditIds = new Set(sdUserProtect());
+  d.userProtect = [...sdEditIds];
+  saveToStorage();
+  notify(`보호선수 ${d.userProtect.length}명을 제출했습니다. 드래프트 전까지 수정할 수 있습니다.`);
+  renderSecondDraftPanel();
+}
+// 2차 드래프트 지명 선수 1군 등록 의무: 시즌 종료 때 확인
+function processSecondDraftDuties(prevYear) {
+  state.teams.forEach(t => [...t.roster].forEach(p => {
+    const duty = p.secondDraftDuty;
+    if (!duty) return;
+    if (duty.days >= duty.need) { delete p.secondDraftDuty; return; }
+    if (prevYear < duty.year + 1) return; // 아직 2시즌이 안 지남
+    delete p.secondDraftDuty;
+    const orig = getTeamById(duty.fromId);
+    const back = orig && (orig.isUser || sdWorth(p) >= 42) && orig.roster.filter(x => x.level !== "군보류").length < RESERVE_LIST_LIMIT;
+    if (back) {
+      movePlayerByTrade(t, orig, p);
+      p.careerLog[p.careerLog.length - 1].text = `2차 드래프트 등록 의무 미충족 · ${t.name}에서 복귀`;
+      const refund = Math.round(duty.fee / 2);
+      orig.tradeCashWon = (orig.tradeCashWon || 0) + refund;
+      t.tradeCashWon = (t.tradeCashWon || 0) - refund;
+      if (t.isUser || orig.isUser) notify(`2차 드래프트 의무 미충족: ${p.name}이(가) ${orig.name}(으)로 복귀했습니다 (1군 ${duty.days}/${duty.need}일 · 양도금 50% ${formatEokMan(refund)} 반환).`);
+    } else {
+      ensureCareerLog(p, t);
+      addCareerEvent(p, "2차 드래프트 등록 의무 미충족 · 자유계약 공시", t);
+      removePlayerFromTeam(t, p);
+      toFreeAgent(p, p.salaryWon);
+      if (t.isUser) notify(`2차 드래프트 의무 미충족: ${p.name}이(가) 자유계약선수로 공시됐습니다 (1군 ${duty.days}/${duty.need}일).`);
+    }
+  }));
+}
+
 function draftStatusHtml() {
   const d = state.draft;
   if (!d || d.year !== state.seasonYear) return "아직 신인 드래프트가 없습니다. 시즌이 끝나면 열립니다. (다음 해 지명권은 지금도 트레이드 가능)";
@@ -12776,6 +13077,7 @@ function renderHomeSummary(userTeam) {
   const openTalks = (state.salaryTalks || []).filter(x => x.status === "OPEN").length;
   const holdTalks = (state.salaryTalks || []).filter(x => x.status === "UNSIGNED").length;
   if (isOffseason()) alerts.unshift(`🗓️ 오프시즌 ${offseasonDateLabel(state.offseason.day)}${openTalks ? ` · 연봉 미계약 ${openTalks}명 (마감 1월 31일, D-${Math.max(0, SALARY_DEADLINE_DAY - state.offseason.day)})` : " · 연봉 계약 완료"}`);
+  if (sdUnfinished()) { const sdd = state.secondDraft; alerts.unshift(secondDraftOpenNow() ? `🔁 오늘은 2차 드래프트 날 — [플레이 볼!]로 드래프트장에 입장하세요` : `🔁 2차 드래프트 ${secondDraftDayLabel()} · 보호선수 35명 ${sdd && Array.isArray(sdd.userProtect) ? "제출 완료" : "미제출 (드래프트 → 2차 드래프트)"}`); }
   if (isOffseason() && draftUnfinished()) alerts.unshift(draftOpenNow() ? `📋 오늘은 신인 드래프트 날 — [플레이 볼!] 또는 드래프트 탭에서 드래프트장에 입장하세요` : `📋 신인 드래프트 ${draftDayLabel()} (D-${draftDaysLeft()})`);
   if (holdTalks) alerts.push(`📝 미계약 보류선수 ${holdTalks}명 — 계약 전까지 1군 불가`);
   const negoing = (state.freeAgents || []).concat(state.freeAgentPool || []).filter(e => e && e.negStartDay != null).length;
