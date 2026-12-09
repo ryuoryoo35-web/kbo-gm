@@ -1241,7 +1241,8 @@ body.start-open { overflow: hidden; }
 .rbar-track { height: 16px; background: rgba(255,255,255,0.07); border-radius: 3px; overflow: hidden; }
 .rbar-fill { height: 100%; display: flex; align-items: center; border-radius: 3px; }
 .rbar-fill span { font-size: 0.68rem; font-weight: 800; color: #0b1120; padding-left: 5px; }
-.r-elite { background: #22d3ee; } .r-good { background: #4ade80; } .r-avg { background: #facc15; } .r-low { background: #fb923c; } .r-bad { background: #f87171; }
+/* 등급 색: 배경색 + 같은 색 그라데이션 이미지 (모바일 브라우저 자동 다크모드가 색을 어둡게 바꾸지 않도록) */
+.r-elite { background: #22d3ee linear-gradient(#22d3ee, #22d3ee); } .r-good { background: #4ade80 linear-gradient(#4ade80, #4ade80); } .r-avg { background: #facc15 linear-gradient(#facc15, #facc15); } .r-low { background: #fb923c linear-gradient(#fb923c, #fb923c); } .r-bad { background: #f87171 linear-gradient(#f87171, #f87171); }
 .pd-stars { display: flex; flex-direction: column; gap: 6px; }
 .stars.big { font-size: 1.25rem; letter-spacing: 1px; }
 .stars.dim { color: #94a3b8; }
