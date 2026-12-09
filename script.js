@@ -3977,6 +3977,7 @@ function simDays(days, options = {}) {
   if (!untilSeasonEnd && totalDays === 1 && state.liveGameMode) {
     isSimulatingBatch = true;
     ["btnNextDay", "btnNextWeek", "btnSimSeason"].forEach(id => { const b = byId(id); if (b) b.disabled = true; });
+    liveUndoSnap = JSON.stringify(state); // 경기 전 화면에서 뒤로가기 하면 이 시점으로 되돌림
     const ctx = runSingleDayStep({ liveUser: true });
     const done = () => {
       isSimulatingBatch = false;
@@ -12759,10 +12760,23 @@ function openLiveGame(ctx, onDone) {
   document.body.classList.add("start-open");
   renderLiveGame();
 }
+// 경기 시작 전에만: 오늘 진행을 통째로 취소하고 플레이 볼 누르기 전 상태로 돌아감
+let liveUndoSnap = null;
+function liveCancelPre() {
+  if (!live || live.phase !== "pre" || !liveUndoSnap) return;
+  const snap = liveUndoSnap;
+  live = null; liveUndoSnap = null;
+  byId("liveGameScreen").style.display = "none";
+  document.body.classList.remove("start-open");
+  try { state = migrateSaveState(JSON.parse(snap)); } catch (e) { console.error(e); }
+  const cb = liveOnDone; liveOnDone = null;
+  if (cb) cb();
+}
 function liveSetOpt(k, v) { if (live) { live.opts[k] = v; livePicker = null; if (live.phase === "play") renderLiveGame(); } }
 const g_optBlocked = (g, kind) => g.opts[kind === "PH" ? "offense" : "pitching"] !== "user";
 function liveStartGame(auto = false) {
   if (!live) return;
+  liveUndoSnap = null;
   live.phase = "play";
   if (auto) { live.opts.offense = "ai"; live.opts.pitching = "ai"; liveRun("end"); return; }
   renderLiveGame();
@@ -12918,6 +12932,7 @@ function liveRenderPre(g) {
         <div class="lvp-btns">
           <button class="btn-main lv-big" onclick="liveStartGame(false)">경기 시작!</button>
           <button class="btn-sub" onclick="liveStartGame(true)">감독에게 맡기고 결과 보기</button>
+          ${liveUndoSnap ? `<button class="btn-sub" onclick="liveCancelPre()">← 뒤로가기 (경기 전으로)</button>` : ""}
         </div>
       </div>
       <div class="lvp-lineups">${liveLineupTable(g.away, "원정")}${liveLineupTable(g.home, "홈")}</div>
