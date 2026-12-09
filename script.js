@@ -219,7 +219,7 @@ const DEFAULT_RULES = {
   // 산정: 연봉 상위 40명 합계 (외국인·아시아쿼터·신인 제외). 초과 1회 50% · 2회 연속 100% · 3회 연속 150%
   capUpperWon: 14397230000,
   capLowerWon: 6065380000, // 2026 KBO 하한액 60억6538만원
-  capPenaltyPct: 50,
+  capPenaltyPct: 30,
   expectDropPct: 12,
   fireThresholdPct: 35,
   firstDraftEnabled: false
@@ -2170,6 +2170,7 @@ function migrateSaveState(rawParsed) {
     retiredFixV: 2,
     staffRulesV: rawParsed.staffRulesV || 0,
     opBudgetV: rawParsed.opBudgetV || 0,
+    capRuleV: rawParsed.capRuleV || 0,
     frontHistory: rawParsed.frontHistory && typeof rawParsed.frontHistory === "object" ? rawParsed.frontHistory : { fin: [], hr: [], mil: [] },
     frontTrack: rawParsed.frontTrack || null,
     rookiePool: Array.isArray(rawParsed.rookiePool) ? rawParsed.rookiePool : [],
@@ -2605,9 +2606,9 @@ function getSalaryCapSanctionState(team) {
   const overWon = Math.max(0, payrollWon - rules.capUpperWon);
   const isOverCap = overWon > 0;
   const streak = team.capConsecutiveViolations || 0;
-  const multiplier = streak >= 3 ? 3 : streak >= 2 ? 2 : 1;
-  const effectivePenaltyPct = rules.capPenaltyPct * multiplier;
-  const projectedNextBudgetCutWon = isOverCap ? Math.round(overWon * (effectivePenaltyPct / 100)) : (team.nextSeasonBudgetPenaltyWon || 0);
+  const multiplier = 1;
+  const effectivePenaltyPct = capFineRatePct(streak + 1);
+  const projectedNextBudgetCutWon = isOverCap ? Math.round(overWon * (effectivePenaltyPct / 100)) : 0;
   return {
     isOverCap,
     overWon,
@@ -2616,9 +2617,9 @@ function getSalaryCapSanctionState(team) {
     multiplier,
     effectivePenaltyPct,
     projectedNextBudgetCutWon,
-    faBanned: isOverCap && streak >= 2,
-    tradeMustReducePayroll: isOverCap && streak >= 2,
-    draftRound1LastPick: Boolean(team.draftRound1LastPickPenalty) || (isOverCap && streak >= 3)
+    faBanned: false,
+    tradeMustReducePayroll: false,
+    draftRound1LastPick: false
   };
 }
 
@@ -2639,36 +2640,10 @@ function evaluateBoardForTeam(team, options = { showAlert: false }) {
   const overWon = Math.max(0, payrollWon - rules.capUpperWon);
   const viol = getSalaryCapViolationWon(team);
 
+  // 제재는 시즌 종료 판정(judgeSalaryCapSeasonEnd)에서만. 여기서는 현재 상태만 알림
   let capMsg = "샐러리캡 준수";
-  if (overWon > 0) {
-    if (!team.capViolationApplied) {
-      team.capConsecutiveViolations = (team.capConsecutiveViolations || 0) + 1;
-      const streak = team.capConsecutiveViolations;
-      const ratePct = rules.capPenaltyPct * (streak >= 3 ? 3 : streak >= 2 ? 2 : 1);
-      const nextCutWon = Math.round(overWon * (ratePct / 100));
-      team.nextSeasonBudgetPenaltyWon = nextCutWon;
-      team.capPenaltyDeductedWon += nextCutWon;
-      team.capViolationApplied = true;
-      team.boardExpectation = Math.max(5, team.boardExpectation - rules.expectDropPct);
-      if (streak >= 3) team.draftRound1LastPickPenalty = true;
-      team.budgetWon = Math.max(0, team.baseBudgetWon - team.capPenaltyDeductedWon + (team.ownerBonusWon || 0) + calcOwnerSupportWon(team) - (team.releasePaidWon || 0) - (team.signingBonusWon || 0) - (team.incentivePaidWon || 0) - (team.tradeCashWon || 0) - (team.deficitCarryWon || 0) - (team.scoutBudgetWon || 0) - teamStaffPayWon(team));
-
-      adjustOwnerTrust(team, streak >= 2 ? -20 : -10, "재정");
-      pushLeagueNews("샐러리캡 제재", {
-        팀: team.name,
-        선수: `${streak}회차`,
-        금액: formatWon(nextCutWon)
-      });
-      capMsg = `${streak}회차 초과 — 차감 ${formatWon(nextCutWon)}, 기대치 -${rules.expectDropPct}%p`;
-    } else {
-      const s = getSalaryCapSanctionState(team);
-      capMsg = `초과 ${formatWon(overWon)} (${s.streak}회차 제재 중 · 차감 ${formatWon(s.projectedNextBudgetCutWon)})`;
-    }
-  } else {
-    team.capConsecutiveViolations = 0;
-    team.nextSeasonBudgetPenaltyWon = 0;
-    if (viol.type === "LOWER") capMsg = `하한 미달 (${formatWon(viol.amountWon)})`;
-  }
+  if (overWon > 0) capMsg = `상한 초과 ${formatWon(overWon)} — 이대로 시즌이 끝나면 제재금 ${formatWon(Math.round(overWon * capFineRatePct((team.capConsecutiveViolations || 0) + 1) / 100))}`;
+  else if (viol.type === "LOWER") capMsg = `하한 미달 ${formatWon(viol.amountWon)} — 이대로 시즌이 끝나면 제재금 ${formatWon(Math.round(viol.amountWon * capFineRatePct((team.capLowerStreak || 0) + 1) / 100))}`;
 
   const gp = team.w + team.l;
   const pct = gp > 0 ? team.w / gp : 0.5;
@@ -2701,6 +2676,7 @@ function advanceNextSeasonYear() {
     champion.fanInterest = Math.min(100, (champion.fanInterest ?? 50) + 6);
   }
 
+  state.teams.forEach(t => { try { judgeSalaryCapSeasonEnd(t, prevYear); } catch (e) { console.warn(e); } });
   state.seasonArchives.push({
     year: prevYear,
     champion: champion ? champion.name : "",
@@ -2740,14 +2716,13 @@ function advanceNextSeasonYear() {
   });
   state.teams.forEach(t => {
     ensureTeamCapFields(t);
-    const appliedCut = t.nextSeasonBudgetPenaltyWon || 0;
-    t.baseBudgetWon = Math.max(6000000000, (t.baseBudgetWon || 13500000000) - appliedCut);
+    const appliedCut = t.nextSeasonBudgetPenaltyWon || 0; // 샐러리캡 제재금: 이번 시즌 예산에서 한 번만 빠짐
     // 구단주 신뢰 80 이상 보너스는 "다음 한 시즌만" +10% (기존: 기본 예산에 곱해져 매년 복리로 불어남)
     t.ownerBonusWon = t.owner && t.owner.trust >= 80 ? Math.round(t.baseBudgetWon * 0.10) : 0;
     // 비시즌 동안 팬 관심도가 평균(50) 쪽으로 30% 되돌아감 (0이나 100에 고정되는 것 방지)
     t.fanInterest = Math.round(50 + ((t.fanInterest ?? 50) - 50) * 0.7);
     t.nextSeasonBudgetPenaltyWon = 0;
-    t.capPenaltyDeductedWon = 0;
+    t.capPenaltyDeductedWon = appliedCut;
     t.capViolationApplied = false;
     t.draftRound1LastPickPenalty = false;
     t.w = 0;
@@ -3802,7 +3777,7 @@ function renderActiveTab(tabName) {
 // 헤더 + 지금 보이는 화면만 다시 그림 (상세 페이지가 열려 있으면 상세 페이지도 갱신)
 function renderAll() {
   if (!state) return;
-  try { ensureAllScouters(); ensureStaffRulesOnce(); ensureOpBudgetOnce(); } catch (e) { console.error(e); }
+  try { ensureAllScouters(); ensureStaffRulesOnce(); ensureOpBudgetOnce(); ensureCapRuleOnce(); } catch (e) { console.error(e); }
   applyThemeFromState();
   renderHeader();
   const activeView = document.querySelector(".view.active");
@@ -4053,15 +4028,11 @@ function renderBoardSection(team) {
   const s = getSalaryCapSanctionState(team);
   const pct = formatPct(team.w, team.l);
 
-  let capBannerHtml = `<div class="cap-ok">샐러리캡 상한 준수 (${formatWon(rules.capUpperWon)} 이하) · 연속 초과 ${s.streak}회</div>`;
-  if (s.isOverCap) {
-    const badges = [
-      `초과 ${formatWon(s.overWon)} × ${s.effectivePenaltyPct}% = 차감 ${formatWon(s.projectedNextBudgetCutWon)}`,
-      s.faBanned ? "FA 영입 금지 · 연봉 감소 트레이드만 허용" : "",
-      s.draftRound1LastPick ? "신인 1R 지명권 최하위 이동" : ""
-    ].filter(Boolean);
-    capBannerHtml = `<div class="cap-alert">샐러리캡 초과 (${s.streak}회차) · 기대치 -${rules.expectDropPct}%p<br/>${badges.join(" / ")}</div>`;
-  }
+  const under = s.payrollWon < rules.capLowerWon;
+  const lj = team.lastCapJudgement;
+  let capBannerHtml = `<div class="cap-ok">샐러리캡 준수 (하한 ${formatWon(rules.capLowerWon)} ~ 상한 ${formatWon(rules.capUpperWon)})${lj && lj.fineWon ? ` · ${lj.year} 판정 제재금 ${formatWon(lj.fineWon)} 납부` : ""}</div>`;
+  if (s.isOverCap) capBannerHtml = `<div class="cap-alert">상한 ${formatWon(s.overWon)} 초과 · 시즌 종료 판정 때도 넘으면 ${(team.capConsecutiveViolations || 0) + 1}회차 제재금 ${s.effectivePenaltyPct}% = ${formatWon(s.projectedNextBudgetCutWon)} (야구발전기금)</div>`;
+  else if (under) { const amt = rules.capLowerWon - s.payrollWon, r = capFineRatePct((team.capLowerStreak || 0) + 1); capBannerHtml = `<div class="cap-alert">하한 ${formatWon(amt)} 미달 · 시즌 종료 판정 때도 모자라면 제재금 ${r}% = ${formatWon(Math.round(amt * r / 100))} (유소년 발전기금)</div>`; }
 
   byId("boardSectionBox").innerHTML = `
     <div class="board-header">
@@ -4072,7 +4043,7 @@ function renderBoardSection(team) {
       <div class="board-stat"><div class="board-stat-lbl">이사회 기대치 (경질 ${rules.fireThresholdPct}%↓)</div><div class="board-stat-val">${team.boardExpectation}%</div></div>
       <div class="board-stat"><div class="board-stat-lbl">성적</div><div class="board-stat-val">${wlText(team)} (${pct})</div></div>
       <div class="board-stat"><div class="board-stat-lbl">샐러리캡 연봉(상위 40명) / 상한</div><div class="board-stat-val">${formatWon(s.payrollWon)} / ${formatWon(rules.capUpperWon)}</div></div>
-      <div class="board-stat"><div class="board-stat-lbl">연속 초과 / 1R 패널티</div><div class="board-stat-val">${s.streak}회 / ${s.draftRound1LastPick ? "최하위" : "정상"}</div></div>
+      <div class="board-stat"><div class="board-stat-lbl">연속 초과 / 연속 미달</div><div class="board-stat-val">${s.streak}회 / ${team.capLowerStreak || 0}회</div></div>
     </div>
     ${capBannerHtml}
   `;
@@ -7065,6 +7036,7 @@ function foreignReleaseSign(i) {
   const p = pend && team.roster.find(x => x.id === pend.playerId);
   const c = pend && pend.candidates && pend.candidates[i];
   if (!p || !c) { closeActionModal(); return; }
+  if (!c.player.asiaQuota) { const blk = foreignTeamCapBlock(team, c.askWon, c.player, p.id); if (blk) { notify(blk); return; } }
   const oldLevel = p.level;
   releasePlayerToWaivers(team, p);
   addPlayerToTeam(team, c.player, c.askWon);
@@ -7886,6 +7858,10 @@ function negSubmit() {
   if (negCtx.source !== "EXT" && isInDeficit(team)) { notify(deficitBlockText(team)); return; }
   if (negCtx.ctype === "AQ" && aqYearTotalWon(negCtx) > FOREIGN_RULES.asiaMaxSalaryWon) {
     notify(`아시아쿼터(AQ)는 연간 계약금+연봉+옵션 합계가 ${negMoney(FOREIGN_RULES.asiaMaxSalaryWon)}를 넘을 수 없습니다.`); return;
+  }
+  if (isForeignPlayer(entry.player) && negCtx.ctype !== "AQ") {
+    const blk = foreignTeamCapBlock(team, negCtx.offerWon || 0, entry.player);
+    if (blk) { notify(blk); return; }
   }
   if (entry.offerDay !== calDay()) { entry.offerDay = calDay(); entry.offersToday = 0; }
   entry.offersToday += 1;
@@ -14065,4 +14041,50 @@ function fitInitialPayrollToBudget(team) {
     p.salaryWon = Math.max(MIN_SALARY_WON, Math.round(p.salaryWon * k / 1000000) * 1000000);
     if (p.contract) p.contract.salary = p.salaryWon;
   });
+}
+// ===== 샐러리캡 제재 (2026 KBO 규정) =====
+// 상한 초과: 야구발전기금 초과분의 30% → 2회 연속 50% → 3회 이상 100% (지명권 하락 없음)
+// 하한 미달: 유소년 발전기금 미달분의 30% → 50% → 100%
+// 판정은 정규시즌을 마친 뒤(다음 시즌으로 넘어갈 때) 그 시점 상위 40명 연봉으로 한 번
+function capFineRatePct(streak) {
+  const p1 = ensureRulesShape(state.rules).capPenaltyPct || 30;
+  return streak >= 3 ? Math.round(p1 * 10 / 3) : streak >= 2 ? Math.round(p1 * 5 / 3) : p1;
+}
+function judgeSalaryCapSeasonEnd(t, year) {
+  const rules = ensureRulesShape(state.rules);
+  const pay = getCapPayrollWon(t);
+  const res = { year, payWon: pay, upperWon: rules.capUpperWon, lowerWon: rules.capLowerWon, fineWon: 0, kind: "" };
+  if (pay > rules.capUpperWon) {
+    t.capConsecutiveViolations = (t.capConsecutiveViolations || 0) + 1;
+    const rate = capFineRatePct(t.capConsecutiveViolations);
+    res.fineWon = Math.round((pay - rules.capUpperWon) * rate / 100);
+    res.kind = `상한 초과 ${t.capConsecutiveViolations}회 · 초과분의 ${rate}%`;
+    if (t.owner) adjustOwnerTrust(t, -10, "재정");
+    pushLeagueNews("샐러리캡 제재", { 팀: t.name, 선수: `상한 초과 ${t.capConsecutiveViolations}회 (야구발전기금 ${rate}%)`, 금액: formatWon(res.fineWon) });
+  } else t.capConsecutiveViolations = 0;
+  if (pay < rules.capLowerWon) {
+    t.capLowerStreak = (t.capLowerStreak || 0) + 1;
+    const rate = capFineRatePct(t.capLowerStreak);
+    const fine = Math.round((rules.capLowerWon - pay) * rate / 100);
+    res.fineWon += fine;
+    res.kind = `하한 미달 ${t.capLowerStreak}회 · 미달분의 ${rate}%`;
+    pushLeagueNews("샐러리캡 제재", { 팀: t.name, 선수: `하한 미달 ${t.capLowerStreak}회 (유소년 발전기금 ${rate}%)`, 금액: formatWon(fine) });
+  } else t.capLowerStreak = 0;
+  t.nextSeasonBudgetPenaltyWon = res.fineWon;
+  t.lastCapJudgement = res;
+  if (t.isUser && res.fineWon) setTimeout(() => notify(`[${year} 샐러리캡 판정] ${res.kind}\n제재금 ${formatWon(res.fineWon)}이 이번 시즌 예산에서 빠집니다.`), 400);
+  return res;
+}
+// 외국인(FO) 3명 총액: 계약하면 상한을 넘는지 (replaceId: 빠지는 선수)
+function foreignTeamCapBlock(team, newSalaryWon, newPlayer, replaceId = null) {
+  const regs = team.roster.filter(p => isRegularForeign(p) && p.id !== replaceId && p !== newPlayer);
+  const total = regs.reduce((a, p) => a + (p.salaryWon || 0), 0) + newSalaryWon;
+  const cap = FOREIGN_TEAM_CAP_USD * USD_KRW + [...regs, newPlayer].filter(Boolean).reduce((a, p) => a + foreignCapBonusWon(p), 0);
+  return total > cap ? `외국인 선수 3명 연봉 총액이 상한 ${formatUsd(cap)}를 넘습니다. (계약 후 ${formatUsd(total)})` : "";
+}
+function ensureCapRuleOnce() {
+  if (!state || !state.rules || state.capRuleV === 1) return;
+  if (state.rules.capPenaltyPct === 50) state.rules.capPenaltyPct = 30;
+  (state.teams || []).forEach(t => { t.draftRound1LastPickPenalty = false; });
+  state.capRuleV = 1;
 }
