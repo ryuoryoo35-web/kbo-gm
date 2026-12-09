@@ -599,6 +599,25 @@ const POS_KO = { SP: "선발투수", RP: "중간계투", CP: "마무리투수", 
 function posKorean(p) { return POS_KO[p.pos] || p.pos; }
 // 투수 선호 보직: 선발투수 / 중간계투 / 마무리투수
 const PREF_TASKS = ["선발투수", "중간계투", "마무리투수"];
+// 코치 선호 보직: 5가지 고정
+const STAFF_PREF_TASKS = ["투수코치", "수비코치", "배터리코치", "트레이너", "스카우터"];
+function normalizeStaffPrefTask(s) {
+  if (STAFF_PREF_TASKS.includes(s.prefTask)) return s.prefTask;
+  const role = s.role || "";
+  let v;
+  if (STAFF_PREF_TASKS.includes(role)) v = role;
+  else if (role === "재활코치") v = "트레이너";
+  else if (/투수|불펜/.test(role)) v = "투수코치";
+  else if (/수비/.test(role)) v = "수비코치";
+  else {
+    const r = s.ratings || {};
+    const sc = [["투수코치", r.pitch || 0], ["수비코치", r.field || 0], ["트레이너", ((r.heal || 0) + (r.recover || 0)) / 2], ["스카우터", ((r.scoutPro || 0) + (r.scoutAma || 0) + (r.scoutIntl || 0)) / 3]];
+    if (s.formerPlayer && s.formerPlayer.pos === "C") sc.push(["배터리코치", (r.field || 0) + 5]);
+    v = sc.sort((a, b) => b[1] - a[1])[0][0];
+  }
+  s.prefTask = v;
+  return v;
+}
 function normalizePrefTask(p) {
   if (PREF_TASKS.includes(p.prefTask)) return p.prefTask;
   return p.pos === "SP" ? "선발투수" : p.pos === "CP" || p.role === "마무리" ? "마무리투수" : "중간계투";
@@ -1609,6 +1628,7 @@ function autoManageTeamEntries(team) {
 function createCoachRecord(role, usedNames, team, seedIdx) {
   const rec = createCoachRecordRaw(role, usedNames, team, seedIdx);
   if (isSalaryRuleStaff(rec)) applyCoachSalary(rec);
+  rec.prefTask = ""; ensureCoachRatings(rec); normalizeStaffPrefTask(rec);
   return rec;
 }
 function createCoachRecordRaw(role, usedNames, team, seedIdx) {
@@ -6256,7 +6276,7 @@ function renderStaffDetailPage() {
       ["출신", `${esc(staff.birthRegion || "-")} · ${esc(staff.highSchool || "-")}${staff.college ? ` · ${esc(staff.college)}` : ""}`],
       ["국적", esc(staff.nationality || "대한민국")],
       ["선수 시절", fp ? `${esc(posKorean({ pos: fp.pos }))} · ${esc(fp.team)} · ${fp.seasons}시즌${fp.awards ? ` · 수상 ${fp.awards}회` : ""}` : "-"],
-      ["선호 업무", esc(staff.prefTask || "-")],
+      ["선호 보직", esc(normalizeStaffPrefTask(staff))],
       ["리더십 / 지능", `${toScale20To80(staff.leadership || 60)} / ${toScale20To80(staff.intelligence || 60)}`]
     ]);
     const contract = pdKv([
@@ -6303,7 +6323,7 @@ function renderStaffDetailPage() {
   setVal("sBasicOrigin", staff.nationality || "대한민국");
   setVal("sBasicHeight", staff.heightCm || 180);
   setVal("sBasicWeight", staff.weightKg || 82);
-  setVal("sBasicPrefTask", staff.prefTask || "");
+  setVal("sBasicPrefTask", normalizeStaffPrefTask(staff));
   setVal("sBasicStartYear", staff.startYear || 2018);
   refreshStaffCareerPreview();
 
@@ -6352,7 +6372,7 @@ function saveStaffBasicEditor() {
   staff.nationality = getVal("sBasicOrigin", staff.nationality) || staff.nationality;
   staff.heightCm = clampInt(getVal("sBasicHeight"), 155, 220, staff.heightCm);
   staff.weightKg = clampInt(getVal("sBasicWeight"), 55, 150, staff.weightKg);
-  staff.prefTask = getVal("sBasicPrefTask").trim() || staff.prefTask;
+  { const pt = getVal("sBasicPrefTask"); if (STAFF_PREF_TASKS.includes(pt)) staff.prefTask = pt; }
   staff.startYear = clampInt(getVal("sBasicStartYear"), 1985, 2040, staff.startYear);
   saveToStorage();
   renderStaffDetailPage();
