@@ -481,6 +481,45 @@ function advSalaryWon(k) {
   const won = Number.isFinite(v) ? (usd ? v * 10000 * USD_KRW : v * 10000) : 0;
   return Math.max(MIN_SALARY_WON, Math.round(won));
 }
+// 선수 에디터 › 계약: 형태 · 잔여 기간 · 계약금 · 인센티브 · 연장 옵션 · 옵트아웃 · 메모
+function advMoneyUnit() { return getVal("pAdvSalaryCur") === "USD" ? 10000 * USD_KRW : 10000; }
+function advContractSet(p) {
+  const c = p.contract || {};
+  const u = isForeignPlayer(p) ? 10000 * USD_KRW : 10000;
+  const yrs = Math.max(1, Math.min(10, c.years || 1));
+  setVal("pAdvCtKind", c.isFA ? "FA" : yrs > 1 ? "MULTI" : "RESERVE");
+  setVal("pAdvCtYears", String(yrs));
+  setVal("pAdvCtBonus", c.bonus ? Math.round(c.bonus / u * 10) / 10 : "");
+  setVal("pAdvCtIncentive", c.incentiveWon ? Math.round(c.incentiveWon / u * 10) / 10 : "");
+  setVal("pAdvCtOptYears", String(Math.max(0, Math.min(3, c.optYears || 0))));
+  setHtml("pAdvCtOptOut", `<option value="0">없음</option>${Array.from({ length: 9 }, (_, i) => `<option value="${i + 1}">${i + 1}년 후</option>`).join("")}`);
+  setVal("pAdvCtOptOut", String(c.optOutAfter || 0));
+  setVal("pAdvCtMemo", c.memo || "");
+  const el = byId("pAdvCtKind"); if (el) el.disabled = !!p.isForeign;
+  setHtml("pAdvCtHint", `${p.isForeign ? "외국인은 계약 형태 대신 FO/AQ로 관리돼요. " : ""}계약금·인센티브 단위는 위 연봉 통화(만원 / 만 달러)를 따라요. 출전 조건: ${esc(contractConditionText(p))}${(c.incentives || []).length ? ` · 협상으로 정한 성적 옵션 ${c.incentives.length}개는 그대로 유지돼요` : ""}`);
+}
+function advContractApply(p) {
+  const c = p.contract || (p.contract = { years: 1, salary: p.salaryWon, option: null });
+  const u = advMoneyUnit();
+  const num = id => { const v = parseFloat(getVal(id)); return Number.isFinite(v) && v > 0 ? v : 0; };
+  let yrs = Math.max(1, Math.min(10, parseInt(getVal("pAdvCtYears"), 10) || 1));
+  const kind = getVal("pAdvCtKind") || "RESERVE";
+  if (!p.isForeign) {
+    c.isFA = kind === "FA";
+    if (kind === "MULTI" && yrs < 2) yrs = 2;
+    if (kind === "RESERVE") yrs = 1;
+  }
+  c.years = yrs;
+  c.salary = p.salaryWon;
+  c.bonus = Math.round(num("pAdvCtBonus") * u / 1000000) * 1000000;
+  c.incentiveWon = Math.round(num("pAdvCtIncentive") * u / 1000000) * 1000000;
+  c.optYears = Math.max(0, Math.min(3, parseInt(getVal("pAdvCtOptYears"), 10) || 0));
+  const oo = parseInt(getVal("pAdvCtOptOut"), 10) || 0;
+  c.optOutAfter = oo > 0 && oo < (c.elapsed || 0) + yrs ? oo : 0;
+  c.memo = (getVal("pAdvCtMemo") || "").trim().slice(0, 60) || null;
+  if (!c.signedYear) c.signedYear = state.seasonYear;
+  p.underContract = yrs > 1;
+}
 function advSalaryCurChange(k) {
   // 통화를 바꾸면 같은 금액이 되도록 숫자를 환산
   const v = parseFloat(getVal(`${k}AdvSalaryMan`));
@@ -6115,7 +6154,8 @@ function contractTabHtml(p, team, personal, status) {
   if (c.optYears) clauses.push(["연장 옵션", `+${c.optYears}년 (마지막 해 ${esc(contractConditionText(p))} 달성 시)`]);
   if (c.optOutAfter) clauses.push(["선수 옵트아웃", `${c.optOutAfter}년 후 FA 선언 가능`]);
   if (c.option && !clauses.length) clauses.push(["옵션", esc(c.option)]);
-  if (c.incentiveWon) clauses.push(["인센티브", `${negMoney(c.incentiveWon, p)} / 시즌`]);
+  if (c.incentiveWon) clauses.push(["인센티브", `${negMoney(c.incentiveWon, p)} / 시즌 (${esc(contractConditionText(p))})`]);
+  if (c.memo) clauses.push(["메모", esc(c.memo)]);
   const svc = p.serviceDays || 0;
   const proYears = Math.max(1, state.seasonYear - (p.startYear || state.seasonYear) + 1);
   const tagTxt = p.tradeTag === "NFS" ? "트레이드 불가 (NFS)" : p.tradeTag === "OTB" ? "트레이드 블록 (OTB)" : "가능";
@@ -6307,6 +6347,7 @@ function renderPlayerDetailPage() {
     setVal("pAdvPos", normalizePos(p.pos));
     setVal("pAdvSquad", p.level === "1군" ? "1군" : p.level === "IL" ? "IL" : p.level === "군보류" ? "군보류" : "2군");
     advSalarySet("p", p.salaryWon, isForeignPlayer(p));
+    advContractSet(p);
     setVal("pAdvMilitary", p.military === "군필" || isMilExempt(p.military) ? "군필" : (p.military || "미필"));
     setVal("pAdvMilBranch", p.militaryBranch || "상무");
     setVal("pAdvMilEndYear", p.militaryEndYear || "");
@@ -6430,6 +6471,7 @@ function savePlayerAdvancedEditor() {
   p.level = targetLevel;
   p.squad = targetLevel === "1군" ? "FIRST" : "SECOND";
   p.salaryWon = roundSalaryFor(p, advSalaryWon("p"));
+  advContractApply(p);
 
   // 병역: 복무중이면 군보류(로스터 한도 제외), 복무가 끝나면 2군으로
   const milVal = getVal("pAdvMilitary", p.military);

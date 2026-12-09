@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=5.48.9" />
+  <link rel="stylesheet" href="style.css?v=5.49.0" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -941,6 +941,39 @@
             </div>
           </div>
 
+          <div class="sub-sec-label">계약</div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="pAdvCtKind">계약 형태</label>
+              <select id="pAdvCtKind"><option value="RESERVE">1년 계약 (보류선수)</option><option value="MULTI">다년 계약</option><option value="FA">FA 계약</option></select>
+            </div>
+            <div class="field">
+              <label for="pAdvCtYears">잔여 계약 기간 (올해 포함)</label>
+              <select id="pAdvCtYears"><option value="1">1년</option><option value="2">2년</option><option value="3">3년</option><option value="4">4년</option><option value="5">5년</option><option value="6">6년</option><option value="7">7년</option><option value="8">8년</option><option value="9">9년</option><option value="10">10년</option></select>
+            </div>
+            <div class="field">
+              <label for="pAdvCtBonus">계약금 (연봉과 같은 통화 · 만 단위)</label>
+              <input type="number" inputmode="decimal" id="pAdvCtBonus" min="0" step="any" placeholder="0" />
+            </div>
+            <div class="field">
+              <label for="pAdvCtIncentive">인센티브 (시즌마다 · 출전 조건 달성 시)</label>
+              <input type="number" inputmode="decimal" id="pAdvCtIncentive" min="0" step="any" placeholder="0" />
+            </div>
+            <div class="field">
+              <label for="pAdvCtOptYears">연장 옵션 (마지막 해 조건 달성 시)</label>
+              <select id="pAdvCtOptYears"><option value="0">없음</option><option value="1">+1년</option><option value="2">+2년</option><option value="3">+3년</option></select>
+            </div>
+            <div class="field">
+              <label for="pAdvCtOptOut">선수 옵트아웃</label>
+              <select id="pAdvCtOptOut"></select>
+            </div>
+            <div class="field" style="grid-column: 1 / -1;">
+              <label for="pAdvCtMemo">옵션 메모 (자유 입력 · 계약 탭에 표시)</label>
+              <input type="text" id="pAdvCtMemo" maxlength="60" placeholder="예: 우승 시 보너스" />
+            </div>
+          </div>
+          <div class="sub-info mb-8" id="pAdvCtHint"></div>
+
           <div class="sub-sec-label">공통 능력치 & 신분</div>
           <div class="grid-2">
             <div class="field"><label for="pAdvAge">나이 (age)</label><input type="number" inputmode="numeric" id="pAdvAge" min="18" max="46" /></div>
@@ -1192,6 +1225,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=5.48.9" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=5.49.0" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>
