@@ -2319,6 +2319,7 @@ function migrateSaveState(rawParsed) {
     stadiums: Array.isArray(rawParsed.stadiums) ? rawParsed.stadiums : null,
     futuresExtra: Array.isArray(rawParsed.futuresExtra) ? rawParsed.futuresExtra : null,
     secondHomeV: rawParsed.secondHomeV || 0,
+    rightsOffers: Array.isArray(rawParsed.rightsOffers) ? rawParsed.rightsOffers : [],
     futuresStadiums: Array.isArray(rawParsed.futuresStadiums) ? rawParsed.futuresStadiums : null,
     opBudgetV: rawParsed.opBudgetV || 0,
     capRuleV: rawParsed.capRuleV || 0,
@@ -4246,7 +4247,7 @@ function runSingleDayStep(options = {}) {
   processDeficitDaily();
   processFaCompDaily();
   if (isWeeklyTick) aiWeeklyRosterMoves();
-  if (isWeeklyTick) { try { aiUlsanWeekly(); sangmuMidDischarge(); } catch (e) { console.warn(e); } }
+  if (isWeeklyTick) { try { aiUlsanWeekly(); sangmuMidDischarge(); aiReserveRightsWeekly(); } catch (e) { console.warn(e); } }
   if (isWeeklyTick) processExtensionRequestsWeekly();
   if (isWeeklyTick) updateUnhappyWeekly();
   if (isWeeklyTick) aiTradesWeekly();
@@ -7928,6 +7929,7 @@ function negSetCtype(t) {
   renderNegotiation();
 }
 function canSignPlayer(team, p, { viaWaiver = false } = {}) {
+  { const rb = reserveRightsBlock(team, p); if (rb) return { ok: false, reason: rb }; }
   const reserve = reserveCount(team);
   if (reserve >= RESERVE_LIST_LIMIT) return { ok: false, reason: `보류선수가 ${RESERVE_LIST_LIMIT}명으로 꽉 찼습니다. 먼저 선수를 방출하세요.` };
   const q = validateForeignQuota(team, p, "2군");
@@ -7985,6 +7987,7 @@ function careerLogHtml(p, team) {
 }
 
 function addPlayerToTeam(team, p, salaryWon, via = null) {
+  delete p.reserveRights;
   if (!Array.isArray(p.careerLog)) p.careerLog = (p.isForeign || via === "육성선수 계약") ? [] : seedCareerLog(p, null);
   markForeignKboDebut(p);
   p.salaryWon = Math.max(MIN_SALARY_WON, salaryWon);
@@ -8264,7 +8267,7 @@ function renderFreeAgentMarket() {
     });
   const faSearchKey = (f) => [f.player.name, f.player.pos, posKorean(f.player), f.player.nationality || "", typeof f.fromTeamId === "number" ? getTeamById(f.fromTeamId).name : ""].join(" ").toLowerCase();
   const pCtx = pool.length ? scoutCtx(team) : null;
-  const poolHtml = pool.map(({ f, i }) => `<div data-fa-search="${esc(faSearchKey(f))}">` + freeAgentRowHtml(f.player, `희망 연봉 <b>${salaryText(f.player, f.askWon)}</b> · ${typeof f.fromTeamId === "number" ? `${esc(getTeamById(f.fromTeamId).name)}에서 방출 · ` : ""}${esc(f.since || "")}부터${pCtx ? scoutTagHtml(team, f.player, pCtx) : ""}`, `<div class="fa-act-col"><button class="btn-main" onclick="openNegotiation('POOL', ${i})">협상</button>${isForeignPlayer(f.player) ? "" : `<button class="btn-sub" onclick="openPoolDevSign(${i})">육성 계약</button>`}</div>`, `openFaPlayerPage('POOL', ${i})`) + `</div>`).join("")
+  const poolHtml = pool.map(({ f, i }) => `<div data-fa-search="${esc(faSearchKey(f))}">` + freeAgentRowHtml(f.player, `희망 연봉 <b>${salaryText(f.player, f.askWon)}</b> · ${typeof f.fromTeamId === "number" ? `${esc(getTeamById(f.fromTeamId).name)}에서 방출 · ` : ""}${esc(f.since || "")}부터${pCtx ? scoutTagHtml(team, f.player, pCtx) : ""}`, `<div class="fa-act-col">${(rr => !rr ? "" : rr.teamId === team.id ? `<span class="sub-info">우리 보류권 ~${rr.until}</span><button class="btn-sub" onclick="freeReserveRights(${i})">보류권 풀기</button>` : `<span class="sub-info">${esc(getTeamById(rr.teamId).name)} 보류 ~${rr.until}</span><button class="btn-sub" onclick="buyReserveRights(${i})">보류권 해제 (${formatEokMan(reserveRightsFeeWon(f.player, f.askWon))})</button>`)(reserveRightsActive(f.player))}<button class="btn-main" onclick="openNegotiation('POOL', ${i})">협상</button>${isForeignPlayer(f.player) ? "" : `<button class="btn-sub" onclick="openPoolDevSign(${i})">육성 계약</button>`}</div>`, `openFaPlayerPage('POOL', ${i})`) + `</div>`).join("")
     || `<div class="sub-info">조건에 맞는 자유계약선수가 없습니다.</div>`;
   const fBtn = (k, label) => `<button class="${freeAgentFilter === k ? "btn-sm" : "btn-sub"}" onclick="setFreeAgentFilter('${k}')">${label}</button>`;
 
@@ -8277,6 +8280,7 @@ function renderFreeAgentMarket() {
 
   byId("waiverMarketBox").innerHTML = `
     ${status}
+    ${rightsOffersHtml()}
     <div class="section-title mt-10">🆓 자유계약선수</div>
     <div class="filter-row mb-8">${fBtn("ALL", "전체")}${fBtn("P", "투수")}${fBtn("B", "야수")}${fBtn("F", "외국인·아시아쿼터")}</div>
     <div class="filter-row mb-8 fa-search-row">
@@ -8547,6 +8551,7 @@ function openNegotiation(source, idx) {
   const lock = negLockText(entry);
   if (lock) { notify(`${entry.player.name}: ${lock}. 지금은 협상할 수 없습니다.`); return; }
   let ctype = null;
+  if (source !== "EXT") { const rb = reserveRightsBlock(team, entry.player); if (rb) { notify(rb); return; } }
   let check = source === "EXT" ? { ok: true } : canSignPlayer(team, entry.player);
   if (isForeignPlayer(entry.player)) {
     ctype = foreignContractType(entry.player);
@@ -9293,6 +9298,120 @@ function processForeignResignDaily() {
   if (gone.length) notify(`외국인 재계약 불발: ${gone.join(", ")}\n팀을 떠나 자유계약선수 명단에 올랐습니다. 다른 구단이 데려가기 전에는 다시 영입할 수 있습니다.`);
 }
 
+/* ===== 외국인 보류권 유지 방출 =====
+   재계약 협상 중인 외국인 선수를 보류권을 남긴 채 내보냄 → 3시즌 동안 다른 KBO 구단은 영입 불가.
+   다른 구단은 보류권 보유 구단에 해제 비용을 주고 보류권을 풀 수 있음. 보유 구단은 언제든 다시 계약 가능 */
+const RESERVE_RIGHTS_SEASONS = 3;
+function reserveRightsActive(p) {
+  const r = p && p.reserveRights;
+  if (!r) return null;
+  if (state.seasonYear > r.until || !getTeamById(r.teamId)) { delete p.reserveRights; return null; }
+  return r;
+}
+function reserveRightsBlock(team, p) {
+  const r = reserveRightsActive(p);
+  if (!r || !team || r.teamId === team.id) return "";
+  return `${p.name}은(는) ${getTeamById(r.teamId).name}이(가) ${r.until}시즌까지 보류권을 가진 선수예요. 보류권을 먼저 풀어야 영입할 수 있어요.`;
+}
+function reserveRightsFeeWon(p, askWon) {
+  const left = Math.max(1, (p.reserveRights ? p.reserveRights.until : state.seasonYear) - state.seasonYear + 1);
+  return Math.max(30000000, Math.round(((askWon || p.salaryWon || 0) * 0.1 * left) / 1000000) * 1000000);
+}
+function releaseKeepRights(idx) {
+  relinkExtensionRequests();
+  const r = (state.extensionRequests || [])[idx];
+  if (!r || !r.foreign) return;
+  const team = getUserTeam();
+  const until = state.seasonYear + RESERVE_RIGHTS_SEASONS - 1;
+  if (!confirm(`${r.player.name}을(를) 보류권을 유지한 채 방출할까요?\n\n· ${until}시즌까지 다른 KBO 구단은 이 선수를 영입할 수 없어요.\n· 다른 구단이 해제 비용을 내고 보류권을 사 갈 수 있어요(제안이 오면 수락/거절).\n· 우리 구단은 언제든 자유계약선수 명단에서 다시 계약할 수 있어요.`)) return;
+  state.extensionRequests.splice(idx, 1);
+  r.player.reserveRights = { teamId: team.id, until };
+  foreignResignLeave(team, r, `보류권 유지 방출 (${until}시즌까지 보류)`);
+  saveNow(); renderAll();
+}
+// 다른 구단이 가진 보류권을 돈을 주고 해제 (AI 보유 구단: 비용을 내면 수락)
+function buyReserveRights(i) {
+  const f = (state.freeAgentPool || [])[i];
+  if (!f) return;
+  const team = getUserTeam(), r = reserveRightsActive(f.player);
+  if (!r || r.teamId === team.id) return;
+  const holder = getTeamById(r.teamId);
+  const fee = reserveRightsFeeWon(f.player, f.askWon);
+  if (isInDeficit(team)) { notify(deficitBlockText(team)); return; }
+  if (!confirm(`${holder.name}에 보류권 해제 비용 ${formatWon(fee)}을 주고 ${f.player.name}의 보류권을 풀까요?\n해제 뒤에는 바로 협상해서 영입할 수 있어요. (계약은 따로 해야 해요)`)) return;
+  team.tradeCashWon = (team.tradeCashWon || 0) + fee;
+  holder.tradeCashWon = (holder.tradeCashWon || 0) - fee;
+  delete f.player.reserveRights;
+  ensureTeamBoardAndBudget(team); ensureTeamBoardAndBudget(holder);
+  pushLeagueNews("계약", { 팀: team.name, 선수: `${f.player.name}(${f.player.pos}) 보류권 해제 · ${holder.name}에 ${formatWon(fee)}`, 금액: "", 출신지역: "", 출신고: "", 출신대: "" });
+  saveNow(); renderAll();
+  notify(`${f.player.name}의 보류권이 풀렸어요. 자유계약선수 명단에서 협상할 수 있어요.`);
+}
+// 우리 구단이 가진 보류권: 무상 해제
+function freeReserveRights(i) {
+  const f = (state.freeAgentPool || [])[i];
+  const r = f && reserveRightsActive(f.player);
+  if (!r || r.teamId !== getUserTeam().id) return;
+  if (!confirm(`${f.player.name}의 보류권을 대가 없이 풀까요? 다른 구단이 바로 영입할 수 있게 돼요.`)) return;
+  delete f.player.reserveRights;
+  state.rightsOffers = (state.rightsOffers || []).filter(o => o.pid !== f.player.id);
+  saveNow(); renderAll();
+}
+// AI 구단: 매주. 다른 구단이 보류한 쓸 만한 외국인이 있으면 해제를 시도
+//  · 보유 구단이 AI면 비용을 주고 해제(50%) · 우리 구단이면 제안을 보냄
+function aiReserveRightsWeekly() {
+  const user = getUserTeam();
+  state.rightsOffers = (state.rightsOffers || []).filter(o => o.expiresDay >= calDay() && (state.freeAgentPool || []).some(f => f.player.id === o.pid && reserveRightsActive(f.player)));
+  (state.freeAgentPool || []).forEach(f => {
+    const r = reserveRightsActive(f.player);
+    if (!r || Math.random() > 0.3) return;
+    const m = getPlayerOvrMetrics(f.player).current2080;
+    if (m < 52) return;
+    const buyer = state.teams.filter(t => !t.isUser && t.id !== r.teamId && checkForeignType(t, f.player, f.player.asiaQuota ? "AQ" : "FO").ok && !foreignTeamCapBlock(t, f.askWon, f.player))[0];
+    if (!buyer) return;
+    const fee = reserveRightsFeeWon(f.player, f.askWon);
+    if (r.teamId === user.id) {
+      if ((state.rightsOffers || []).some(o => o.pid === f.player.id)) return;
+      state.rightsOffers.push({ pid: f.player.id, name: f.player.name, teamId: buyer.id, feeWon: fee, expiresDay: calDay() + 7 });
+      pushLeagueNews("계약", { 팀: user.name, 선수: `${buyer.name}이(가) ${f.player.name} 보류권 해제를 제안 (${formatWon(fee)})`, 금액: "", 출신지역: "", 출신고: "", 출신대: "" });
+    } else if (Math.random() < 0.5) {
+      const holder = getTeamById(r.teamId);
+      buyer.tradeCashWon = (buyer.tradeCashWon || 0) + fee;
+      holder.tradeCashWon = (holder.tradeCashWon || 0) - fee;
+      delete f.player.reserveRights;
+      pushLeagueNews("계약", { 팀: buyer.name, 선수: `${f.player.name}(${f.player.pos}) 보류권 해제 · ${holder.name}에 ${formatWon(fee)}`, 금액: "", 출신지역: "", 출신고: "", 출신대: "" });
+    }
+  });
+}
+function answerRightsOffer(k, accept) {
+  const o = (state.rightsOffers || [])[k];
+  if (!o) return;
+  state.rightsOffers.splice(k, 1);
+  const user = getUserTeam(), buyer = getTeamById(o.teamId);
+  const idx = (state.freeAgentPool || []).findIndex(f => f.player.id === o.pid);
+  const f = state.freeAgentPool[idx];
+  if (!accept || !f || !buyer) { saveNow(); renderAll(); return; }
+  user.tradeCashWon = (user.tradeCashWon || 0) - o.feeWon;
+  buyer.tradeCashWon = (buyer.tradeCashWon || 0) + o.feeWon;
+  delete f.player.reserveRights;
+  // 해제한 구단이 곧바로 계약
+  if (canSignPlayer(buyer, f.player).ok && !foreignTeamCapBlock(buyer, f.askWon, f.player)) {
+    state.freeAgentPool.splice(idx, 1);
+    addPlayerToTeam(buyer, f.player, f.askWon);
+    f.player.contract = { ctype: f.player.asiaQuota ? "AQ" : "FO", years: 1, salary: f.askWon, option: null, signedYear: state.seasonYear };
+  }
+  ensureTeamBoardAndBudget(user); ensureTeamBoardAndBudget(buyer);
+  pushLeagueNews("계약", { 팀: user.name, 선수: `${o.name} 보류권을 ${buyer.name}에 넘김 · ${formatWon(o.feeWon)} 받음`, 금액: "", 출신지역: "", 출신고: "", 출신대: "" });
+  saveNow(); renderAll();
+  notify(`${o.name}의 보류권을 넘기고 ${formatWon(o.feeWon)}을 받았어요.`);
+}
+function rightsOffersHtml() {
+  const list = state.rightsOffers || [];
+  if (!list.length) return "";
+  return `<div class="ext-box mb-8"><div class="section-title">📨 보류권 해제 제안</div>${list.map((o, k) => `<div class="trade-row"><span class="trade-name"><b>${esc(o.name)}</b> <span class="sub-info">${esc(getTeamById(o.teamId).name)} 제안 · D-${Math.max(0, o.expiresDay - calDay())}</span></span>
+    <span class="trade-meta">해제 비용 ${formatWon(o.feeWon)} 받음 · 수락하면 그 구단이 바로 계약해요</span>
+    <div class="ext-act"><button class="btn-xs btn-main" onclick="answerRightsOffer(${k}, true)">수락</button><button class="btn-xs btn-sub" onclick="answerRightsOffer(${k}, false)">거절</button></div></div>`).join("")}</div>`;
+}
 function giveUpForeignResign(idx) {
   relinkExtensionRequests();
   const r = (state.extensionRequests || [])[idx];
@@ -9326,6 +9445,7 @@ function foreignResignHtml() {
         <div class="ext-act">
           ${lock ? `<span class="sub-info">${lock}</span>` : `<button class="btn-main" onclick="openNegotiation('EXT', ${i})">협상</button>`}
           <button class="btn-sub" onclick="giveUpForeignResign(${i})">재계약 포기</button>
+          <button class="btn-sub" onclick="releaseKeepRights(${i})" title="3시즌 동안 다른 KBO 구단은 우리 허락 없이 영입할 수 없어요">보류권 유지 방출</button>
         </div>
       </div>`;
     }).join("")}
@@ -11657,6 +11777,7 @@ function offseasonDayStep() {
   state.offseason.day += 1;
   if (state.foreignResignYear !== state.seasonYear) startForeignResignTalks(); // 이전 버전 세이브: 오프시즌 도중이면 지금 시작
   processForeignResignDaily();
+  if ((state.offseason.day || 0) % 7 === 3) { try { aiReserveRightsWeekly(); } catch (e) { console.warn(e); } }
   processFaMarketDaily();
   processNegotiationWindows();
   processDeficitDaily();
