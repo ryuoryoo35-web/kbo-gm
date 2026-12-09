@@ -84,7 +84,10 @@ function staffForRole(team, roles, key) {
   // 실효 능력: 50 + (능력-50) × 효과
   return cand.sort((a, b) => (50 + (val(b.s) - 50) * b.eff) - (50 + (val(a.s) - 50) * a.eff))[0];
 }
-function roleCellHtml(s) { return `${esc(s.role)}${s.interim ? " 대행" : ""}${s.subRole ? `<br><span class="role-sub">겸 ${esc(s.subRole)}</span>` : ""}`; }
+// 표에서 긴 보직 이름은 두 줄로
+const ROLE_CELL_BREAK = { "야수 총괄 코치": "야수<br>총괄 코치", "외야 수비코치": "외야<br>수비코치", "투수 보조 코치": "투수<br>보조코치", "타격 보조 코치": "타격<br>보조코치" };
+function roleCellText(role) { return ROLE_CELL_BREAK[role] || esc(role); }
+function roleCellHtml(s) { return `${roleCellText(s.role)}${s.interim ? " 대행" : ""}${s.subRole ? `<br><span class="role-sub">겸 ${esc(s.subRole)}</span>` : ""}`; }
 function roleLabel(s) { return `${s.role}${s.interim ? " 대행" : ""}${s.subRole ? ` · 겸 ${s.subRole}` : ""}`; }
 // 단장은 AI 구단에만 (유저 구단의 단장은 유저 본인)
 const GM_ROLE = "단장";
