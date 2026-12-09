@@ -1121,7 +1121,8 @@ function migratePlayerAttributes(player, idx = 0) {
   if (!["L", "R"].includes(player.throws)) player.throws = idx % 4 === 0 ? "L" : "R";
   // 투구 폼: 언더/사이드암 투수는 드묾 (약 7%)
   if (!["OVER", "UNDER"].includes(player.armSlot)) {
-    player.armSlot = isPitcherPos(player.pos) && Math.random() < 0.07 ? "UNDER" : "OVER";
+    // 좌투 언더/사이드(좌언)는 아주 드묾 0.3%, 우투는 7%
+    player.armSlot = isPitcherPos(player.pos) && Math.random() < (player.throws === "L" ? 0.003 : 0.07) ? "UNDER" : "OVER";
     if (player.armSlot === "UNDER" && player.velocity) player.velocity = Math.max(125, player.velocity - rand(5, 9)); // 언더는 구속이 낮음
   }
   player.pitches = normalizePitches(player.pitches, player.stuff, pitcher);
