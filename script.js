@@ -6843,6 +6843,21 @@ function assignInitialFaContracts(team) {
 const WAIVER_DAYS = 7;
 const FREE_AGENT_POOL_MAX = 60;
 let freeAgentFilter = "ALL";
+let freeAgentSort = "OVR", freeAgentQuery = "";
+const FA_SORTS = [["OVR", "종합 능력순"], ["POT", "잠재력순"], ["AGE", "나이 어린 순"], ["ASK_LO", "희망 연봉 낮은 순"], ["ASK_HI", "희망 연봉 높은 순"], ["POS", "포지션순"], ["NAME", "이름순"]];
+function setFreeAgentSort(v) { freeAgentSort = v; renderMarketTab(); }
+// 검색은 다시 그리지 않고 목록만 걸러서 입력 중 포커스가 유지되게
+function filterFreeAgentRows(q) {
+  freeAgentQuery = q;
+  const k = String(q || "").trim().toLowerCase();
+  let shown = 0;
+  document.querySelectorAll("#faPoolList [data-fa-search]").forEach(el => {
+    const on = !k || el.dataset.faSearch.includes(k);
+    el.style.display = on ? "" : "none";
+    if (on) shown++;
+  });
+  const cnt = byId("faPoolCount"); if (cnt) cnt.textContent = `${shown}명`;
+}
 
 function seasonRemainingFraction() {
   if (!state || isRegularSeasonOver()) return 0;
@@ -7368,8 +7383,20 @@ function renderFreeAgentMarket() {
 
   const filt = { ALL: () => true, P: p => isPitcherPos(p.pos), B: p => !isPitcherPos(p.pos), F: p => p.isForeign };
   const pool = (state.freeAgentPool || []).map((f, i) => ({ f, i })).filter(x => filt[freeAgentFilter](x.f.player))
-    .sort((a, b) => getPlayerOvrMetrics(b.f.player).rawCurrentOvr - getPlayerOvrMetrics(a.f.player).rawCurrentOvr);
-  const poolHtml = pool.map(({ f, i }) => freeAgentRowHtml(f.player, `희망 연봉 <b>${formatWon(f.askWon)}</b> · ${typeof f.fromTeamId === "number" ? `${esc(getTeamById(f.fromTeamId).name)}에서 방출 · ` : ""}${esc(f.since || "")}부터`, `<div class="fa-act-col"><button class="btn-main" onclick="openNegotiation('POOL', ${i})">협상</button>${isForeignPlayer(f.player) ? "" : `<button class="btn-sub" onclick="openPoolDevSign(${i})">육성 계약</button>`}</div>`, `openFaPlayerPage('POOL', ${i})`)).join("")
+    .sort((a, b) => {
+      const pa = a.f.player, pb = b.f.player, ma = getPlayerOvrMetrics(pa), mb = getPlayerOvrMetrics(pb);
+      switch (freeAgentSort) {
+        case "POT": return mb.potential2080 - ma.potential2080 || mb.rawCurrentOvr - ma.rawCurrentOvr;
+        case "AGE": return (pa.age || 0) - (pb.age || 0) || mb.rawCurrentOvr - ma.rawCurrentOvr;
+        case "ASK_LO": return (a.f.askWon || 0) - (b.f.askWon || 0);
+        case "ASK_HI": return (b.f.askWon || 0) - (a.f.askWon || 0);
+        case "POS": return ROSTER_POS_ORDER_FA.indexOf(pa.pos) - ROSTER_POS_ORDER_FA.indexOf(pb.pos) || mb.rawCurrentOvr - ma.rawCurrentOvr;
+        case "NAME": return String(pa.name).localeCompare(String(pb.name), "ko");
+        default: return mb.rawCurrentOvr - ma.rawCurrentOvr;
+      }
+    });
+  const faSearchKey = (f) => [f.player.name, f.player.pos, posKorean(f.player), f.player.nationality || "", typeof f.fromTeamId === "number" ? getTeamById(f.fromTeamId).name : ""].join(" ").toLowerCase();
+  const poolHtml = pool.map(({ f, i }) => `<div data-fa-search="${esc(faSearchKey(f))}">` + freeAgentRowHtml(f.player, `희망 연봉 <b>${formatWon(f.askWon)}</b> · ${typeof f.fromTeamId === "number" ? `${esc(getTeamById(f.fromTeamId).name)}에서 방출 · ` : ""}${esc(f.since || "")}부터`, `<div class="fa-act-col"><button class="btn-main" onclick="openNegotiation('POOL', ${i})">협상</button>${isForeignPlayer(f.player) ? "" : `<button class="btn-sub" onclick="openPoolDevSign(${i})">육성 계약</button>`}</div>`, `openFaPlayerPage('POOL', ${i})`) + `</div>`).join("")
     || `<div class="sub-info">조건에 맞는 자유계약선수가 없습니다.</div>`;
   const fBtn = (k, label) => `<button class="${freeAgentFilter === k ? "btn-sm" : "btn-sub"}" onclick="setFreeAgentFilter('${k}')">${label}</button>`;
 
@@ -7384,7 +7411,12 @@ function renderFreeAgentMarket() {
     ${status}
     <div class="section-title mt-10">🆓 자유계약선수</div>
     <div class="filter-row mb-8">${fBtn("ALL", "전체")}${fBtn("P", "투수")}${fBtn("B", "야수")}${fBtn("F", "외국인·아시아쿼터")}</div>
-    ${poolHtml}
+    <div class="filter-row mb-8 fa-search-row">
+      <input type="search" id="faSearchInput" placeholder="이름 · 포지션 · 국적 · 원소속 검색" aria-label="자유계약선수 검색" value="${esc(freeAgentQuery)}" oninput="filterFreeAgentRows(this.value)">
+      <select aria-label="자유계약선수 정렬" onchange="setFreeAgentSort(this.value)">${optionsHtml(FA_SORTS, freeAgentSort)}</select>
+      <span class="sub-info" id="faPoolCount">${pool.length}명</span>
+    </div>
+    <div id="faPoolList">${poolHtml}</div>
     <div class="section-title mt-10">📋 웨이버 공시 중 <span class="sub-info">(${WAIVER_DAYS}일 · 성적 낮은 구단 우선)</span></div>
     ${waivers}
     <div class="section-title mt-10">✂️ 내 선수 방출</div>
@@ -7392,7 +7424,9 @@ function renderFreeAgentMarket() {
     <select id="releasePlayerSelect" aria-label="방출할 선수">${optionsHtml(relOpts)}</select>
     <button class="btn-sub btn-block mt-6" onclick="releaseUserPlayer()">웨이버 공시 (방출)</button>
   `;
+  if (freeAgentQuery) filterFreeAgentRows(freeAgentQuery);
 }
+const ROSTER_POS_ORDER_FA = ["SP", "RP", "CP", "C", "1B", "2B", "3B", "SS", "LF", "CF", "RF", "DH"];
 
 /* ==================== 구단 명성 ==================== */
 // 0~100. 최근 3시즌 순위 30% · 우승 15% · 전통 15% · 올 시즌 승률 15% · 팬 관심도 15% · 재정 5% · 구장 5%
