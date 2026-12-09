@@ -3547,6 +3547,8 @@ function simDays(days, options = {}) {
   luDiscardIfDirty("저장하지 않고 경기 진행");
   if (blockIfRosterShort()) return;
   if (draftOpenNow()) { openDraftRoom(); return; }
+  if (state.draft && !draftUnfinished()) draftPostProcess();
+  if (blockIfReserveOver()) return;
   const untilSeasonEnd = Boolean(options.untilSeasonEnd);
   if (untilSeasonEnd && isRegularSeasonOver()) {
     notify("정규시즌이 끝났습니다. [플레이 볼!]/[+7일]로 포스트시즌과 오프시즌을 진행하세요.");
@@ -9074,7 +9076,7 @@ function makeRookiePlayer(team, r) {
 function draftAssign(pk, r) {
   const team = getTeamById(pk.ownerId);
   const reserve = team.roster.filter(x => x.level !== "군보류").length;
-  if (!r || reserve >= RESERVE_LIST_LIMIT) { pk.passed = true; return null; }
+  if (!r) { pk.passed = true; return null; }
   r.draftedByTeamId = team.id;
   pk.rookieId = r.id;
   const p = makeRookiePlayer(team, r);
@@ -9086,10 +9088,14 @@ function draftAssign(pk, r) {
   return p;
 }
 
-// AI 구단: 보류선수 정원이 차 있으면 가장 쓸모없는 선수 1명을 방출해 자리를 만든 뒤 지명 (11라운드 전부 지명하는 경향)
+// 드래프트 중에는 정원과 상관없이 11라운드 전부 지명. 끝난 뒤 정원(68명) 초과분 정리:
+// AI 구단은 가장 쓸모없는 선수부터 웨이버 공시, 내 구단은 정리 창에서 직접
 function aiMakeRoomForDraft(team) {
+  while (team.roster.filter(x => x.level !== "군보류").length > RESERVE_LIST_LIMIT) { if (!aiTrimOne(team)) return false; }
+  return true;
+}
+function aiTrimOne(team) {
   const reserve = team.roster.filter(x => x.level !== "군보류");
-  if (reserve.length < RESERVE_LIST_LIMIT) return true;
   const thisYear = state.seasonYear;
   const cands = reserve.filter(p => !p.isForeign && p.level !== "1군" && !p.injury && !(p.contract && p.contract.years > 1) && !(p.contract && p.contract.isFA) && p.startYear !== thisYear);
   if (!cands.length) return false;
@@ -9098,10 +9104,48 @@ function aiMakeRoomForDraft(team) {
   releasePlayerToWaivers(team, cands[0]);
   return true;
 }
+function draftPostProcess() {
+  const d = state.draft;
+  if (!d || d.cursor < d.picks.length || d.trimmed) return;
+  d.trimmed = true;
+  state.teams.forEach(t => { if (!t.isUser) aiMakeRoomForDraft(t); });
+}
+function userReserveOver() { const t = getUserTeam(); return Math.max(0, t.roster.filter(x => x.level !== "군보류").length - RESERVE_LIST_LIMIT); }
+// 보류선수 정원 초과 정리 창
+function openReserveTrim() {
+  const team = getUserTeam();
+  const over = userReserveOver();
+  if (!over) { closeActionModal(); notify(`보류선수 ${RESERVE_LIST_LIMIT}명 이내로 정리됐습니다.`); renderAll(); return; }
+  const worth = p => { const m = getPlayerOvrMetrics(p); return m.current2080 * 0.6 + m.potential2080 * 0.4 - Math.max(0, (p.age || 25) - 28) * 1.5; };
+  const list = team.roster.filter(x => x.level !== "군보류").sort((a, b) => worth(a) - worth(b));
+  setText("actionModalTitle", `보류선수 정리 · ${over}명 초과`);
+  setHtml("actionModalBody", `<div class="sub-info mb-8">신인 지명으로 보류선수가 <b>${RESERVE_LIST_LIMIT + over}/${RESERVE_LIST_LIMIT}명</b>입니다. <b>${over}명</b>을 방출해야 다음 날로 진행할 수 있습니다. (능력·잠재력이 낮은 순)</div>
+    <div class="trim-list">${list.map(p => { const m = getPlayerOvrMetrics(p); const pay = calcReleasePayoutWon(p);
+      return `<div class="trim-row"><div><b>#${p.number} ${esc(p.name)}</b> <span class="sub-info">${p.pos} · ${p.age}세 · ${p.level}${p.startYear === state.seasonYear ? " · 신인" : ""}${p.isForeign ? " · 외국인" : ""}</span>
+        <div class="sub-info">현재 ${m.current2080} · 잠재 ${m.potential2080} · ${salaryText(p)} · 잔여 지급 ${formatWon(pay.total)}</div></div>
+        <button class="btn-xs btn-danger-xs" onclick="trimReleasePlayer('${p.id}')">방출</button></div>`; }).join("")}</div>`);
+  const bd = byId("actionModalBackdrop"); if (bd) bd.style.display = "flex";
+}
+function trimReleasePlayer(pid) {
+  const team = getUserTeam();
+  const p = team.roster.find(x => x.id === pid);
+  if (!p) return;
+  if (p.isForeign) { closeActionModal(); openForeignReleaseModal(p); return; }
+  releasePlayerToWaivers(team, p);
+  ensureTeamLineup(team);
+  team.rating = calcTeamRating(team);
+  saveToStorage();
+  openReserveTrim();
+}
+function blockIfReserveOver() {
+  const over = userReserveOver();
+  if (!over) return false;
+  openReserveTrim();
+  return true;
+}
 function aiDraftPick(pk) {
   const avail = (state.rookiePool || []).filter(r => r.draftedByTeamId === null);
   const team = getTeamById(pk.ownerId);
-  if (!team.isUser) aiMakeRoomForDraft(team);
   const youth = team.owner && team.owner.goal === "REBUILD" ? 0.8 : 0.65;
   avail.sort((a, b) => (b.rawPot * youth + b.rawCur * (1 - youth) + rand(-3, 3)) - (a.rawPot * youth + a.rawCur * (1 - youth) + rand(-3, 3)));
   draftAssign(pk, avail[0]);
@@ -9159,6 +9203,7 @@ function draftSimToEnd() {
     } else aiDraftPick(pk);
     d.cursor += 1;
   }
+  draftPostProcess();
   saveNow();
   renderAll();
 }
@@ -9190,8 +9235,10 @@ function closeDraftRoom() {
   clearTimeout(draftRoom.timer); draftRoom.timer = null;
   byId("draftRoomScreen").style.display = "none";
   document.body.classList.remove("start-open");
+  draftPostProcess();
   saveNow();
   renderAll();
+  if (!draftUnfinished() && userReserveOver()) { openReserveTrim(); return; }
   if (draftUnfinished()) notify(`드래프트가 아직 끝나지 않았습니다. 드래프트를 마쳐야 다음 날로 넘어갈 수 있습니다.\n[드래프트] 탭이나 [플레이 볼!]로 다시 들어오세요.`);
 }
 function draftPickLine(pk) {

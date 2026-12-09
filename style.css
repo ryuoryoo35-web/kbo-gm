@@ -1499,3 +1499,7 @@ td.role-cell .role-sub { font-size: 0.85em; opacity: 0.75; white-space: nowrap; 
 .dr-feed-row { padding: 4px 0; font-size: 0.85rem; border-bottom: 1px dashed var(--border-color); }
 .dr-feed-row.is-mine { color: #f3c77a; }
 .dr-slot { display: inline-block; min-width: 48px; font-size: 0.75rem; color: var(--text-sub); }
+
+.trim-list { max-height: 55vh; overflow-y: auto; }
+.trim-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--border-color); }
+.trim-row .btn-xs { flex-shrink: 0; padding: 6px 10px; }
