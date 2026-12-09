@@ -1576,3 +1576,6 @@ td.role-cell { word-break: keep-all; min-width: 4.5em; }
 .park-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 4px; }
 .park-grid label { display: flex; flex-direction: column; font-size: 12px; gap: 2px; }
 .park-grid input, .park-grid select { width: 100%; }
+.park-title { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.park-title .section-title { margin-bottom: 0; }
+.park-head .park-kind { width: 72px; flex: 0 0 72px; }
