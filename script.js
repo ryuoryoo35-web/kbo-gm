@@ -2169,6 +2169,7 @@ function migrateSaveState(rawParsed) {
     foreignResignYear: parseInt(rawParsed.foreignResignYear, 10) || 0,
     retiredFixV: 2,
     staffRulesV: rawParsed.staffRulesV || 0,
+    opBudgetV: rawParsed.opBudgetV || 0,
     frontHistory: rawParsed.frontHistory && typeof rawParsed.frontHistory === "object" ? rawParsed.frontHistory : { fin: [], hr: [], mil: [] },
     frontTrack: rawParsed.frontTrack || null,
     rookiePool: Array.isArray(rawParsed.rookiePool) ? rawParsed.rookiePool : [],
@@ -2241,7 +2242,8 @@ function createFreshLeague(year = 2026) {
     assignInitialFaContracts(team);
     ensureTeamLineup(team);
     team.rating = calcTeamRating(team);
-    team.baseBudgetWon = calcInitialBudgetWon(team, preset.wealthTier);
+    applyOpBudget(team);
+    fitInitialPayrollToBudget(team);
     ensureTeamBoardAndBudget(team);
     return team;
   });
@@ -3799,7 +3801,7 @@ function renderActiveTab(tabName) {
 // 헤더 + 지금 보이는 화면만 다시 그림 (상세 페이지가 열려 있으면 상세 페이지도 갱신)
 function renderAll() {
   if (!state) return;
-  try { ensureAllScouters(); ensureStaffRulesOnce(); } catch (e) { console.error(e); }
+  try { ensureAllScouters(); ensureStaffRulesOnce(); ensureOpBudgetOnce(); } catch (e) { console.error(e); }
   applyThemeFromState();
   renderHeader();
   const activeView = document.querySelector(".view.active");
@@ -3959,11 +3961,13 @@ function renderFront() {
     const rank = (fn) => 1 + state.teams.filter(t => fn(t) > fn(team)).length;
     const pos = v => v >= 0 ? "money-pos" : "res-loss";
     setHtml("frontFinanceBox", finTable("재정 요약", [
-      finRow(`운영 예산 <span class="sub-info">(리그 ${rank(t => t.budgetWon || 0)}위)</span>`, formatWon(team.budgetWon)),
+      finRow(`구단 운영액<br><span class="sub-info">연간 · 리그 ${rank(t => t.opBudgetWon || 0)}위</span>`, formatWon(team.opBudgetWon || presetOpBudgetWon(team.id))),
+      finRow(`선수단 예산<br><span class="sub-info">60억 + 운영액 ${Math.round(OP_PLAYER_SHARE * 100)}% · 리그 ${rank(t => t.budgetWon || 0)}위</span>`, formatWon(team.budgetWon)),
       finRow(`선수 연봉 총액 <span class="sub-info">(리그 ${rank(t => getTeamPayrollWon(t))}위)</span>`, formatWon(payroll)),
       finRow("FA·영입 가용 금액", formatWon(room), pos(room)),
       finRow("코칭스태프 연봉", formatWon(staffPay)),
-      finRow("스카우터 연봉 · 스카우트 비용", `${formatWon((team.scouter && team.scouter.salaryWon) || 0)} · ${formatWon(team.scoutBudgetWon || 0)}`)
+      finRow("스카우터 연봉", formatWon((team.scouter && team.scouter.salaryWon) || 0)),
+      finRow("스카우트 비용", formatWon(team.scoutBudgetWon || 0))
     ]) + (deficitStatusHtml(team) ? `<div class="cap-alert mt-6">${deficitStatusHtml(team)}</div>` : "") + capCheckHtml(team));
     const o = ensureOwnerProfile(team);
     setHtml("frontOwnerInfoBox", finTable("구단주 정보", [
@@ -9151,7 +9155,7 @@ const OWNER_SPEND = {
   NORMAL: { label: "보통", desc: "무난한 지출 성향", support: 0 },
   TIGHT: { label: "수전노", desc: "지출을 싫어함. 대형 계약에 불만, 예산을 남기면 칭찬", support: -0.02 }
 };
-const INITIAL_OWNER_SPEND = ["TIGHT", "BIG", "NORMAL", "NORMAL", "BIG", "BIG", "NORMAL", "NORMAL", "TIGHT", "TIGHT"];
+const INITIAL_OWNER_SPEND = ["TIGHT", "BIG", "NORMAL", "NORMAL", "BIG", "BIG", "NORMAL", "NORMAL", "NORMAL", "NORMAL"];
 
 function calcOwnerSupportWon(team) {
   const o = team.owner || {};
@@ -13059,7 +13063,8 @@ function buildLeagueFromRosterGroups(byTeam, faRows) {
         team.lineup = []; team.rotation = []; team.closerId = ""; team.setupId = ""; team.lineups = null; team.rpRoles = {};
         ensureTeamLineup(team);
         team.rating = calcTeamRating(team);
-        team.baseBudgetWon = calcInitialBudgetWon(team, DEFAULT_TEAM_PRESETS[ti].wealthTier);
+        applyOpBudget(team);
+    fitInitialPayrollToBudget(team);
         ensureTeamBoardAndBudget(team);
         team.ownerGoals = generateSeasonOwnerGoals(team);
       }
@@ -13977,4 +13982,43 @@ function leadersHtml(kind) {
     return `<div class="ldr-card"><div class="ldr-title">${label}${qual ? ` <span class="sub-info">(${qual === "qualPa" ? "규정타석" : "규정이닝"})</span>` : ""}</div>${body}</div>`;
   }).join("");
   return `<div class="card"><div class="section-title">${state.seasonYear} 1군 ${kind === "PIT" ? "투수" : "야수"} 기록 TOP 3 <span class="sub-info">(규정: 팀 경기수 × 3.1타석 / × 1이닝)</span></div><div class="ldr-grid">${cards}</div></div>`;
+}
+// ===== 구단 운영액 (연간) → 선수단 예산 = 60억 + 운영액 × 25% =====
+const TEAM_OP_BUDGET_EOK = [400, 660, 580, 540, 580, 620, 640, 600, 540, 470]; // 히어로즈·트윈스·베어스·위즈·랜더스·이글스·라이온즈·타이거즈·자이언츠·다이노스
+const OP_PLAYER_SHARE = 0.25, OP_PLAYER_BASE_WON = 6000000000;
+function presetOpBudgetWon(id) { return (TEAM_OP_BUDGET_EOK[id] || 540) * 100000000; }
+function playerBudgetFromOpWon(opWon) { return Math.round((OP_PLAYER_BASE_WON + opWon * OP_PLAYER_SHARE) / 100000000) * 100000000; }
+function applyOpBudget(team) {
+  team.opBudgetWon = presetOpBudgetWon(team.id);
+  team.baseBudgetWon = playerBudgetFromOpWon(team.opBudgetWon);
+}
+// 기존 세이브 1회: 운영액 반영 + 구단주 소비 성향(히어로즈만 수전노)
+function ensureOpBudgetOnce() {
+  if (!state || !Array.isArray(state.teams) || state.opBudgetV === 1) return;
+  state.teams.forEach(t => {
+    applyOpBudget(t);
+    // 기존 세이브는 이미 있는 연봉 때문에 바로 적자가 나지 않게 (연봉 총액 + 스카우트 비용 + 5억)까지는 보장
+    t.baseBudgetWon = Math.max(t.baseBudgetWon, Math.ceil((getTeamPayrollWon(t) + (t.scoutBudgetWon || 0) + 500000000) / 100000000) * 100000000);
+    if (t.owner) {
+      if (t.id === 0) t.owner.spend = "TIGHT";
+      else if (t.owner.spend === "TIGHT") t.owner.spend = "NORMAL";
+    }
+    ensureTeamBoardAndBudget(t);
+  });
+  state.opBudgetV = 1;
+  try { saveToStorage(); } catch (_) {}
+}
+// 새 리그: 선수단 예산이 작은 구단은 국내 선수 연봉을 비율대로 낮춰 예산 안(약 95%)에 맞춤
+function fitInitialPayrollToBudget(team) {
+  const target = team.baseBudgetWon * 0.95 - SCOUT_BUDGET_DEFAULT;
+  const pay = getTeamPayrollWon(team);
+  if (pay <= target) return;
+  const dom = (team.roster || []).filter(p => !p.isForeign && p.level !== "군보류");
+  const fixed = pay - dom.reduce((a, p) => a + (p.salaryWon || 0), 0);
+  const domPay = pay - fixed;
+  const k = Math.max(0.5, (target - fixed) / Math.max(1, domPay));
+  dom.forEach(p => {
+    p.salaryWon = Math.max(MIN_SALARY_WON, Math.round(p.salaryWon * k / 1000000) * 1000000);
+    if (p.contract) p.contract.salary = p.salaryWon;
+  });
 }
