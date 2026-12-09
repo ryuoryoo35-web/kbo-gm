@@ -674,7 +674,7 @@ function handText(p) {
 // 별점 그림: ★★★½ (0.5 단위)
 function starGlyphs(stars) {
   const s = Math.max(0.5, Math.min(5, Math.round((Number(stars) || 0.5) * 2) / 2));
-  return "★".repeat(Math.floor(s)) + (s % 1 ? "½" : "");
+  return "★".repeat(Math.floor(s)) + (s % 1 ? `<span class="star-half" aria-label="반 개">★</span>` : "");
 }
 function formatStarsText(stars) {
   const s = Math.max(0.5, Math.min(5.0, Number(stars) || 0.5));
@@ -4563,7 +4563,7 @@ function renderRoster() {
         </td>
         <td><span class="${p.level === "1군" ? "tag-1st" : p.level === "IL" ? "tag-il" : "tag-2nd"}" ${p.injury ? `title="${esc(injuryStatusText(p.injury, p))}"` : ""}>${ilLabel(p)}</span>${p.isDevelopmental ? ` <span class="tag-dev">육성</span>` : ""}${p.injury ? `<div class="sub-info ${isHurt(p) && p.level !== "IL" ? "res-loss" : ""}">${isHurt(p) && p.level !== "IL" ? "🩹 출전 불가 · " : ""}${esc(injuryName(p.injury))}</div>` : ""}</td>
         <td>${p.pos}</td>
-        <td><div>${bodyText}</div><div class="sub-info">${originText}</div></td>
+        <td class="cell-clip"><div>${bodyText}</div><div class="sub-info">${originText}</div></td>
         <td>${salaryText(p)}</td>
         <td><span class="stars">${starGlyphs(ovr.currentStars)}</span></td>
         <td>

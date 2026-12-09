@@ -1562,3 +1562,10 @@ td.role-cell { word-break: keep-all; min-width: 4.5em; }
 .qna-a { margin-top: 8px; line-height: 1.7; opacity: .92; }
 .qna-steps { margin: 0; padding-left: 20px; }
 .qna-steps li { margin-bottom: 6px; }
+/* 별 반 개: 왼쪽 절반만 칠하고 오른쪽은 흐리게 */
+.star-half { position: relative; display: inline-block; letter-spacing: 0; color: rgba(148, 163, 184, .35); }
+.star-half::before { content: "★"; position: absolute; left: 0; top: 0; width: 50%; letter-spacing: 0; overflow: hidden; color: var(--warn-amber, #fbbf24); }
+.stars.dim .star-half::before { color: #94a3b8; }
+/* 선수단 표: 긴 출신 학교가 옆 칸으로 넘쳐 보이지 않게 */
+.swipe-table td.cell-clip { overflow: hidden; }
+.swipe-table td.cell-clip > div { overflow: hidden; text-overflow: ellipsis; }
