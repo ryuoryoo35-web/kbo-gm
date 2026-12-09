@@ -906,6 +906,18 @@ function formatYmd(dateObj) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+// 1군 말소 후 10일 재등록 제한: 남은 일수 (0 = 등록 가능)
+function recallWaitDays(p) {
+  if (!p || !p.recallDate || p.level === "1군") return 0;
+  const today = formatYmd(getCurrentSeasonDate());
+  if (today >= p.recallDate) return 0;
+  const d = Math.round((new Date(p.recallDate + "T00:00:00") - new Date(today + "T00:00:00")) / 86400000);
+  return Math.max(1, d);
+}
+function recallWaitBtn(p) {
+  const d = recallWaitDays(p);
+  return `<button class="btn-xs" disabled title="1군 말소 후 10일이 지나야 재등록 가능 (${esc(p.recallDate)}부터)">재등록 D-${d}</button>`;
+}
 function addDaysToYmd(ymdStr, daysToAdd) {
   const parts = String(ymdStr || "").split("-");
   const base = parts.length === 3
@@ -5034,6 +5046,7 @@ function renderRoster() {
         <td><span class="stars">${starGlyphs(ovr.currentStars)}</span></td>
         <td>
           ${p.level === "IL" ? (ilReady(p) && team.isUser ? `<button class="btn-xs" onclick="activateFromIl(${team.id}, '${p.id}', '1군')">1군 등록</button> <button class="btn-xs" onclick="activateFromIl(${team.id}, '${p.id}', '2군')">2군</button>` : `<span class="sub-info">${p.injury && p.injury.daysLeft > 0 ? `회복 ${p.injury.daysLeft}일` : p.injury ? `등록 ${p.injury.ilLeft}일` : ""}</span>`)
+            : p.level !== "1군" && recallWaitDays(p) ? recallWaitBtn(p)
             : `<button class="btn-xs" onclick="togglePlayerSquad(${team.id}, '${p.id}')">${p.level === "1군" ? "말소" : "등록"}</button>`}
           ${isHurt(p) && p.level !== "IL" && team.isUser ? `<button class="btn-xs btn-danger-xs" onclick="openInjuryRegister(${team.id}, '${p.id}')">🩹 IL 등록</button>` : ""}
           ${p.isDevelopmental && team.isUser ? `<button class="btn-xs" onclick="convertDevelopmental(${team.id}, '${p.id}')">정식 전환</button>` : ""}
@@ -5190,6 +5203,7 @@ const lvStats = p => (lineupStatLevel === "2군" ? (p.stats2 || createEmptyStats
 function lineupSquadBtn(team, p) {
   if (!team || !team.isUser || !p) return "";
   if (p.level === "1군") return `<button class="btn-xs" onclick="togglePlayerSquad(${team.id}, '${p.id}')">말소</button>`;
+  if (p.level === "2군" && !p.isDevelopmental && recallWaitDays(p)) return recallWaitBtn(p);
   if (p.level === "2군" && !p.isDevelopmental) return `<button class="btn-xs" onclick="togglePlayerSquad(${team.id}, '${p.id}')">1군 등록</button>`;
   return `<span class="sub-info">${esc(p.level || "")}</span>`;
 }
