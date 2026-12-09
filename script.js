@@ -41,6 +41,8 @@ const PITCHER_SPECIFIC_ROLES = ["선발", "롱릴리프", "셋업", "마무리",
 const SECOND_REQUIRED_COACH_ROLES = ["감독", "투수코치", "타격코치"];
 // 표시 순서: 감독 → 수석 → 전력분석 → 투수 → 투수 보조 → 불펜 → 타격 → 타격 보조 → 수비 → 1루 주루 → 3루 주루 → 배터리 → 재활 → 트레이너
 // (목록에 없던 보직은 비슷한 자리에: QC는 전력분석 뒤, 야수 총괄은 타격 앞, 작전은 타격 보조 뒤, 외야 수비는 수비 뒤, 멘탈은 재활 앞)
+// 병역 상태 (면제는 사유별로 나눔)
+const MILITARY_VALUES = ["미필", "복무중", "군필", "면제(질병)", "면제(국제대회)", "해당 없음"];
 const ALL_STAFF_ROLES = [
   "감독", "수석코치", "전력분석코치", "QC코치", "투수코치", "투수 보조 코치", "불펜코치",
   "야수 총괄 코치", "타격코치", "타격 보조 코치", "작전코치", "수비코치", "외야 수비코치",
@@ -1187,7 +1189,8 @@ function migratePlayerRosterFields(player, idx = 0) {
   player.recallDate = player.recallDate ? String(player.recallDate) : "";
 
   // 외국인은 병역 "해당 없음", 국내 선수 일부(약 4%)는 신체 사유·국제대회 성적 등으로 면제
-  if (!["미필", "복무중", "군필", "면제", "해당 없음"].includes(player.military)) {
+  if (player.military === "면제") player.military = "면제(질병)"; // 예전 세이브: 사유 없는 면제는 질병(신체 사유)으로
+  if (!MILITARY_VALUES.includes(player.military)) {
     if (player.isForeign) player.military = "해당 없음";
     else player.military = (player.age || 25) >= 28 ? "군필" : "미필";
   }
@@ -1196,7 +1199,7 @@ function migratePlayerRosterFields(player, idx = 0) {
   // 예전 세이브: 국내 선수가 한 명도 면제가 아니었으므로 한 번만 일부를 면제로
   if (!player.isForeign && !player.milExemptRolled) {
     player.milExemptRolled = true;
-    if (player.military !== "면제" && player.military !== "복무중" && Math.random() < 0.04) player.military = "면제";
+    if (!isMilExempt(player.military) && player.military !== "복무중" && Math.random() < 0.04) player.military = "면제(질병)";
   }
 
   if (!player.form) player.form = "보통";
@@ -1458,9 +1461,10 @@ function getPlayerGrowthMultiplier(player, team = null, out = null) {
 }
 
 // 병역 면제 부여 헬퍼 (국제대회 아시안게임 금메달 / 올림픽 동메달 이상 연동용)
+function isMilExempt(v) { return String(v || "").startsWith("면제"); }
 function grantMilitaryExemption(player, reason = "국제대회 병역 특례") {
   migratePlayerRosterFields(player);
-  player.military = "면제";
+  player.military = "면제(국제대회)";
   if (player.level === "군보류") {
     player.level = "2군";
     player.squad = "SECOND";
@@ -4125,11 +4129,13 @@ function renderOffice() {
   // 병역 현황
   const unfulfilled = userTeam.roster.filter(p => p.military === "미필");
   const serving = userTeam.roster.filter(p => p.military === "복무중");
+  const exIll = userTeam.roster.filter(p => p.military === "면제(질병)").length, exIntl = userTeam.roster.filter(p => p.military === "면제(국제대회)").length;
   byId("militarySectionBox").innerHTML = `
     <div class="section-title">🎖️ 병역 현황 (군보류 65인 한도 제외)</div>
     <div class="sub-info">
       미필 ${unfulfilled.length}명 (${unfulfilled.slice(0, 4).map(p => `${esc(p.name)} ${p.age}세`).join(", ") || "없음"}) ·
-      복무중 ${serving.length}명 (${serving.slice(0, 3).map(p => `${esc(p.name)} ${p.militaryBranch || "상무"}`).join(", ") || "없음"})
+      복무중 ${serving.length}명 (${serving.slice(0, 3).map(p => `${esc(p.name)} ${p.militaryBranch || "상무"}`).join(", ") || "없음"}) ·
+      면제 질병 ${exIll}명 · 국제대회 ${exIntl}명
     </div>
   `;
 
@@ -6425,7 +6431,7 @@ function savePlayerAdvancedEditor() {
 
   // 병역: 복무중이면 군보류(로스터 한도 제외), 복무가 끝나면 2군으로
   const milVal = getVal("pAdvMilitary", p.military);
-  if (["미필", "군필", "면제", "복무중", "해당 없음"].includes(milVal)) {
+  if (MILITARY_VALUES.includes(milVal)) {
     const wasServing = p.military === "복무중";
     p.military = p.isForeign ? "해당 없음" : (milVal === "해당 없음" ? (p.military === "해당 없음" ? "미필" : p.military) : milVal);
     if (p.military === "복무중") {
