@@ -4631,7 +4631,7 @@ function resetAutoRestPlayers() {
 // 탭 순서 편집 (이 기기 화면 설정 → localStorage): 맨 위 큰 탭 · [영입/이적] 하위 메뉴
 const TAB_ORDER_CFG = {
   main: { row: "#mainNavTabs", attr: "tab", key: "kbo_gm_main_tab_order", title: "맨 위 탭 순서", editSel: ".tab-order-btn",
-    def: ["office", "standings", "roster", "lineup", "front", "market", "records", "logs", "settings"] },
+    def: ["office", "standings", "roster", "lineup", "front", "market", "records", "logs", "settings", "search"] },
   market: { row: '[data-subtab-group="market"]', attr: "subtab", key: "kbo_gm_market_subtab_order", title: "영입/이적 메뉴 순서", editSel: ".subtab-edit-btn",
     def: ["FA", "WAIVER", "TRADE", "COACH", "ROOKIE", "SECOND_DRAFT", "TRYOUT", "CAMP_MIL"] }
 };
