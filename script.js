@@ -14745,9 +14745,11 @@ window.__KBO_SCRIPT_READY__ = true;
 
 /* ==================== 표 정렬: 기록 표 제목 칸을 누르면 정렬 (다시 누르면 반대로) ==================== */
 const tableSortState = {};
+const TABLE_POS_ORDER = ["SP", "RP", "CP", "C", "1B", "2B", "3B", "SS", "LF", "CF", "RF", "DH"];
 function sortCellValue(td) {
   const t = (td ? td.textContent : "").trim();
   if (!t || t === "-") return null;
+  if (TABLE_POS_ORDER.includes(t)) return t; // 1B·2B·3B를 숫자로 읽지 않게
   const m = /^[+-]?\d*\.?\d+/.exec(t.replace(/,/g, ""));
   if (m && /^[+\-\d.]/.test(t)) {
     let v = parseFloat(m[0]);
@@ -14771,7 +14773,10 @@ function applyTableSort(table, col, dir) {
     if (va === null && vb === null) return 0;
     if (va === null) return 1;
     if (vb === null) return -1;
-    const c = typeof va === "number" && typeof vb === "number" ? va - vb : String(va).localeCompare(String(vb), "ko");
+    const pa = TABLE_POS_ORDER.indexOf(va), pb = TABLE_POS_ORDER.indexOf(vb);
+    const c = typeof va === "number" && typeof vb === "number" ? va - vb
+      : pa >= 0 && pb >= 0 ? pa - pb // 포지션 칸: 투수 → C 1B 2B 3B SS LF CF RF DH 순
+      : String(va).localeCompare(String(vb), "ko");
     return dir === "asc" ? c : -c;
   });
   [...body, ...fixed].forEach(r => tb.appendChild(r));
