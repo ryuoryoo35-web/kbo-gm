@@ -2988,16 +2988,80 @@ function runSeasonAwardsCeremony(year) {
     mvp.p.awards.push(`${year} KBO 정규시즌 MVP`);
     mvp.p.salaryWon = Math.round(mvp.p.salaryWon * 1.30);
   }
-  const rookieCand = scored.filter(x => (x.p.age - 17) <= 5)[0];
+  // 신인왕 자격 (KBO): 입단 5년 이내 · 외국인 제외 · 지난 시즌까지 60타석 / 30이닝 이하
+  const rookieOk = p => {
+    if (p.isForeign) return false;
+    const c = careerTotals(p, false), yrs = year - (p.startYear || year);
+    const noHist = !(c.g || c.ab || c.ipOuts);
+    if (noHist && yrs > 1) return false; // 기록이 없는 기존 선수(처음 생성된 리그)는 입단 2년 차까지만
+    return yrs <= 4 && (c.ab || 0) + (c.bb || 0) <= 60 && (c.ipOuts || 0) <= 90;
+  };
+  const rookieCand = scored.filter(x => rookieOk(x.p))[0];
   if (rookieCand) {
     rookieCand.p.awards.push(`${year} KBO 신인왕`);
   }
+  let gg = [], titles = [];
+  try { gg = awardGoldenGloves(year); } catch (e) { console.warn(e); }
+  try { titles = awardStatTitles(year); } catch (e) { console.warn(e); }
   state.awardsHistory.unshift({
     year,
     mvpName: mvp ? `${mvp.p.name} (${mvp.team.name})` : "-",
     mvpVotes: mvp ? `${mvp.score}점 (1위표 우세)` : "-",
-    rookieName: rookieCand ? `${rookieCand.p.name} (${rookieCand.team.name})` : "-"
+    rookieName: rookieCand ? `${rookieCand.p.name} (${rookieCand.team.name})` : "-",
+    gg, titles
   });
+}
+// 골든글러브: 포지션별 (외야 3명) · 출전 조건 + WAR 중심, 수비 능력치 가산 (지명타자는 타격만)
+const GG_SLOTS = [["P", "투수", 1], ["C", "포수", 1], ["1B", "1루수", 1], ["2B", "2루수", 1], ["3B", "3루수", 1], ["SS", "유격수", 1], ["OF", "외야수", 3], ["DH", "지명타자", 1]];
+function awardGoldenGloves(year) {
+  const lg = leagueConsts();
+  const all = [];
+  state.teams.forEach(t => t.roster.forEach(p => {
+    const st = p.stats || {};
+    const pit = isPitcherPos(p.pos);
+    if (pit ? (st.ipOuts || 0) < SEASON_GAMES * 2 && (st.sv || 0) < 25 : (st.g || 0) < SEASON_GAMES * 0.5) return;
+    const slot = pit ? "P" : ["LF", "CF", "RF"].includes(p.pos) ? "OF" : p.pos;
+    const war = calcWar(st, pit, p.pos, lg);
+    const def = p.pos === "C" ? (p.catcherAbility || 50) : ((p.glove || 50) + (p.range || 50) + (p.arm || 50)) / 3;
+    all.push({ p, t, slot, score: war * 10 + (pit || slot === "DH" ? 0 : (def - 50) * 0.15) });
+  }));
+  const out = [];
+  GG_SLOTS.forEach(([slot, label, n]) => {
+    all.filter(x => x.slot === slot).sort((a, b) => b.score - a.score).slice(0, n).forEach(x => {
+      x.p.awards = x.p.awards || [];
+      x.p.awards.push(`${year} 골든글러브 (${label})`);
+      out.push({ pos: label, name: x.p.name, team: x.t.name, teamId: x.t.id });
+    });
+  });
+  const mine = out.filter(x => x.teamId === (getUserTeam() || {}).id);
+  pushLeagueNews("시상", { 팀: "KBO", 선수: `${year} 골든글러브 ${out.map(x => `${x.pos} ${x.name}`).join(" · ")}`, 금액: mine.length ? `우리 팀 ${mine.length}명` : `${out.length}명 선정` });
+  return out;
+}
+// 타이틀 홀더: 순위표 기록 부문 1위 (비율 기록은 규정 타석·이닝)
+function awardStatTitles(year) {
+  const out = [];
+  ["BAT", "PIT"].forEach(kind => {
+    const rows = leaderRowsFor(kind === "PIT");
+    LEADER_CATS[kind].forEach(([label, val, fmt, q, low]) => {
+      const pool = rows.filter(r => !q || r[q]);
+      if (!pool.length) return;
+      const best = pool.slice().sort((a, b) => low ? val(a) - val(b) : val(b) - val(a))[0];
+      const v = val(best);
+      if (!low && !(v > 0)) return;
+      best.p.awards = best.p.awards || [];
+      best.p.awards.push(`${year} ${label} 1위`);
+      out.push({ cat: label, name: best.p.name, team: best.t.name, teamId: best.t.id, v: String(fmt(v)) });
+    });
+  });
+  return out;
+}
+// 최근 2시즌 수상 수 (MVP·골든글러브는 2점, 나머지 1점) → 선수 가치·연봉에 반영
+function recentAwardPoints(p, year = state.seasonYear) {
+  return (p.awards || []).reduce((a, x) => {
+    const y = parseInt(String(x), 10);
+    if (!(y >= year - 2 && y <= year)) return a;
+    return a + (/MVP|골든글러브/.test(x) ? 2 : 1);
+  }, 0);
 }
 
 // 신인 투타: 포수·2루·3루·유격은 우투만, 좌투는 우타가 드묾, 우투좌타가 꽤 많음
@@ -5358,7 +5422,7 @@ function renderRecordsTab() {
   if (activeRecordsSubTab === "AWARDS") {
     const list = state.awardsHistory || [];
     box.innerHTML = `<div class="section-title">시즌별 수상자</div>` + (list.length > 0
-      ? list.map(a => `<div class="tx-item"><div><strong>${a.year}시즌</strong> MVP: ${esc(a.mvpName)} · 신인왕: ${esc(a.rookieName)}</div><div class="tx-meta">${esc(a.mvpVotes)}</div></div>`).join("")
+      ? list.map(a => `<div class="tx-item"><div><strong>${a.year}시즌</strong> MVP: ${esc(a.mvpName)} · 신인왕: ${esc(a.rookieName)}</div><div class="tx-meta">${esc(a.mvpVotes)}</div>${(a.gg || []).length ? `<div class="tx-meta">🥇 골든글러브: ${a.gg.map(x => `${esc(x.pos)} ${esc(x.name)}`).join(" · ")}</div>` : ""}${(a.titles || []).length ? `<div class="tx-meta">👑 타이틀: ${a.titles.map(x => `${esc(x.cat)} ${esc(x.name)}(${esc(x.v)})`).join(" · ")}</div>` : ""}</div>`).join("")
       : `<div class="sub-info">아직 시상식 기록이 없습니다.</div>`);
   } else if (activeRecordsSubTab === "TEAM") {
     box.innerHTML = myTeamRecordsHtml();
@@ -10280,6 +10344,7 @@ function tradeValue(p, viewer) {
   const yearsLeft = p.contract && p.contract.years > 1 ? p.contract.years : 1;
   const burden = (p.salaryWon || 0) / 100000000 * 0.6 * Math.min(3, yearsLeft) * (viewer && viewer.owner && viewer.owner.spend === "TIGHT" ? 1.5 : 1);
   let v = Math.max(1, now + pot - burden);
+  v *= 1 + Math.min(0.2, recentAwardPoints(p) * 0.04); // 최근 수상(골든글러브·타이틀 등) 프리미엄
   if (p.unhappy) v *= 0.85; // 언해피 선수는 다들 알아서 값이 떨어짐
   if (p.injury && p.injury.daysLeft > 0) v *= 0.8;
   return Math.round(v);
@@ -10913,6 +10978,8 @@ function calcFairSalary(p, team) {
       perfText = `타율 ${avg.toFixed(3).replace(/^0/, "")} · ${s.hr || 0}홈런 ${s.rbi || 0}타점 ${s.sb || 0}도루`;
     } else { perf = -0.1; perfText = `출전 적음 (${ab}타수)`; }
   }
+  const awP = recentAwardPoints(p, state.seasonYear - 1) ? (p.awards || []).filter(x => parseInt(String(x), 10) === state.seasonYear - 1 || parseInt(String(x), 10) === state.seasonYear).reduce((a, x) => a + (/MVP|골든글러브/.test(x) ? 2 : 1), 0) : 0;
+  if (awP) { perf += Math.min(0.3, awP * 0.06); perfText += ` · 수상 가산`; } // 직전 시즌 수상
   perf = Math.max(-1, Math.min(1.4, perf));
   const perfWon = prev * (1 + (perf >= 0 ? perf * 0.75 : perf * 0.25));
   const valueWon = calcInitialSalaryWon(p, p.level === "1군");
