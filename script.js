@@ -257,13 +257,13 @@ function onSimTitleChange(value) {
 }
 
 const DEFAULT_TEAM_PRESETS = [
-  { name: "서울 히어로즈", city: "서울 고척", homeRegion: "서울", stadiumCap: 16000, wealthTier: "MID", colors: ["#570514", "#B07F4A", "#FFFFFF"], retiredNumbers: [1, 20], rivals: [1, 2] },
+  { name: "서울 히어로즈", city: "서울 고척", homeRegion: "서울", stadiumCap: 16000, wealthTier: "MID", colors: ["#570514", "#B07F4A", "#FFFFFF"], retiredNumbers: [52], rivals: [1, 2] },
   { name: "잠실 트윈스", city: "서울 잠실", homeRegion: "서울", stadiumCap: 25000, wealthTier: "HIGH", colors: ["#C40037", "#000000", "#A5ACAF"], retiredNumbers: [9, 33, 41], rivals: [0, 3] },
   { name: "잠실 베어스", city: "서울 잠실", homeRegion: "서울", stadiumCap: 25000, wealthTier: "HIGH", colors: ["#1A1748", "#EB1D25", "#FFFFFF"], retiredNumbers: [21, 54], rivals: [0, 4] },
   { name: "수원 위즈", city: "수원 KT위즈파크", homeRegion: "경기", stadiumCap: 20000, wealthTier: "MID", colors: ["#000000", "#ED2024", "#A7A9AC"], retiredNumbers: [], rivals: [1, 5] },
   { name: "인천 랜더스", city: "인천 문학", homeRegion: "인천", stadiumCap: 23000, wealthTier: "HIGH", colors: ["#CE0E2D", "#FFFFFF", "#FFB81C"], retiredNumbers: [14, 26], rivals: [2, 6] },
-  { name: "대전 이글스", city: "대전 한화생명", homeRegion: "대전", stadiumCap: 20000, wealthTier: "MID", colors: ["#FC4E00", "#07111F", "#000000"], retiredNumbers: [23, 35, 52], rivals: [3, 7] },
-  { name: "대구 라이온즈", city: "대구 삼성라이온즈파크", homeRegion: "대구", stadiumCap: 24000, wealthTier: "HIGH", colors: ["#074CA1", "#FFFFFF", "#C0C0C0"], retiredNumbers: [10, 22, 36], rivals: [4, 8] },
+  { name: "대전 이글스", city: "대전 한화생명", homeRegion: "대전", stadiumCap: 20000, wealthTier: "MID", colors: ["#FC4E00", "#07111F", "#000000"], retiredNumbers: [21, 23, 35, 52], rivals: [3, 7] },
+  { name: "대구 라이온즈", city: "대구 삼성라이온즈파크", homeRegion: "대구", stadiumCap: 24000, wealthTier: "HIGH", colors: ["#074CA1", "#FFFFFF", "#C0C0C0"], retiredNumbers: [10, 21, 22, 36], rivals: [4, 8] },
   { name: "광주 타이거즈", city: "광주 챔피언스필드", homeRegion: "광주", stadiumCap: 20500, wealthTier: "HIGH", colors: ["#06141F", "#EA0029", "#FFFFFF"], retiredNumbers: [7, 18], rivals: [5, 9] },
   { name: "부산 자이언츠", city: "부산 사직", homeRegion: "부산", stadiumCap: 24500, wealthTier: "MID", colors: ["#041E42", "#D00F31", "#6CACE4"], retiredNumbers: [11], rivals: [6, 9] },
   { name: "창원 다이노스", city: "창원 NC파크", homeRegion: "경남", stadiumCap: 18000, wealthTier: "LOW", colors: ["#315288", "#AF917B", "#0077C8"], retiredNumbers: [], rivals: [7, 8] }
@@ -1894,9 +1894,38 @@ function ensureTeamCapFields(team) {
   if (typeof team.boardExpectation !== "number") team.boardExpectation = 100;
 }
 
+// 예전 세이브 영구결번 조정 (단계별 한 번씩 · 이후 에디터에서 바꾸면 그대로 둠)
+//  1단계: 대전(5)·대구(6) 21번 추가 · 2단계: 서울 히어로즈(0)는 52번만
+function freeRetiredNumber(t, num) {
+  const people = [...(t.roster || []), ...(t.staffList || [])];
+  const used = new Set(people.map(o => parseInt(o.number, 10)).concat(t.retiredNumbers));
+  people.filter(o => parseInt(o.number, 10) === num).forEach(o => {
+    const isStaff = !(t.roster || []).includes(o);
+    let n = isStaff ? 70 : 1;
+    while (used.has(n) && n < 200) n++;
+    used.add(n);
+    o.number = n;
+  });
+}
+function migrateRetiredNumbers(raw) {
+  if (!raw || !Array.isArray(raw.teams)) return;
+  const v = raw.retiredFixV || (raw.retiredFix21 ? 1 : 0);
+  const team = id => { const t = raw.teams.find(x => x && x.id === id); return t && Array.isArray(t.retiredNumbers) ? t : null; };
+  if (v < 1) [5, 6].forEach(id => {
+    const t = team(id);
+    if (!t || t.retiredNumbers.includes(21)) return;
+    t.retiredNumbers.push(21);
+    t.retiredNumbers.sort((a, b) => a - b);
+    freeRetiredNumber(t, 21);
+  });
+  if (v < 2) { const t = team(0); if (t) { t.retiredNumbers = [52]; freeRetiredNumber(t, 52); } }
+  raw.retiredFixV = 2;
+}
+
 function migrateSaveState(rawParsed) {
   migrateStaffRoleNames(rawParsed);
   migrateRegionSplit(rawParsed);
+  migrateRetiredNumbers(rawParsed);
   const rules = ensureRulesShape(rawParsed.rules);
   const usedNames = new Set();
   const schools = (rawParsed.schools && rawParsed.schools.highSchoolsByRegion)
@@ -2000,6 +2029,7 @@ function migrateSaveState(rawParsed) {
     postseason: rawParsed.postseason && typeof rawParsed.postseason === "object" ? rawParsed.postseason : null,
     extensionRequests: Array.isArray(rawParsed.extensionRequests) ? rawParsed.extensionRequests.filter(r => r && r.player) : [],
     foreignResignYear: parseInt(rawParsed.foreignResignYear, 10) || 0,
+    retiredFixV: 2,
     frontHistory: rawParsed.frontHistory && typeof rawParsed.frontHistory === "object" ? rawParsed.frontHistory : { fin: [], hr: [], mil: [] },
     frontTrack: rawParsed.frontTrack || null,
     rookiePool: Array.isArray(rawParsed.rookiePool) ? rawParsed.rookiePool : [],
