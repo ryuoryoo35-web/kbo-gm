@@ -5508,7 +5508,11 @@ function renderTeamDetailPage() {
     ...sortedStaffEntries(team.staffList).map(({ s, i }) => ({ s, i, is2nd: false })),
     ...sortedStaffEntries(st && st.staffList).map(({ s, i }) => ({ s, i, is2nd: true }))
   ];
-  setHtml("teamStaffListBox", allStaff.map(({ s, i, is2nd }) => `
+  setHtml("teamStaffListBox", (team.scouter ? `
+    <div class="tx-item is-clickable" role="button" tabindex="0" onclick="openScouterDetailPage(${team.id}, null)">
+      <div><strong>[스카우터]</strong> ${esc(team.scouter.name)} <span class="sub-info">(${esc(team.scouter.scoutStyle || "-")})</span></div>
+      <div class="tx-meta">역량 ${toScale20To80(team.scouter.skill)} · 연봉 ${formatWon(team.scouter.salaryWon)}</div>
+    </div>` : "") + allStaff.map(({ s, i, is2nd }) => `
     <div class="tx-item is-clickable" role="button" tabindex="0" onclick="detailCtx.staffReturn=null;openStaffDetailPage(${team.id}, ${i}, ${is2nd})">
       <div><strong>[${is2nd ? "2군" : "1군"} ${esc(s.role)}]</strong> #${s.number} ${esc(s.name)} <span class="sub-info">(${esc(s.birthRegion)}/${esc(s.highSchool)})</span></div>
       <div class="tx-meta">역량 ${toScale20To80(s.skill)} · 연봉 ${formatWon(s.salaryWon)}</div>
@@ -6164,8 +6168,14 @@ function openStaffDetailPage(teamId, staffIdx, isSecondTeam = false) {
   renderStaffDetailPage();
 }
 
+const SCOUTER_IDX = -2; // 상세 페이지에서 스카우터를 가리키는 값
+function openScouterDetailPage(teamId, ret = "front") {
+  detailCtx.staffReturn = ret;
+  openStaffDetailPage(teamId, SCOUTER_IDX, false);
+}
 function getActiveStaffRecord() {
   const team = getTeamById(detailCtx.teamId);
+  if (detailCtx.staffIdx === SCOUTER_IDX) return { ownerObj: team, staff: team && team.scouter, parentTeam: team, isScouter: true };
   if (detailCtx.secondTeamIdx >= 0) {
     const st = getSecondTeamForFirstTeam(team);
     return { ownerObj: st, staff: st && st.staffList ? st.staffList[detailCtx.staffIdx] : null, parentTeam: team };
@@ -6203,8 +6213,8 @@ function coachStrategy(s) {
   ];
 }
 function renderStaffDetailPage() {
-  const { staff, ownerObj, parentTeam } = getActiveStaffRecord();
-  if (!staff) return;
+  const { staff, ownerObj, parentTeam, isScouter } = getActiveStaffRecord();
+  if (!staff) { if (isScouter) closeDetailPage(); return; }
   const r = ensureCoachRatings(staff);
   const is2nd = ownerObj !== parentTeam;
   const teamLabel = is2nd ? `${parentTeam.name} 2군` : parentTeam.name;
@@ -6214,16 +6224,27 @@ function renderStaffDetailPage() {
   setText("staffDetailModeBadge", state.advancedEditorEnabled ? "기본 + 심화 에디터" : "기본 에디터");
   setHtml("staffDetailSummary", `
     <div class="pd-hero">
-      <div class="pd-hero-name"><span class="pd-num">#${staff.number}</span> ${esc(staff.name)}${staff.nickname ? ` <span class="pd-nick">"${esc(staff.nickname)}"</span>` : ""}</div>
-      ${parentTeam.isUser ? `<button class="btn-danger hero-fire" onclick="releaseUserCoach()">해고</button>` : ""}
+      <div class="pd-hero-name">${isScouter ? "" : `<span class="pd-num">#${staff.number}</span> `}${esc(staff.name)}${staff.nickname ? ` <span class="pd-nick">"${esc(staff.nickname)}"</span>` : ""}</div>
+      ${parentTeam.isUser ? `<button class="btn-danger hero-fire" onclick="releaseUserCoach()">${isScouter ? "해임" : "해고"}</button>` : ""}
       <div class="pd-hero-sub">${occ === staff.role ? esc(occ) : `${esc(occ)} · ${esc(staff.role)}`}${staff.interim ? " 대행" : ""}${staff.subRole ? ` · 겸 ${esc(staff.subRole)}` : ""} | ${esc(teamLabel)} | ${age}세 | 지도자 ${staff.coachYears || 0}년차 | 연봉 ${formatWon(staff.salaryWon)}</div>
     </div>
-    <div class="pd-tabs">${[["PROFILE", "프로필"], ["STRATEGY", "전략 성향"], ["HISTORY", "경력"], ["CONTRACT", "계약"], ["EDITOR", "에디터"]].map(([k, l]) => `<button class="${staffTab === k ? "is-on" : ""}" onclick="setStaffTab('${k}')">${l}</button>`).join("")}</div>`);
+    <div class="pd-tabs">${(isScouter ? [["PROFILE", "프로필"], ["SCOUT", "스카우팅"], ["HISTORY", "경력"], ["CONTRACT", "계약"], ["EDITOR", "에디터"]] : [["PROFILE", "프로필"], ["STRATEGY", "전략 성향"], ["HISTORY", "경력"], ["CONTRACT", "계약"], ["EDITOR", "에디터"]]).map(([k, l]) => `<button class="${staffTab === k ? "is-on" : ""}" onclick="setStaffTab('${k}')">${l}</button>`).join("")}</div>`);
   const wrap = byId("staffEditorWrap");
   if (wrap) wrap.style.display = staffTab === "EDITOR" ? "block" : "none";
   const group = (title, keys) => pdPanel(title, keys.map(k => coachRatingRow(COACH_RATING_KEYS.find(x => x[0] === k)[1], r[k])).join(""));
   let body = "";
-  if (staffTab === "PROFILE") {
+  if (isScouter && staffTab === "STRATEGY") staffTab = "SCOUT";
+  if (!isScouter && staffTab === "SCOUT") staffTab = "PROFILE";
+  if (staffTab === "SCOUT") {
+    const sty = SCOUT_STYLES[ensureScoutStyle(staff)];
+    const bonus = scoutBudgetBonus(parentTeam);
+    body = `<div class="pd-panels">${pdPanel("스카우터 성향", pdKv([
+      ["성향", `<span class="scout-style">${esc(staff.scoutStyle)}</span>`], ["특징", esc(sty.desc)],
+      ["스카우트 비용", `${formatWon(parentTeam.scoutBudgetWon || 0)} (효과 +${bonus})`],
+      ["선수 선호", esc(SCOUT_PREFS[scoutPrefOf(parentTeam)].label)], ["팀 스카우트 등급", String(parentTeam.scoutRating)]
+    ]))}${pdPanel("분야별 최종 능력", pdKv(SCOUT_AREAS.map(([k, l]) => [`${l} 스카우팅`, `${r[k]} ${(sty.b[k] || 0) ? `${sty.b[k] > 0 ? "+" : ""}${sty.b[k]}` : ""}${bonus ? ` +${bonus}` : ""} → <b>${scoutEff(parentTeam, k)}</b>`])))}</div>`
+      + (parentTeam.isUser ? `<button class="btn-sub mt-10" onclick="detailCtx.staffReturn=null;closeDetailPage();openSalaryTalksTab('SCOUT')">프런트 › 스카우터 화면으로</button>` : "");
+  } else if (staffTab === "PROFILE") {
     const sc = occupationScores(r);
     const bestOcc = Object.entries(sc).sort((a, b) => b[1] - a[1])[0][0];
     const personal = pdKv([
@@ -6265,14 +6286,15 @@ function renderStaffDetailPage() {
       <button class="btn-main" onclick="extendUserCoach(2)">2년 연장</button>
       <button class="btn-sub" onclick="toggleCoachAutoExtend()">자동 연장 ${staff.autoExtend === false ? "켜기" : "끄기"}</button>
       <button class="btn-danger" onclick="releaseUserCoach()">해고</button></div>
-      ${subRoleSelectHtml(staff)}
+      ${isScouter ? "" : subRoleSelectHtml(staff)}
       <div class="sub-info mt-10">계약이 끝나면 다른 구단으로 옮기거나 직종을 바꿀 수 있어요.</div>` : `<div class="sub-info">다른 구단 소속입니다. 계약이 끝나 코치 시장에 나오면 영입할 수 있어요.</div>`)}</div>`;
   } else {
-    body = pdPanel("능력치 에디터", `<div class="coach-rate-edit">${COACH_RATING_KEYS.map(([k, l]) => `<div class="field"><label for="cr_${k}">${l}</label><input type="number" inputmode="numeric" id="cr_${k}" min="20" max="80" step="5" value="${r[k]}"></div>`).join("")}</div><button class="btn-main mt-10" onclick="saveCoachRatingsEditor()">능력치 저장</button>`);
+    body = pdPanel("능력치 에디터", `<div class="coach-rate-edit">${COACH_RATING_KEYS.map(([k, l]) => `<div class="field"><label for="cr_${k}">${l}</label><input type="number" inputmode="numeric" id="cr_${k}" min="20" max="80" step="5" value="${r[k]}"></div>`).join("")}${isScouter ? `<div class="field"><label for="cr_scoutStyle">스카우터 성향</label><select id="cr_scoutStyle">${optionsHtml(Object.keys(SCOUT_STYLES).map(k => [k, k]), staff.scoutStyle)}</select></div>` : ""}</div><button class="btn-main mt-10" onclick="saveCoachRatingsEditor()">능력치 저장</button>`);
   }
   setHtml("staffProfileBox", body);
   setVal("sBasicName", staff.name);
-  setVal("sBasicNumber", staff.number);
+  setVal("sBasicNumber", isScouter ? "" : staff.number);
+  { const ni = byId("sBasicNumber"); if (ni) { ni.disabled = !!isScouter; ni.placeholder = isScouter ? "스카우터는 등번호 없음" : ""; } }
   setVal("sBasicNickname", staff.nickname || "");
   setVal("sBasicBirthDate", staff.birthDate || "1978-01-01");
   setVal("sBasicBirthRegion", staff.birthRegion || "서울");
@@ -6302,16 +6324,18 @@ function saveCoachRatingsEditor() {
   if (!staff) return;
   const r = ensureCoachRatings(staff);
   COACH_RATING_KEYS.forEach(([k]) => { r[k] = Math.round(clampInt(getVal(`cr_${k}`), 20, 80, r[k]) / 5) * 5; });
+  const rec = getActiveStaffRecord();
+  if (rec.isScouter) { const st = getVal("cr_scoutStyle", staff.scoutStyle); if (SCOUT_STYLES[st]) staff.scoutStyle = st; refreshScoutRating(rec.parentTeam); }
   saveToStorage();
   renderStaffDetailPage();
   notify("코치 능력치가 저장되었습니다.");
 }
 
 function saveStaffBasicEditor() {
-  const { staff, parentTeam } = getActiveStaffRecord();
+  const { staff, parentTeam, isScouter } = getActiveStaffRecord();
   if (!staff) return;
-  const reqNum = clampJerseyNumber(getVal("sBasicNumber"), staff.number);
-  if (reqNum !== parseInt(staff.number, 10)) {
+  const reqNum = isScouter ? null : clampJerseyNumber(getVal("sBasicNumber"), staff.number);
+  if (!isScouter && reqNum !== parseInt(staff.number, 10)) {
     if (ensureTeamRetiredNumbers(parentTeam, parentTeam.id).includes(reqNum)) { notify(`#${reqNum}은(는) 영구결번입니다.`); return; }
     const dup = teamNumberOwner(parentTeam, reqNum, staff);
     if (dup) { notify(`#${reqNum}은(는) 이미 ${numberOwnerText(parentTeam, dup)}이(가) 사용 중입니다.`); return; }
@@ -6340,8 +6364,15 @@ function saveStaffAdvancedEditor() {
     notify("설정에서 심화 에디터를 먼저 켜 주세요.");
     return;
   }
-  const { staff, ownerObj, parentTeam } = getActiveStaffRecord();
+  const { staff, ownerObj, parentTeam, isScouter } = getActiveStaffRecord();
   if (!staff) return;
+  if (isScouter) {
+    staff.salaryWon = Math.round(advSalaryWon("s") / 1000000) * 1000000;
+    staff.contractYears = clampInt(getVal("sAdvYears"), 1, 5, 1);
+    staff.autoExtend = getVal("sAdvAutoExtend") === "true";
+    staff.skill = clampInt(getVal("sAdvSkill"), 20, 99, 60);
+    saveToStorage(); renderStaffDetailPage(); notify("스카우터 심화 정보가 저장되었습니다."); return;
+  }
   const prevRole = staff.role;
   const nextRole = getVal("sAdvRole", staff.role);
   if (nextRole === INSTRUCTOR_ROLE && prevRole !== INSTRUCTOR_ROLE) {
@@ -6539,8 +6570,9 @@ function hireCoachFromMarket(faIdx) {
 }
 // 유저: 코치 방출 (남은 계약 연봉 전액 지급)
 function releaseUserCoach(stayOnPage = false) {
-  const { staff, ownerObj, parentTeam } = getActiveStaffRecord();
+  const { staff, ownerObj, parentTeam, isScouter } = getActiveStaffRecord();
   if (!staff || !parentTeam.isUser) return;
+  if (isScouter) { const before = parentTeam.scouter; dismissScouter(); if (parentTeam.scouter !== before && !stayOnPage) { detailCtx.staffReturn = "front"; closeDetailPage(); } return parentTeam.scouter !== before; }
   const pay = (staff.salaryWon || 0) * Math.max(1, staff.contractYears || 1);
   const role = staff.role;
   const deputy = role === "감독" ? (ownerObj.staffList || []).find(s => s !== staff && s.role === "수석코치") : null;
@@ -13567,7 +13599,7 @@ function renderScoutPanel() {
     }).join("");
     const ib = Math.round((scoutEff(team, "scoutIntl") - 50) / 5);
     cur = `<div class="scout-card">
-      <div class="scout-head"><b>${esc(sc.name)}</b> <span class="sub-info">${ageOf(sc)}세 · ${esc(sc.nationality || "대한민국")}${sc.prevRole && sc.prevRole !== "스카우터" ? ` · 전 ${esc(sc.prevRole)}` : ""} · 등번호 없음</span></div>
+      <div class="scout-head"><b class="clickable-name" role="button" tabindex="0" onclick="openScouterDetailPage(${team.id})">${esc(sc.name)}</b> <span class="sub-info">${ageOf(sc)}세 · ${esc(sc.nationality || "대한민국")}${sc.prevRole && sc.prevRole !== "스카우터" ? ` · 전 ${esc(sc.prevRole)}` : ""} · 등번호 없음</span></div>
       <div class="mt-6">성향 <span class="scout-style">${esc(sc.scoutStyle)}</span> <span class="sub-info">${esc(sty.desc)}</span></div>
       <div class="sub-info mt-6">연봉 ${formatWon(sc.salaryWon)} · 계약 ${state.seasonYear + (sc.contractYears || 1) - 1}년까지 · 만료 시 ${sc.autoExtend === false ? "재계약 안 함" : "자동 재계약"}</div>
       <div class="table-wrap mt-6"><table class="fin-table scout-tbl"><thead><tr><th>분야</th><th>기본</th><th>성향</th><th>비용 효과</th><th>최종</th></tr></thead><tbody>${rows}</tbody></table></div>
