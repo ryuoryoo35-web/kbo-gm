@@ -5694,8 +5694,8 @@ function setPdTab(t) { pdTab = t; playerEditorOpen = t === "EDITOR"; renderPlaye
 function ratingBarHtml(label, raw, opts = {}) {
   const v = opts.scaled ? raw : toScale20To80(raw);
   const pct = Math.max(4, Math.min(100, ((v - 20) / 60) * 100));
-  const cls = v >= 65 ? "r-elite" : v >= 55 ? "r-good" : v >= 45 ? "r-avg" : v >= 35 ? "r-low" : "r-bad";
-  return `<div class="rbar"><div class="rbar-label">${label}</div><div class="rbar-track"><div class="rbar-fill ${cls}" style="width:${pct}%"><span>${v}</span></div></div></div>`;
+  const [g, cls] = v >= 65 ? ["최상", "r-elite"] : v >= 55 ? ["우수", "r-good"] : v >= 45 ? ["좋음", "r-avg"] : v >= 35 ? ["보통", "r-low"] : ["미흡", "r-bad"];
+  return `<div class="rbar rbar-cg"><div class="rbar-label">${label}</div><div class="rbar-track"><div class="rbar-fill ${cls}" style="width:${pct}%"><span>${v}</span></div></div><div class="cg ${cls}">${g}</div></div>`;
 }
 function pdPanel(title, body, extraCls = "") { return `<div class="pd-panel ${extraCls}"><div class="pd-panel-title">${title}</div>${body}</div>`; }
 function pdKv(rows) { return `<table class="pd-kv">${rows.filter(Boolean).map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join("")}</table>`; }
