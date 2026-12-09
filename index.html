@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=5.39.3" />
+  <link rel="stylesheet" href="style.css?v=5.40.0" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -232,6 +232,17 @@
 
     <!-- 2. 순위표 탭 -->
     <section id="view-standings" class="view">
+      <div class="card">
+        <div class="filter-row">
+          <select id="standingsViewSel" aria-label="순위표 보기" onchange="switchStandingsSubTab(this.value)">
+            <option value="TEAM">팀 순위</option>
+            <option value="PIT">투수 기록 TOP 3</option>
+            <option value="BAT">야수 기록 TOP 3</option>
+          </select>
+        </div>
+      </div>
+      <div id="standingsLeadersBox" style="display:none;"></div>
+      <div id="standingsTeamBox">
       <div id="postseasonBox" class="card" style="display:none;"></div>
       <div class="card">
         <div class="section-title">1군 정규시즌 순위 (144경기 · 구단명 클릭 시 정보)</div>
@@ -278,6 +289,7 @@
       <div class="card">
         <div class="section-title">우리 팀 최근 경기 결과</div>
         <div id="userRecentGames" class="recent-list"></div>
+      </div>
       </div>
     </section>
 
@@ -1169,6 +1181,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=5.39.3" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=5.40.0" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>

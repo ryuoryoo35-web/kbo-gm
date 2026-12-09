@@ -1543,3 +1543,12 @@ td.role-cell { word-break: keep-all; min-width: 4.5em; }
 .cap-check-tbl { width: 100%; }
 .cap-check-tbl th, .cap-check-tbl td { padding: 8px 4px !important; white-space: normal; word-break: keep-all; }
 .cap-check-tbl td:last-child { white-space: nowrap; text-align: center; }
+/* 순위표 기록 TOP 3 */
+.ldr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
+.ldr-card { border: 1px solid var(--border, #ddd); border-radius: 10px; padding: 8px 10px; }
+.ldr-title { font-weight: 700; margin-bottom: 6px; }
+.ldr-row { display: flex; align-items: center; gap: 6px; padding: 3px 0; }
+.ldr-row.is-user .ldr-name { font-weight: 700; }
+.ldr-rank { width: 1.2em; text-align: center; opacity: .7; }
+.ldr-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ldr-val { white-space: nowrap; }

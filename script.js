@@ -4191,6 +4191,10 @@ function renderOfficeWidgetsGrid(userTeam) {
 }
 
 function renderStandings() {
+  { const sel = byId("standingsViewSel"); if (sel && sel.value !== activeStandingsSubTab) sel.value = activeStandingsSubTab; }
+  const teamBox = byId("standingsTeamBox"), ldBox = byId("standingsLeadersBox");
+  if (teamBox) teamBox.style.display = activeStandingsSubTab === "TEAM" ? "" : "none";
+  if (ldBox) { ldBox.style.display = activeStandingsSubTab === "TEAM" ? "none" : ""; if (activeStandingsSubTab !== "TEAM") ldBox.innerHTML = leadersHtml(activeStandingsSubTab); }
   renderPostseasonBracket();
   const sorted = sortByWinPct(state.teams);
   const leader = sorted[0];
@@ -13927,4 +13931,50 @@ function openCapHelp() {
     <p><b>아시아쿼터</b><br>1인 20만 달러까지예요.</p>
     <p class="sub-info">원화 환산은 1달러 = ${USD_KRW.toLocaleString()}원 기준이에요.</p></div>`);
   byId("actionModalBackdrop").style.display = "flex";
+}
+// ===== 순위표: 팀 순위(기본) · 투수/야수 기록별 TOP 3 =====
+let activeStandingsSubTab = "TEAM";
+function switchStandingsSubTab(sub) {
+  activeStandingsSubTab = sub;
+  renderStandings();
+}
+function leaderRowsFor(pitcher) {
+  const out = [];
+  state.teams.forEach(t => {
+    const g = (t.w || 0) + (t.l || 0) + (t.d || 0);
+    (t.roster || []).forEach((p, idx) => {
+      if (isPitcherPos(p.pos) !== pitcher) return;
+      const s = { ...createEmptyStats(), ...(p.stats || {}) };
+      if (pitcher ? !(s.g || s.ipOuts) : !(s.g || s.ab)) return;
+      out.push({ p, t, idx, s, qualPa: (s.ab + s.bb) >= Math.floor(g * 3.1) && g > 0, qualIp: (s.ipOuts || 0) >= g * 3 && g > 0 });
+    });
+  });
+  return out;
+}
+const LEADER_CATS = {
+  BAT: [
+    ["타율", r => r.s.ab ? r.s.h / r.s.ab : 0, v => rate3(v), "qualPa"],
+    ["홈런", r => r.s.hr, v => v], ["타점", r => r.s.rbi, v => v], ["안타", r => r.s.h, v => v],
+    ["득점", r => r.s.r || 0, v => v], ["도루", r => r.s.sb || 0, v => v],
+    ["출루율", r => (r.s.ab + r.s.bb) ? (r.s.h + r.s.bb) / (r.s.ab + r.s.bb) : 0, v => rate3(v), "qualPa"],
+    ["OPS", r => { const s = r.s; return ((s.ab + s.bb) ? (s.h + s.bb) / (s.ab + s.bb) : 0) + (s.ab ? (s.h + (s.d2 || 0) + 2 * (s.d3 || 0) + 3 * s.hr) / s.ab : 0); }, v => rate3(v), "qualPa"]
+  ],
+  PIT: [
+    ["평균자책점", r => r.s.ipOuts ? r.s.er * 27 / r.s.ipOuts : 99, v => v.toFixed(2), "qualIp", true],
+    ["승리", r => r.s.w, v => v], ["세이브", r => r.s.sv, v => v], ["홀드", r => r.s.hld || 0, v => v],
+    ["탈삼진", r => r.s.k, v => v], ["이닝", r => r.s.ipOuts, v => ipText(v)],
+    ["WHIP", r => r.s.ipOuts ? ((r.s.ha || 0) + (r.s.bba || 0)) * 3 / r.s.ipOuts : 99, v => v.toFixed(2), "qualIp", true]
+  ]
+};
+function leadersHtml(kind) {
+  const rows = leaderRowsFor(kind === "PIT");
+  const cards = LEADER_CATS[kind].map(([label, fn, fmt, qual, asc]) => {
+    const pool = rows.filter(r => !qual || r[qual]).map(r => ({ r, v: fn(r) })).filter(x => asc ? x.v < 99 : x.v > 0);
+    pool.sort((a, b) => asc ? a.v - b.v : b.v - a.v);
+    const top = pool.slice(0, 3);
+    const body = top.length ? top.map((x, i) => `<div class="ldr-row ${x.r.t.isUser ? "is-user" : ""}"><span class="ldr-rank">${i + 1}</span><span class="ldr-name"><span class="clickable-name" onclick="openPlayerDetailPage(${x.r.t.id}, ${x.r.idx}, 'standings')">${esc(x.r.p.name)}</span> <span class="sub-info">${esc(teamShort(x.r.t))}</span></span><b class="ldr-val">${fmt(x.v)}</b></div>`).join("")
+      : `<div class="sub-info">${qual ? (qual === "qualPa" ? "규정타석" : "규정이닝") + "을 채운 선수가 없어요" : "기록이 없어요"}</div>`;
+    return `<div class="ldr-card"><div class="ldr-title">${label}${qual ? ` <span class="sub-info">(${qual === "qualPa" ? "규정타석" : "규정이닝"})</span>` : ""}</div>${body}</div>`;
+  }).join("");
+  return `<div class="card"><div class="section-title">${state.seasonYear} 1군 ${kind === "PIT" ? "투수" : "야수"} 기록 TOP 3 <span class="sub-info">(규정: 팀 경기수 × 3.1타석 / × 1이닝)</span></div><div class="ldr-grid">${cards}</div></div>`;
 }
