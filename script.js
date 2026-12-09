@@ -6250,7 +6250,12 @@ function renderStaffDetailPage() {
     </div>
     <div class="pd-tabs">${(isScouter ? [["PROFILE", "프로필"], ["SCOUT", "스카우팅"], ["HISTORY", "경력"], ["CONTRACT", "계약"], ["EDITOR", "에디터"]] : [["PROFILE", "프로필"], ["STRATEGY", "전략 성향"], ["HISTORY", "경력"], ["CONTRACT", "계약"], ["EDITOR", "에디터"]]).map(([k, l]) => `<button class="${staffTab === k ? "is-on" : ""}" onclick="setStaffTab('${k}')">${l}</button>`).join("")}</div>`);
   const wrap = byId("staffEditorWrap");
-  if (wrap) wrap.style.display = staffTab === "EDITOR" ? "block" : "none";
+  if (wrap) {
+    wrap.style.display = staffTab === "EDITOR" ? "block" : "none";
+    // 에디터 탭: 기본 정보(위) → 능력치(아래)
+    const pb = byId("staffProfileBox");
+    if (pb && staffTab === "EDITOR" && wrap.nextElementSibling !== pb) pb.parentNode.insertBefore(wrap, pb);
+  }
   const group = (title, keys) => pdPanel(title, keys.map(k => coachRatingRow(COACH_RATING_KEYS.find(x => x[0] === k)[1], r[k])).join(""));
   let body = "";
   if (isScouter && staffTab === "STRATEGY") staffTab = "SCOUT";
