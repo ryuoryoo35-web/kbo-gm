@@ -5186,7 +5186,8 @@ function renderPlayerProfileHtml(p, team) {
     ["소속", `${esc(team.name)} (${p.level})`],
     ["연봉", `${salaryText(p)}`],
     ["계약", `${c.years > 1 ? `잔여 ${c.years}년` : "1년"}${c.isFA ? " · FA 계약" : ""}${c.option ? ` · ${esc(c.option)}` : ""}`],
-    ["경력", `${yrs}년차 (${p.startYear || "-"} 입단) · 서비스 ${p.serviceDays || 0}일`],
+    ["경력", `${yrs}년차 (${p.startYear || "-"} 입단)`],
+    ["서비스 타임", serviceTimeText(p.serviceDays)],
     ["병역", esc(p.military === "복무중" ? `복무중 (${p.militaryBranch || "상무"}${p.militaryEndYear ? ` · ${p.militaryEndYear} 전역 예정` : ""})` : (p.military || "-"))],
     ["기분", mood],
     ["포지션", posKorean(p)]
@@ -5250,14 +5251,13 @@ function contractTabHtml(p, team, personal, status) {
   if (c.option && !clauses.length) clauses.push(["옵션", esc(c.option)]);
   if (c.incentiveWon) clauses.push(["인센티브", `${negMoney(c.incentiveWon, p)} / 시즌`]);
   const svc = p.serviceDays || 0;
-  const yrsSvc = Math.floor(svc / 145), daysSvc = svc % 145;
   const proYears = Math.max(1, state.seasonYear - (p.startYear || state.seasonYear) + 1);
   const tagTxt = p.tradeTag === "NFS" ? "트레이드 불가 (NFS)" : p.tradeTag === "OTB" ? "트레이드 블록 (OTB)" : "가능";
   const faLeft = Math.max(0, 145 * 8 - svc);
   const roster = pdKv([
     ["등록", `${p.level}${p.level === "1군" ? "" : ""}`],
     ["트레이드", tagTxt],
-    ["1군 등록 일수", `${yrsSvc}시즌 ${daysSvc}일 (총 ${svc}일)`],
+    ["서비스 타임", serviceTimeText(svc)],
     ["프로 경력", `${proYears}년차 (${p.startYear || "-"} 입단)`],
     ["FA 자격", p.isForeign ? "해당 없음 (외국인)" : faLeft === 0 ? "충족" : `약 ${Math.ceil(faLeft / 145)}시즌 남음 (${faLeft}일)`],
     ["연봉조정 신청", p.isForeign ? "해당 없음" : svc >= ARB_MIN_SERVICE ? "가능" : `등록 ${ARB_MIN_SERVICE}일 이상부터`]
@@ -5515,9 +5515,15 @@ function parseCareerLogText(txt) {
   });
   return out.sort((a, b) => a.y - b.y);
 }
+// 서비스 타임: 145일 = 1년. 예) 167일 → "167일 / 1년 22일"
+function serviceTimeText(days) {
+  const d = Math.max(0, parseInt(days, 10) || 0);
+  const y = Math.floor(d / 145), r = d % 145;
+  return `${d}일 / ${y}년 ${r}일`;
+}
 function refreshServicePreview() {
   const d = clampInt(getVal("pAdvServiceDays"), 0, 5000, 0);
-  setText("pAdvServicePreview", `${Math.floor(d / 145)}시즌 ${d % 145}일 · ${d >= 145 * 8 ? "FA 자격 충족" : `FA 자격까지 ${145 * 8 - d}일`} (145일 = 1시즌)`);
+  setText("pAdvServicePreview", `${serviceTimeText(d)} · ${d >= 145 * 8 ? "FA 자격 충족" : `FA 자격까지 ${145 * 8 - d}일`} (145일 = 1년)`);
 }
 function savePlayerAdvancedEditor() {
   if (!state.advancedEditorEnabled) {
