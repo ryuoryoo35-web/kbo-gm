@@ -389,6 +389,20 @@ function getTeamById(teamId) {
   return state.teams.find(t => t.id === Number(teamId)) || state.teams[0];
 }
 // 자유계약·FA·웨이버 선수 조회: 무소속 임시 구단으로 선수 정보 페이지를 띄움 (에디터 없음)
+// 무소속 선수 프로필 테마 (회색)
+const FREE_AGENT_COLORS = ["#4b5563", "#9ca3af", "#e5e7eb"];
+// 선수 상세 화면은 그 선수 소속팀 색으로 (무소속은 회색) — 화면 전체 테마는 그대로
+function applyPlayerPageTheme(team) {
+  const el = byId("view-player-detail");
+  if (!el) return;
+  let colors = team && Array.isArray(team.colors) && team.colors.length >= 2 ? team.colors : null;
+  if (team && team.id !== -1 && !colors) { try { ensureTeamColors(team, team.id); colors = team.colors; } catch (_) {} }
+  if (!colors) colors = FREE_AGENT_COLORS;
+  const t = { colors: [colors[0], colors[1], colors[2] || "#ffffff"] };
+  el.style.setProperty("--team-1", liftColor(t.colors[0], 0.035));
+  el.style.setProperty("--team-2", teamAccentColor(t));
+  el.style.setProperty("--team-3", t.colors[2]);
+}
 function faViewEntry(kind, idx) {
   if (kind === "ULSAN") { const u = ulsanTeam(); const p = u && u.roster[idx]; return p ? { player: p } : null; }
   return kind === "FA" ? (state.freeAgents || [])[idx] : kind === "WAIVER" ? (state.waivers || [])[idx] : (state.freeAgentPool || [])[idx];
@@ -398,7 +412,8 @@ function openFaPlayerPage(kind, idx) {
   if (!e || !e.player) return;
   const ut = getUserTeam();
   const label = kind === "ULSAN" ? `${ulsanName()} (독립구단)` : kind === "FA" ? "FA (무소속)" : kind === "WAIVER" ? `웨이버 공시 (원소속 ${getTeamById(e.fromTeamId).name})` : "자유계약 (무소속)";
-  detailCtx.faView = { kind, idx, team: { id: -1, name: label, isUser: false, roster: [e.player], staffList: [], retiredNumbers: [], colors: ut.colors } };
+  detailCtx.faView = { kind, idx, team: { id: -1, name: label, isUser: false, roster: [e.player], staffList: [], retiredNumbers: [], colors: kind === "ULSAN" ? [...((ulsanTeam() || {}).colors || ["#0B3C7A", "#F2A900", "#FFFFFF"])] : [...FREE_AGENT_COLORS] } };
+  void ut;
   openPlayerDetailPage(-1, 0, "market");
 }
 
@@ -6871,6 +6886,7 @@ function renderPlayerDetailPage() {
   const basicBox = byId("playerBasicEditorBox");
   if (basicBox) basicBox.style.display = playerEditorOpen ? "block" : "none";
 
+  applyPlayerPageTheme(team);
   const pdv = renderPlayerProfileHtml(p, team);
   setHtml("playerDetailSummary", pdv.header);
   setHtml("playerStatsBox", pdv.body);
