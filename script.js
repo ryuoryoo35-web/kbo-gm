@@ -13892,7 +13892,7 @@ function ensureStaffRulesOnce() {
 }
 // ===== 재정: 선수 연봉 종류별 내역 · 샐러리캡 점검 =====
 // 국내: KBO 경쟁균형세(상위 40명, 외국인·아시아쿼터·신인 제외) · 외국인: 3명 총액 400만 달러 + 재계약 연차 가산(1년당 10만 달러) · 아시아쿼터: 1인 20만 달러
-const FOREIGN_TEAM_CAP_USD = 4000000, FOREIGN_RESIGN_BONUS_USD = 100000;
+const FOREIGN_TEAM_CAP_USD = 4600000, FOREIGN_RESIGN_BONUS_USD = 100000; // 규정 400만 달러 + 15% (구단 상황 차이를 감안해 일괄 적용)
 function foreignCapBonusWon(p) {
   const yrs = Math.max(0, curSeasonYear() - (p.kboStartYear || curSeasonYear()));
   return yrs * FOREIGN_RESIGN_BONUS_USD * USD_KRW;
@@ -13906,7 +13906,7 @@ function payrollBreakdown(team) {
   const sum = a => a.reduce((x, p) => x + sal(p), 0);
   const rules = ensureRulesShape(state.rules);
   const capPay = getCapPayrollWon(team);
-  const fCap = FOREIGN_TEAM_CAP_USD * USD_KRW + reg.reduce((x, p) => x + foreignCapBonusWon(p), 0);
+  const fCap = FOREIGN_TEAM_CAP_USD * USD_KRW;
   const asiaMax = FOREIGN_RULES.asiaMaxSalaryWon;
   return {
     dom: { n: dom.length, total: sum(dom), capPay, upper: rules.capUpperWon, lower: rules.capLowerWon, over: capPay > rules.capUpperWon, under: capPay < rules.capLowerWon },
@@ -13932,7 +13932,7 @@ function openCapHelp() {
   setText("actionModalTitle", "샐러리캡 적용 기준");
   setHtml("actionModalBody", `<div class="cap-help">
     <p><b>국내 선수</b><br>KBO 경쟁균형세 기준이에요. 외국인·아시아쿼터·신인·군보류를 뺀 연봉 상위 40명의 합계로 판정해요. 상한을 넘거나 하한에 못 미치면 위반이에요.</p>
-    <p><b>외국인 선수</b><br>3명 연봉 총액이 400만 달러를 넘을 수 없어요. 재계약한 선수는 KBO 1년마다 상한이 10만 달러씩 늘어나요.</p>
+    <p><b>외국인 선수</b><br>3명 연봉 총액 상한은 460만 달러예요. 실제 규정(400만 달러, 재계약 연차 가산)은 구단마다 차이가 커서, 400만 달러에서 15%를 늘린 값을 모든 구단에 똑같이 적용해요.</p>
     <p><b>아시아쿼터</b><br>1인 20만 달러까지예요.</p>
     <p class="sub-info">원화 환산은 1달러 = ${USD_KRW.toLocaleString()}원 기준이에요.</p></div>`);
   byId("actionModalBackdrop").style.display = "flex";
