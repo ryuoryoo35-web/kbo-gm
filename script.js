@@ -1514,7 +1514,7 @@ function validateRosterLevelMove(team, player, nextLevel, options = { allowRecal
   }
 
   if (player.unsignedHold && nextLevel === "1군") {
-    return { ok: false, reason: "미계약 보류선수는 연봉 계약을 마칠 때까지 1군에 등록할 수 없습니다. [이적/FA → 연봉 협상]에서 계약하세요." };
+    return { ok: false, reason: "미계약 보류선수는 연봉 계약을 마칠 때까지 1군에 등록할 수 없습니다. [영입/이적 → 연봉 협상]에서 계약하세요." };
   }
 
   if (player.isDevelopmental && nextLevel !== "2군") {
@@ -3534,7 +3534,7 @@ function rosterShortage(team, excludeId = null) {
   return lack.length ? lack : null;
 }
 function rosterShortageText(lack) {
-  return `최소 경기 진행 선수가 필요합니다.\n\n부족: ${lack.join(" · ")}\n(군보류·육성선수 제외, 최소 ${MIN_PLAYABLE.total}명 · 투수 ${MIN_PLAYABLE.pitchers}명 · 야수 ${MIN_PLAYABLE.fielders}명 · 포수 ${MIN_PLAYABLE.catchers}명)\n\n이적/FA 탭에서 FA·자유계약·웨이버 선수를 영입하거나 육성선수 입단 테스트로 인원을 채운 뒤 진행하세요.`;
+  return `최소 경기 진행 선수가 필요합니다.\n\n부족: ${lack.join(" · ")}\n(군보류·육성선수 제외, 최소 ${MIN_PLAYABLE.total}명 · 투수 ${MIN_PLAYABLE.pitchers}명 · 야수 ${MIN_PLAYABLE.fielders}명 · 포수 ${MIN_PLAYABLE.catchers}명)\n\n영입/이적 탭에서 FA·자유계약·웨이버 선수를 영입하거나 육성선수 입단 테스트로 인원을 채운 뒤 진행하세요.`;
 }
 // 오프시즌(경기 없음)에는 진행 허용. 시즌·포스트시즌 중에는 인원이 모자라면 진행 불가
 function blockIfRosterShort() {
@@ -3959,7 +3959,7 @@ function mailItems(user) {
   });
   (state.extensionRequests || []).forEach((e, i) => {
     const p = e.player || {};
-    items.push({ id: `ext_${p.id || i}`, kind: "CLUB", icon: "✍️", title: `${e.foreign ? "외국인 재계약 협상" : "재계약 요청"} · ${p.name || ""}`, body: `${p.pos || ""} ${p.age ? p.age + "세" : ""} · 희망 연봉 ${e.askWon ? negMoney(e.askWon, p) : "-"}`, meta: "이적/FA → FA 시장에서 응답", go: "FA", sort: 2e9 });
+    items.push({ id: `ext_${p.id || i}`, kind: "CLUB", icon: "✍️", title: `${e.foreign ? "외국인 재계약 협상" : "재계약 요청"} · ${p.name || ""}`, body: `${p.pos || ""} ${p.age ? p.age + "세" : ""} · 희망 연봉 ${e.askWon ? negMoney(e.askWon, p) : "-"}`, meta: "영입/이적 → FA 시장에서 응답", go: "FA", sort: 2e9 });
   });
   getSortedChronologicalNews().slice(0, 60).forEach((n, i) => {
     const club = /트레이드 제의|트레이드 요청|불만|재계약/.test(n.title) && n.title.includes(user.name);
@@ -4617,13 +4617,17 @@ function resetAutoRestPlayers() {
   renderLineup();
 }
 
-/* ==================== 이적/FA/웨이버/연봉조정/코치/드래프트/기록실/설정 ==================== */
+/* ==================== 영입/이적/웨이버/연봉조정/코치/드래프트/기록실/설정 ==================== */
 
+// 드래프트 탭을 없애고 [영입/이적] 탭 하위로 합침 (패널 id는 draftPanel_* 그대로)
+const DRAFT_SUBS = ["ROOKIE", "SECOND_DRAFT", "CAMP_MIL", "TRYOUT"];
 function switchMarketSubTab(sub) {
   activeMarketSubTab = sub;
   showSubPanels("marketPanel_", ["FA", "SALARY", "WAIVER", "TRADE", "ARB_POST", "COACH"], sub);
+  showSubPanels("draftPanel_", DRAFT_SUBS, sub);
   markSubTab("market", sub);
-  renderMarketTab();
+  if (DRAFT_SUBS.includes(sub)) { activeDraftSubTab = sub; renderDraftTab(); }
+  else renderMarketTab();
 }
 
 function ensureCoachMarket() {
@@ -4704,6 +4708,7 @@ function renderCoachMarket(team) {
 }
 function renderMarketTab() {
   const userTeam = getUserTeam();
+  if (DRAFT_SUBS.includes(activeMarketSubTab)) { renderDraftTab(); return; }
   if (activeMarketSubTab === "FA") {
     renderFaMarket();
   } else if (activeMarketSubTab === "SALARY") {
@@ -4720,10 +4725,8 @@ function renderMarketTab() {
 }
 
 function switchDraftSubTab(sub) {
-  activeDraftSubTab = sub;
-  showSubPanels("draftPanel_", ["ROOKIE", "SECOND_DRAFT", "CAMP_MIL", "TRYOUT"], sub);
-  markSubTab("draft", sub);
-  renderDraftTab();
+  if (!document.getElementById("view-market").classList.contains("active")) showView("market");
+  switchMarketSubTab(sub);
 }
 
 // [자동 지명]: 내 차례까지 진행한 뒤 가장 좋은 유망주를 지명
@@ -7759,12 +7762,12 @@ function applyFaCompensation(f, toTeam) {
     item.stage = "PROTECT";
     item.protectedIds = compAiProtect(toTeam, n, p.id); // 추천안으로 미리 체크
     state.faComp.push(item);
-    notify(`${grade}등급 FA ${p.name} 영입! ${COMP_DAYS}일 안에 보호선수 ${n}인을 지정하세요.\n(이적/FA → FA 시장 맨 위, 미제출 시 추천안으로 자동 제출)`);
+    notify(`${grade}등급 FA ${p.name} 영입! ${COMP_DAYS}일 안에 보호선수 ${n}인을 지정하세요.\n(영입/이적 → FA 시장 맨 위, 미제출 시 추천안으로 자동 제출)`);
   } else if (from.isUser) {
     item.stage = "CHOOSE";
     item.protectedIds = compAiProtect(toTeam, n, p.id);
     state.faComp.push(item);
-    notify(`${toTeam.name}이(가) 우리 FA ${p.name}(${grade}등급)을 영입했습니다.\n${COMP_DAYS}일 안에 보상선수를 지명하거나 보상금만 받으세요. (이적/FA → FA 시장)`);
+    notify(`${toTeam.name}이(가) 우리 FA ${p.name}(${grade}등급)을 영입했습니다.\n${COMP_DAYS}일 안에 보상선수를 지명하거나 보상금만 받으세요. (영입/이적 → FA 시장)`);
   } else {
     item.protectedIds = compAiProtect(toTeam, n, p.id);
     resolveComp(item, compAiChoose(from, toTeam, item));
@@ -8055,7 +8058,7 @@ function startForeignResignTalks() {
   if (mine) {
     const team = getUserTeam();
     pushLeagueNews("계약", { 팀: team.name, 선수: `외국인 선수 ${mine}명 재계약 협상 시작 · 보류 마감 ${deadlineLabel}`, 금액: "", 출신지역: "", 출신고: "", 출신대: "" }, offseasonDateLabel(day));
-    notify(`외국인 선수 ${mine}명과 재계약 협상을 시작합니다.\n${deadlineLabel}까지 합의하지 못하면 팀을 떠나 자유계약선수가 됩니다.\n(이적/FA → FA 시장 · 외국인 재계약)`);
+    notify(`외국인 선수 ${mine}명과 재계약 협상을 시작합니다.\n${deadlineLabel}까지 합의하지 못하면 팀을 떠나 자유계약선수가 됩니다.\n(영입/이적 → FA 시장 · 외국인 재계약)`);
   }
 }
 
@@ -9245,7 +9248,7 @@ function closeDraftRoom() {
   saveNow();
   renderAll();
   if (!draftUnfinished() && userReserveOver()) { openReserveTrim(); return; }
-  if (draftUnfinished()) notify(`드래프트가 아직 끝나지 않았습니다. 드래프트를 마쳐야 다음 날로 넘어갈 수 있습니다.\n[드래프트] 탭이나 [플레이 볼!]로 다시 들어오세요.`);
+  if (draftUnfinished()) notify(`드래프트가 아직 끝나지 않았습니다. 드래프트를 마쳐야 다음 날로 넘어갈 수 있습니다.\n[영입/이적 → 신인 드래프트]나 [플레이 볼!]로 다시 들어오세요.`);
 }
 function draftPickLine(pk) {
   const t = getTeamById(pk.ownerId);
@@ -9587,8 +9590,10 @@ function renderSecondDraftPanel() {
   if (!box) return;
   const rules = `<div class="sub-info mb-8">격년 시행 · 신인 드래프트 다음 날 · 보호선수 ${SD_PROTECT}명 · 자동 제외: 입단 1~4년차(육성 포함)·군보류·외국인·당해 FA · 1~3라운드(하위 3개 구단은 5라운드까지) · 성적 역순 · 패스 후 다음 라운드 지명 가능 · 구단당 최대 ${SD_LOSS_MAX}명 유출 · 양도금 4억/3억/2억/1억 · 1R 지명 1군 50일, 2R 30일 등록 의무(2시즌 내, 미충족 시 원 소속 복귀·양도금 50% 반환)</div>`;
   if (!isOffseason() || !isSecondDraftYear()) {
-    const nextY = isSecondDraftYear() ? state.seasonYear - 1 + 2 : (state.seasonYear - 1) % 2 === 1 ? state.seasonYear + 1 : state.seasonYear;
-    box.innerHTML = rules + `<div class="sub-info">${isOffseason() ? "올해 오프시즌에는 2차 드래프트가 없습니다." : "2차 드래프트는 오프시즌(12월)에 열립니다."} 다음 시행: <b>${(state.seasonYear - 1) % 2 === 1 && !isOffseason() ? state.seasonYear : nextY}년 12월</b> (홀수 해)</div>`;
+    // 다음 시행 12월: 시즌 중(Y년)은 Y가 홀수면 Y, 아니면 Y+1 · 오프시즌(12월 = Y-1)은 다음 홀수 해
+    const decNow = isOffseason() ? state.seasonYear - 1 : state.seasonYear;
+    const nextY = isOffseason() ? decNow + 2 - (decNow % 2 === 1 ? 0 : 1) : (decNow % 2 === 1 ? decNow : decNow + 1);
+    box.innerHTML = rules + `<div class="sub-info">${isOffseason() ? "올해 오프시즌에는 2차 드래프트가 없습니다." : "2차 드래프트는 오프시즌(12월)에 열립니다."} 다음 시행: <b>${nextY}년 12월</b> (홀수 해 · 신인 드래프트 다음 날)</div>`;
     return;
   }
   const d = ensureSecondDraft();
@@ -10404,13 +10409,13 @@ function processSalaryDeadline() {
     team.rating = calcTeamRating(team);
     ensureTeamBoardAndBudget(team);
     pushLeagueNews("계약", { 팀: team.name, 선수: `미계약 보류선수 ${open.length}명 발생`, 금액: formatWon(holdPay), 출신지역: "", 출신고: "", 출신대: "" }, offseasonDateLabel(SALARY_DEADLINE_DAY));
-    notify(`📝 연봉 계약 마감(1월 31일)이 지났습니다.\n계약하지 못한 ${open.length}명은 미계약 보류선수가 되어 2군으로 내려갔습니다.\n\n이적/FA → 연봉 협상에서 계약하면 미계약 보류가 풀리고, 원래 1군이던 선수는 1군으로 돌아갑니다.`);
+    notify(`📝 연봉 계약 마감(1월 31일)이 지났습니다.\n계약하지 못한 ${open.length}명은 미계약 보류선수가 되어 2군으로 내려갔습니다.\n\n영입/이적 → 연봉 협상에서 계약하면 미계약 보류가 풀리고, 원래 1군이던 선수는 1군으로 돌아갑니다.`);
   }
 }
 // 마감 7일 전 알림 (아직 협상 중인 선수가 있으면)
 function remindSalaryDeadline() {
   const open = (state.salaryTalks || []).filter(x => x.status === "OPEN").length;
-  if (open) notify(`📝 연봉 계약 마감(1월 31일)까지 7일 남았습니다. 아직 계약하지 않은 선수 ${open}명.\n마감까지 계약하지 못하면 미계약 보류선수가 되어 2군으로 내려가고 1군에 올릴 수 없습니다. (이적/FA → 연봉 협상)`);
+  if (open) notify(`📝 연봉 계약 마감(1월 31일)까지 7일 남았습니다. 아직 계약하지 않은 선수 ${open}명.\n마감까지 계약하지 못하면 미계약 보류선수가 되어 2군으로 내려가고 1군에 올릴 수 없습니다. (영입/이적 → 연봉 협상)`);
 }
 
 /* ---------- 연봉조정 (KBO 규약 제75조 기준, 신청 마감 1월 10일) ----------
@@ -10456,7 +10461,7 @@ function processArbitrationFiling() {
     if (!arbEligible(p) || p.unhappy || filed >= 1) return; // 선수 측 신청은 오프시즌당 최대 1건
     if (Math.random() < (x.tough ? 0.2 : 0.01)) { arbStart(x, p, team, "PLAYER"); filed++; }
   });
-  if (filed) notify(`⚖️ 선수 ${filed}명이 연봉조정을 신청했습니다. 조정위원회는 1월 20일, 그 전에 합의하면 취하됩니다. (이적/FA → 연봉 협상)`);
+  if (filed) notify(`⚖️ 선수 ${filed}명이 연봉조정을 신청했습니다. 조정위원회는 1월 20일, 그 전에 합의하면 취하됩니다. (영입/이적 → 연봉 협상)`);
   // AI 구단: 리그 전체 시즌당 평균 0.3건 정도, 대부분 조정 전 합의
   state.teams.filter(t => !t.isUser).forEach(t => {
     if (Math.random() >= 0.03) return;
@@ -13114,19 +13119,19 @@ function renderHomeSummary(userTeam) {
   const openTalks = (state.salaryTalks || []).filter(x => x.status === "OPEN").length;
   const holdTalks = (state.salaryTalks || []).filter(x => x.status === "UNSIGNED").length;
   if (isOffseason()) alerts.unshift(`🗓️ 오프시즌 ${offseasonDateLabel(state.offseason.day)}${openTalks ? ` · 연봉 미계약 ${openTalks}명 (마감 1월 31일, D-${Math.max(0, SALARY_DEADLINE_DAY - state.offseason.day)})` : " · 연봉 계약 완료"}`);
-  if (sdUnfinished()) { const sdd = state.secondDraft; alerts.unshift(secondDraftOpenNow() ? `🔁 오늘은 2차 드래프트 날 — [플레이 볼!]로 드래프트장에 입장하세요` : `🔁 2차 드래프트 ${secondDraftDayLabel()} · 보호선수 35명 ${sdd && Array.isArray(sdd.userProtect) ? "제출 완료" : "미제출 (드래프트 → 2차 드래프트)"}`); }
-  if (isOffseason() && draftUnfinished()) alerts.unshift(draftOpenNow() ? `📋 오늘은 신인 드래프트 날 — [플레이 볼!] 또는 드래프트 탭에서 드래프트장에 입장하세요` : `📋 신인 드래프트 ${draftDayLabel()} (D-${draftDaysLeft()})`);
+  if (sdUnfinished()) { const sdd = state.secondDraft; alerts.unshift(secondDraftOpenNow() ? `🔁 오늘은 2차 드래프트 날 — [플레이 볼!]로 드래프트장에 입장하세요` : `🔁 2차 드래프트 ${secondDraftDayLabel()} · 보호선수 35명 ${sdd && Array.isArray(sdd.userProtect) ? "제출 완료" : "미제출 (영입/이적 → 2차 드래프트)"}`); }
+  if (isOffseason() && draftUnfinished()) alerts.unshift(draftOpenNow() ? `📋 오늘은 신인 드래프트 날 — [플레이 볼!] 또는 영입/이적 → 신인 드래프트에서 드래프트장에 입장하세요` : `📋 신인 드래프트 ${draftDayLabel()} (D-${draftDaysLeft()})`);
   if (holdTalks) alerts.push(`📝 미계약 보류선수 ${holdTalks}명 — 계약 전까지 1군 불가`);
   const negoing = (state.freeAgents || []).concat(state.freeAgentPool || []).filter(e => e && e.negStartDay != null).length;
   if (negoing) alerts.push(`🤝 협상 중인 FA/자유계약 선수 ${negoing}명`);
   const compN = (state.faComp || []).length;
-  if (compN) alerts.unshift(`🛡️ FA 보상 처리 ${compN}건 — 이적/FA → FA 시장에서 보호선수 지정/보상선수 지명`);
+  if (compN) alerts.unshift(`🛡️ FA 보상 처리 ${compN}건 — 영입/이적 → FA 시장에서 보호선수 지정/보상선수 지명`);
   const defTxt = deficitStatusHtml(userTeam);
   if (defTxt) alerts.unshift(defTxt);
   const offersN = (state.tradeOffers || []).filter(o => o.expiresDay >= calDay()).length;
   if (offersN) alerts.unshift(`📨 트레이드 제의 ${offersN}건 — 아래 메일함에서 수락·협상·거절`);
   const extReq = (state.extensionRequests || []).length;
-  if (extReq) alerts.unshift(`✍️ 재계약 요청 ${extReq}건 — 이적/FA → FA 시장에서 응답하세요`);
+  if (extReq) alerts.unshift(`✍️ 재계약 요청 ${extReq}건 — 영입/이적 → FA 시장에서 응답하세요`);
 
   box.innerHTML = `
     <div class="home-top">
@@ -13153,7 +13158,7 @@ function renderHomeSummary(userTeam) {
       <button class="btn-sm" onclick="showView('lineup');renderActiveTab('lineup')">라인업</button>
       <button class="btn-sm" onclick="showView('roster');renderActiveTab('roster')">로스터</button>
       <button class="btn-sm" onclick="showView('standings');renderActiveTab('standings')">순위표</button>
-      <button class="btn-sm" onclick="showView('market');renderActiveTab('market')">이적/FA</button>
+      <button class="btn-sm" onclick="showView('market');renderActiveTab('market')">영입/이적</button>
       ${isOffseason() || openTalks || holdTalks ? `<button class="btn-sm" onclick="showView('market');switchMarketSubTab('SALARY')">연봉 협상</button>` : ""}
     </div>
   `;
@@ -13218,7 +13223,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   markSubTab("lineup", activeLineupSubTab);
   markSubTab("batterSplit", activeBatterSplit);
   markSubTab("market", activeMarketSubTab);
-  markSubTab("draft", activeDraftSubTab);
+  markSubTab("market", activeMarketSubTab);
   markSubTab("records", activeRecordsSubTab);
   renderAll();
   showStartScreen();

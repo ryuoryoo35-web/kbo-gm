@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=5.33.0" />
+  <link rel="stylesheet" href="style.css?v=5.33.1" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -137,8 +137,7 @@
       <button class="tab" data-tab="roster" onclick="switchTab('roster', this)">선수단</button>
       <button class="tab" data-tab="lineup" onclick="switchTab('lineup', this)">라인업</button>
       <button class="tab" data-tab="front" onclick="switchTab('front', this)">프런트</button>
-      <button class="tab" data-tab="market" onclick="switchTab('market', this)">이적/FA</button>
-      <button class="tab" data-tab="draft" onclick="switchTab('draft', this)">드래프트</button>
+      <button class="tab" data-tab="market" onclick="switchTab('market', this)">영입/이적</button>
       <button class="tab" data-tab="records" onclick="switchTab('records', this)">기록실</button>
       <button class="tab" data-tab="logs" onclick="switchTab('logs', this)">뉴스</button>
       <button class="tab" data-tab="settings" onclick="switchTab('settings', this)">설정</button>
@@ -430,7 +429,7 @@
       </div>
     </section>
 
-    <!-- 5. 이적 / FA / 연봉조정 / 웨이버 / 코치 탭 -->
+    <!-- 5. 영입/이적: FA / 연봉 / 웨이버 / 트레이드 / 코치 / 드래프트 / 육성 / 캠프 -->
     <section id="view-market" class="view">
       <div class="card">
         <div class="filter-row" data-subtab-group="market">
@@ -440,6 +439,10 @@
           <button class="btn-sub" data-subtab="TRADE" onclick="switchMarketSubTab('TRADE')">트레이드</button>
           <button class="btn-sub" data-subtab="ARB_POST" onclick="switchMarketSubTab('ARB_POST')">연봉조정</button>
           <button class="btn-sub" data-subtab="COACH" onclick="switchMarketSubTab('COACH')">코치 고용</button>
+          <button class="btn-sub" data-subtab="ROOKIE" onclick="switchMarketSubTab('ROOKIE')">신인 드래프트</button>
+          <button class="btn-sub" data-subtab="SECOND_DRAFT" onclick="switchMarketSubTab('SECOND_DRAFT')">2차 드래프트</button>
+          <button class="btn-sub" data-subtab="TRYOUT" onclick="switchMarketSubTab('TRYOUT')">육성선수</button>
+          <button class="btn-sub" data-subtab="CAMP_MIL" onclick="switchMarketSubTab('CAMP_MIL')">스프링캠프 / 상무</button>
         </div>
       </div>
 
@@ -478,21 +481,9 @@
         <div class="section-title">코치 시장 (계약이 끝난 코치 · 영입하면 그 보직의 기존 코치는 시장으로)</div>
         <div id="coachMarketBox"></div>
       </div>
-    </section>
-
-    <!-- 6. 드래프트 & 오프시즌 캠프/상무 탭 -->
-    <section id="view-draft" class="view">
-      <div class="card">
-        <div class="filter-row" data-subtab-group="draft">
-          <button class="btn-sm" data-subtab="ROOKIE" onclick="switchDraftSubTab('ROOKIE')">신인 드래프트 (11R)</button>
-          <button class="btn-sub" data-subtab="SECOND_DRAFT" onclick="switchDraftSubTab('SECOND_DRAFT')">2차 드래프트 (3R)</button>
-          <button class="btn-sub" data-subtab="CAMP_MIL" onclick="switchDraftSubTab('CAMP_MIL')">스프링캠프 / 상무 지원</button>
-          <button class="btn-sub" data-subtab="TRYOUT" onclick="switchDraftSubTab('TRYOUT')">육성선수</button>
-        </div>
-      </div>
 
       <!-- 신인 드래프트 -->
-      <div id="draftPanel_ROOKIE" class="card">
+      <div id="draftPanel_ROOKIE" class="card" style="display:none;">
         <div class="filter-row row-between">
           <div class="section-title m-0">신인 드래프트 (스카우팅 오차 반영)</div>
           <div class="hstack">
@@ -1172,6 +1163,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=5.33.0" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=5.33.1" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>
