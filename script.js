@@ -181,7 +181,10 @@ let activeMarketSubTab = "FA";
 let activeDraftSubTab = "ROOKIE";
 let activeRecordsSubTab = "AWARDS";
 let rosterPage = 1;
-const ROSTER_PAGE_SIZE = 50;
+const ROSTER_PAGE_SIZE = 25;
+let rosterSort = "DEFAULT"; // DEFAULT · NUM_ASC · NUM_DESC
+function setRosterSort(v) { rosterSort = v; rosterPage = 1; renderRoster(); }
+function toggleRosterNumSort() { setRosterSort(rosterSort === "NUM_ASC" ? "NUM_DESC" : "NUM_ASC"); }
 let isSimulatingBatch = false;
 
 // 선수 데이터 구조 버전. 필드 구조를 바꿀 때만 숫자를 올리면 모든 선수가 한 번씩 다시 마이그레이션됩니다.
@@ -3889,6 +3892,13 @@ function renderRoster() {
       const hay = `${p.birthRegion || ""} ${p.highSchool || ""} ${p.college || ""}`.toLowerCase();
       return hay.includes(schoolQuery);
     });
+  if (rosterSort !== "DEFAULT") {
+    const dir = rosterSort === "NUM_DESC" ? -1 : 1;
+    const num = x => { const v = parseInt(x.p.number, 10); return Number.isNaN(v) ? 999 : v; };
+    filtered.sort((a, b) => dir * (num(a) - num(b)) || a.idx - b.idx);
+  }
+  setVal("rosterSortSelect", rosterSort);
+  { const th = byId("rosterNumTh"); if (th) th.textContent = `등번호${rosterSort === "NUM_ASC" ? " ▴" : rosterSort === "NUM_DESC" ? " ▾" : ""}`; }
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / ROSTER_PAGE_SIZE));
   rosterPage = Math.max(1, Math.min(totalPages, rosterPage));
@@ -6592,7 +6602,7 @@ function signFreeAgent(idx) {
   pushLeagueNews("영입", { 팀: team.name, 선수: `${fa.player.name}(${fa.player.pos})`, 금액: formatWon(fa.askWon), 출신지역: fa.player.birthRegion || "", 출신고: fa.player.highSchool || "", 출신대: fa.player.college || "없음" });
   saveNow();
   renderAll();
-  notify(`${fa.player.name} 영입 완료! 2군에 등록되었습니다. 로스터 탭에서 1군으로 올릴 수 있습니다.`);
+  notify(`${fa.player.name} 영입 완료! 2군에 등록되었습니다. 선수단 탭에서 1군으로 올릴 수 있습니다.`);
 }
 
 function toFreeAgent(p, prevSalary) {
