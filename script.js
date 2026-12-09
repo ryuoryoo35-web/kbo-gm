@@ -3867,7 +3867,7 @@ function sangmuEnlist(team, p, year) {
   addCareerEvent(p, "상무 입대", team, year);
 }
 // 상무 입대 가능 나이 (지원자 · 무소속 생성 선수 공통)
-const SANGMU_AGE_MIN = 20, SANGMU_AGE_MAX = 28;
+const SANGMU_AGE_MIN = 20, SANGMU_AGE_MAX = 27;
 function sangmuCandidates(team) {
   return team.roster.filter(p => !p.isForeign && p.military === "미필" && (p.age || 25) >= SANGMU_AGE_MIN && (p.age || 25) <= SANGMU_AGE_MAX && p.level !== "군보류");
 }
@@ -3885,10 +3885,10 @@ function sangmuIntake(year) {
     else delete p.sangmuApply;
     userResults.push(`${p.name} ${ok ? "합격" : "불합격"}`);
   });
-  // AI 구단: 28세가 된 미필은 우선, 그다음 2군 미필 중 1~2명
+  // AI 구단: 상한 나이가 된 미필은 우선, 그다음 2군 미필 중 1~2명
   state.teams.filter(t => !t.isUser).sort(() => Math.random() - 0.5).forEach(t => {
-    const c = sangmuCandidates(t).filter(p => p.level !== "1군" || (p.age || 25) >= 28)
-      .sort((a, b) => (b.age >= 27) - (a.age >= 27) || getPlayerOvrMetrics(a).current2080 - getPlayerOvrMetrics(b).current2080);
+    const c = sangmuCandidates(t).filter(p => p.level !== "1군" || (p.age || 25) >= SANGMU_AGE_MAX)
+      .sort((a, b) => (b.age >= SANGMU_AGE_MAX - 1) - (a.age >= SANGMU_AGE_MAX - 1) || getPlayerOvrMetrics(a).current2080 - getPlayerOvrMetrics(b).current2080);
     let n = 0;
     const want = rand(1, 3);
     for (const p of c) {
@@ -3970,7 +3970,7 @@ function sangmuPanelHtml() {
   const cands = sangmuCandidates(user).sort((a, b) => b.age - a.age);
   const sm = futuresExtraTeams().find(t => t.extra === "SANGMU");
   return `<div class="section-title mt-10">상무 지원</div>
-    <div class="sub-info mb-6">만 28세 이하 미필 선수가 지원할 수 있어요. 다음 시즌이 시작될 때 결과가 나오고, 합격하면 1월에 입대해 다음 해 6월에 전역해요(약 18개월). 복무 중에는 퓨처스리그 상무 팀에서 뛰며 성장 보너스를 받아요. 실력이 좋을수록 합격 확률이 높아요.</div>
+    <div class="sub-info mb-6">만 ${SANGMU_AGE_MAX}세 이하 미필 선수가 지원할 수 있어요. 다음 시즌이 시작될 때 결과가 나오고, 합격하면 1월에 입대해 다음 해 6월에 전역해요(약 18개월). 복무 중에는 퓨처스리그 상무 팀에서 뛰며 성장 보너스를 받아요. 실력이 좋을수록 합격 확률이 높아요.</div>
     <div class="sub-info mb-6">상무 퓨처스 ${sm ? `${sm.w}승 ${sm.l}패` : "-"} · 우리 구단 복무 ${serving.length}명${serving.length ? ` (${serving.map(p => `${esc(p.name)} ${p.militaryEndYear || ""}${p.militaryEndMonth ? `.${p.militaryEndMonth}` : ""} 전역`).join(", ")})` : ""}</div>
     ${cands.length ? cands.map(p => { const m = getPlayerOvrMetrics(p); return actRowHtml(`<div><b>${esc(p.name)}</b> <span class="sub-info">${esc(p.pos)} · ${p.age}세 · ${esc(p.level)}</span></div>
       <div class="trade-meta">현재 ${m.current2080} · 잠재 ${m.potential2080}</div>`,
