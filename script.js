@@ -914,6 +914,8 @@ function recallWaitDays(p) {
   const d = Math.round((new Date(p.recallDate + "T00:00:00") - new Date(today + "T00:00:00")) / 86400000);
   return Math.max(1, d);
 }
+const recallNameCls = p => recallWaitDays(p) ? " recall-wait" : "";
+const recallNameTitle = p => recallWaitDays(p) ? ` title="1군 재등록까지 ${recallWaitDays(p)}일"` : "";
 function recallWaitBtn(p) {
   const d = recallWaitDays(p);
   return `<button class="btn-xs" disabled title="1군 말소 후 10일이 지나야 재등록 가능 (${esc(p.recallDate)}부터)">재등록 D-${d}</button>`;
@@ -5036,7 +5038,7 @@ function renderRoster() {
       <tr>
         <td>#${p.number}</td>
         <td>
-          <span class="clickable-name" onclick="openPlayerDetailPage(${team.id}, ${idx}, 'roster')">${esc(p.name)}</span>${franchiseMarkHtml(p, team)}
+          <span class="clickable-name${recallNameCls(p)}"${recallNameTitle(p)} onclick="openPlayerDetailPage(${team.id}, ${idx}, 'roster')">${esc(p.name)}</span>${franchiseMarkHtml(p, team)}
           <div class="sub-info">${p.age}세 · ${handText(p)}</div>
         </td>
         <td><span class="${p.level === "1군" ? "tag-1st" : p.level === "IL" ? "tag-il" : "tag-2nd"}" ${p.injury ? `title="${esc(injuryStatusText(p.injury, p))}"` : ""}>${ilLabel(p)}</span>${p.isDevelopmental ? ` <span class="tag-dev">육성</span>` : ""}${p.injury ? `<div class="sub-info ${isHurt(p) && p.level !== "IL" ? "res-loss" : ""}">${isHurt(p) && p.level !== "IL" ? "🩹 출전 불가 · " : ""}${esc(injuryName(p.injury))}</div>` : ""}</td>
@@ -5210,7 +5212,7 @@ function lineupSquadBtn(team, p) {
 function renderBatterLineupTables(firstTeam, batters, slots, batterItems, posItems) {
   const lg = leagueConsts();
   const slotOf = new Map(slots.map((sl, i) => [sl.playerId, { i, pos: sl.pos }]));
-  const nameLink = p => `<span class="clickable-name" onclick="openPlayerDetailPage(${firstTeam.id}, ${firstTeam.roster.indexOf(p)}, 'lineup')">${esc(p.name)}</span>${franchiseMarkHtml(p, firstTeam)}`;
+  const nameLink = p => `<span class="clickable-name${recallNameCls(p)}"${recallNameTitle(p)} onclick="openPlayerDetailPage(${firstTeam.id}, ${firstTeam.roster.indexOf(p)}, 'lineup')">${esc(p.name)}</span>${franchiseMarkHtml(p, firstTeam)}`;
   const avg = s => s.ab ? rate3(s.h / s.ab) : "-";
   const obp = s => { const pa = s.ab + (s.bb || 0); return pa ? rate3((s.h + (s.bb || 0)) / pa) : "-"; };
   const sorted = [...batters].sort((a, b) => {
@@ -5259,7 +5261,7 @@ function renderPitchingStaff(firstTeam, target, pitchers, rotSize) {
   const rotIdx = id => target.rotation.indexOf(id);
   const sorted = [...pitchers].sort((a, b) => order[roleOf(a)] - order[roleOf(b)] || (roleOf(a) === "SP" ? rotIdx(a.id) - rotIdx(b.id) : (lvStats(b).ipOuts || 0) - (lvStats(a).ipOuts || 0)));
   const lg = leagueConsts();
-  const nameLink = p => `<span class="clickable-name" onclick="openPlayerDetailPage(${firstTeam.id}, ${firstTeam.roster.indexOf(p)}, 'lineup')">${esc(p.name)}</span>${franchiseMarkHtml(p, firstTeam)}`;
+  const nameLink = p => `<span class="clickable-name${recallNameCls(p)}"${recallNameTitle(p)} onclick="openPlayerDetailPage(${firstTeam.id}, ${firstTeam.roster.indexOf(p)}, 'lineup')">${esc(p.name)}</span>${franchiseMarkHtml(p, firstTeam)}`;
   const head = ["보직", "#", "이름", "투", "경기", "선발", "승", "패", "세", "홀", "이닝", "피안타", "피홈런", "자책", "볼넷", "삼진", "ERA", "WHIP", "HR/9", "BB/9", "K/9", "FIP", "WAR", "등록"];
   const rows = sorted.map(p => {
     const s = { ...createEmptyStats(), ...(lvStats(p) || {}) };
@@ -6596,6 +6598,7 @@ function renderPlayerProfileHtml(p, team) {
     <div class="pd-hero">
       <div class="pd-hero-name"><span class="pd-num">#${p.number}</span> ${esc(p.name)}${team && team.id !== -1 ? franchiseMarkHtml(p, team) : ""}${p.nickname ? ` <span class="pd-nick">"${esc(p.nickname)}"</span>` : ""}</div>
       <div class="pd-hero-sub">${posKorean(p)} | ${esc(team.name)} | ${handText(p)} | ${p.age}세 | ${p.heightCm || "-"}cm · ${p.weightKg || "-"}kg | 연봉 ${salaryText(p)}</div>
+      ${recallWaitDays(p) ? `<div class="pd-recall">⏳ 1군 재등록까지 ${recallWaitDays(p)}일 <span class="sub-info">(${esc(p.recallDate)}부터 등록 가능)</span></div>` : ""}
       ${team.id !== -1 ? `<div class="mt-6">${team.isUser ? `<button class="btn-xs btn-danger-xs" onclick="releaseUserPlayer('${p.id}', true)">✂️ 방출</button> ` : ""}${team.isUser && p.isDevelopmental ? `<button class="btn-xs" onclick="convertDevelopmental(${team.id}, '${p.id}')">정식 선수 전환</button> ` : ""}<button class="btn-xs" onclick="toggleCompare('${p.id}')">${compareIds.includes(p.id) ? "✓ 비교 목록에 있음" : "+ 선수 비교에 추가"}</button>${compareIds.length ? ` <button class="btn-xs" onclick="openCompare()">비교 보기 (${compareIds.length})</button>` : ""}</div>` : ""}
     </div>
     <div class="pd-tabs">${[["PROFILE", "프로필"], ["RATINGS", "능력치"], ["STATS", "기록"], ["CONTRACT", "계약"], ["EDITOR", "에디터"]].filter(([k]) => !(team.id === -1 && k === "EDITOR")).map(([k, l]) => `<button class="${pdTab === k ? "is-on" : ""}" onclick="setPdTab('${k}')">${l}</button>`).join("")}</div>`;
