@@ -1613,3 +1613,6 @@ td.role-cell { word-break: keep-all; min-width: 4.5em; }
 .pd-hero .pd-hero-name, .pd-hero .pd-hero-sub, .pd-hero .pd-nick, .pd-hero .pd-hero-name .pd-num { color: var(--pd-fg, #fff); }
 .pd-hero .pd-hero-sub, .pd-hero .pd-nick, .pd-hero .pd-hero-name .pd-num { opacity: 0.85; }
 .pd-hero .sub-info { color: inherit; opacity: 0.8; }
+.neg-manual { display: flex; align-items: center; gap: 6px; justify-content: center; margin: 4px 0 6px; }
+.neg-manual input { width: 140px; text-align: right; font-weight: 700; }
+.neg-manual span { color: var(--text-sub); font-size: 0.85rem; }

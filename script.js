@@ -8836,6 +8836,21 @@ function negSetOffer(deltaMan) {
   renderNegotiation();
 }
 
+// 금액 직접 입력: 국내 선수는 만원, 외국인은 만 달러 단위
+function negManualInputHtml(kind, won, usd) {
+  const v = usd ? Math.round(won / (10000 * USD_KRW) * 10) / 10 : Math.round(won / 10000);
+  return `<div class="neg-manual"><input type="number" inputmode="decimal" min="0" step="${usd ? "0.1" : "100"}" value="${v}" aria-label="${kind === "BONUS" ? "계약금" : "연봉"} 직접 입력" onchange="negSetExact('${kind}', this.value)" onkeydown="if(event.key==='Enter'){this.blur();}" /><span>${usd ? "만 달러" : "만원"}</span></div>`;
+}
+function negSetExact(kind, raw) {
+  if (!negCtx) return;
+  const v = parseFloat(String(raw).replace(/,/g, ""));
+  if (!Number.isFinite(v) || v < 0) { renderNegotiation(); return; }
+  const usd = isForeignPlayer(negCtx.entry.player);
+  const won = Math.round(v * 10000 * (usd ? USD_KRW : 1));
+  if (kind === "BONUS") negCtx.bonusWon = Math.max(0, Math.round(won / 1000000) * 1000000);
+  else negCtx.offerWon = Math.max(MIN_SALARY_WON, roundSalaryFor(negCtx.entry.player, won));
+  renderNegotiation();
+}
 // 계약금 ±1000만 (단위: 만원)
 function negSetBonus(deltaMan) {
   if (!negCtx) return;
@@ -8945,6 +8960,7 @@ function renderNegotiation() {
       <div class="neg-years">${yearBtns}</div>
       <div class="neg-label mt-8">계약금</div>
       <div class="neg-amount sm">${negMoney(negCtx.bonusWon)}</div>
+      ${negManualInputHtml("BONUS", negCtx.bonusWon, usd)}
       <div class="neg-steps">
         ${usd ? `<button class="btn-sub" onclick="negSetBonus(-${USD_KRW})">-1만$</button>
         <button class="btn-sub" onclick="negSetBonus(-${USD_KRW * 5})">-5만$</button>` : `<button class="btn-sub" onclick="negSetBonus(-500)">-500만</button>
@@ -8957,6 +8973,7 @@ function renderNegotiation() {
       </div>
       <div class="neg-label mt-8">연봉 (1년)</div>
       <div class="neg-amount">${negMoney(negCtx.offerWon)}</div>
+      ${negManualInputHtml("SALARY", negCtx.offerWon, usd)}
       <div class="neg-steps">
         ${(usd ? [[-1, "-1만$"], [-5, "-5만$"], [-10, "-10만$"]].map(([d, l]) => [d * USD_KRW, l]) : [[-100, "-100만"], [-1000, "-1000만"], [-10000, "-1억"]]).map(([d, l]) => `<button class="btn-sub" onclick="negSetOffer(${d})">${l}</button>`).join("")}
       </div>
