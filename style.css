@@ -1459,3 +1459,5 @@ td.role-cell .role-sub { font-size: 0.85em; opacity: 0.75; white-space: nowrap; 
 .lu-savebar.is-dirty { border-color: #e0a84a; background: rgba(224,168,74,.12); opacity: 1; }
 .lu-savebar .hstack { gap: 6px; }
 .lu-savebar button[disabled] { opacity: .45; }
+.color-dot { display:inline-block; width:12px; height:12px; border-radius:3px; margin:0 4px 0 6px; vertical-align:middle; border:1px solid rgba(255,255,255,.3); }
+.color-dot { display:inline-block; width:12px; height:12px; border-radius:3px; margin:0 4px 0 6px; vertical-align:middle; border:1px solid rgba(255,255,255,.3); }

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=5.27.2" />
+  <link rel="stylesheet" href="style.css?v=5.28.0" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -176,6 +176,7 @@
           <button class="btn-sub" data-subtab="SAL" onclick="switchFrontSubTab('SAL')">연봉 현황</button>
           <button class="btn-sub" data-subtab="STAFF" onclick="switchFrontSubTab('STAFF')">인사</button>
           <button class="btn-sub" data-subtab="MIL" onclick="switchFrontSubTab('MIL')">병역</button>
+          <button class="btn-sub" data-subtab="TEAMINFO" onclick="switchFrontSubTab('TEAMINFO')">구단 정보</button>
         </div>
       </div>
       <div id="frontPanel_FIN">
@@ -199,6 +200,10 @@
       </div>
       <div id="frontPanel_STAFF" class="card" style="display:none;">
         <div id="frontStaffBox"></div>
+      </div>
+      <div id="frontPanel_TEAMINFO" class="card" style="display:none;">
+        <div class="filter-row mb-8"><select id="frontTeamInfoSelect" aria-label="구단 선택" onchange="renderFront()"></select></div>
+        <div id="frontTeamInfoBox"></div>
       </div>
       <div id="frontPanel_MIL" style="display:none;">
         <!-- 병역 현황 (미필 / 입대 예정 / 상무·현역 복무 및 복귀 예정일) -->
@@ -655,8 +660,9 @@
           <span class="badge-mode" id="teamDetailModeBadge">기본 에디터</span>
         </div>
         <div id="teamDetailSummary" class="detail-summary"></div>
+        <div id="teamInfoViewBox" class="mt-10"></div>
 
-        <div class="edit-box mt-10">
+        <div id="teamBasicEditorBox" class="edit-box mt-10">
           <div class="edit-box-title">기본 정보 에디터</div>
           <div class="grid-2">
             <div class="field">
@@ -765,7 +771,7 @@
         </div>
 
         <div class="edit-box mt-12">
-          <div class="edit-box-title">1군 & 2군 코칭스태프 (클릭 시 코치 에디터)</div>
+          <div class="edit-box-title">1군 & 2군 코칭스태프 (클릭 시 코치 정보)</div>
           <div id="teamStaffListBox"></div>
         </div>
       </div>
@@ -1162,6 +1168,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=5.27.2" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=5.28.0" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>

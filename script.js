@@ -3531,7 +3531,7 @@ function renderOffice() {
 let activeFrontSubTab = "FIN";
 function switchFrontSubTab(sub) {
   activeFrontSubTab = sub;
-  showSubPanels("frontPanel_", ["FIN", "SAL", "STAFF", "MIL"], sub);
+  showSubPanels("frontPanel_", ["FIN", "SAL", "STAFF", "MIL", "TEAMINFO"], sub);
   markSubTab("front", sub);
   renderFront();
 }
@@ -3554,7 +3554,7 @@ function renderFront() {
   const team = getUserTeam();
   try { trackFrontChanges(); } catch (_) {}
   renderOffice();
-  showSubPanels("frontPanel_", ["FIN", "SAL", "STAFF", "MIL"], activeFrontSubTab);
+  showSubPanels("frontPanel_", ["FIN", "SAL", "STAFF", "MIL", "TEAMINFO"], activeFrontSubTab);
   markSubTab("front", activeFrontSubTab);
   const st = getSecondTeamForFirstTeam(team);
   const staffAll = [...(team.staffList || []), ...((st && st.staffList) || [])];
@@ -3579,7 +3579,7 @@ function renderFront() {
       finRow("시즌 목표", esc(ownerGoalLabel(team))),
       finRow("소비 성향", esc((OWNER_SPEND[o.spend] || {}).label || "-")),
       finRow("신뢰도", `${o.trust ?? 60} / 100 ${(o.trust ?? 60) >= 70 ? "😄" : (o.trust ?? 60) >= 40 ? "🙂" : "😠"}`, (o.trust ?? 60) >= 40 ? "money-pos" : "res-loss")
-    ]) + `<button class="btn-sub btn-block mt-6" onclick="openTeamDetailPage(${team.id}, 'front')">✏️ 구단주 정보 수정</button>`);
+    ]) + `<button class="btn-sub btn-block mt-6" onclick="openTeamDetailPage(${team.id}, 'front', true)">✏️ 구단주 정보 수정</button>`);
     const sup = calcOwnerSupportWon(team);
     const items = [
       ["기본 예산", team.baseBudgetWon || 0, ""],
@@ -3633,6 +3633,13 @@ function renderFront() {
       <tr><td class="role-cell">${roleCellHtml(s)}</td><td><span class="clickable-name" onclick="detailCtx.staffReturn='front';openStaffDetailPage(${team.id}, ${i}, ${is2nd})">${esc(s.name)}</span></td><td>${s.number != null && s.number !== "" ? `#${s.number}` : "-"}</td><td>${ageOf(s)}</td><td>${esc(s.nationality || "대한민국")}</td><td>${toScale20To80(s.skill)}</td><td>${formatWon(s.salaryWon)}</td><td>${s.contractYears ? state.seasonYear + s.contractYears - 1 : "-"}</td>${team.isUser ? `<td><button class="btn-xs btn-fire" onclick="fireStaffFromFront(${team.id}, ${i}, ${is2nd})">해고</button></td>` : ""}</tr>`).join("")}</tbody></table></div>`;
     setHtml("frontStaffBox", tbl(`${esc(team.name)} (1군)`, team.staffList || [], false) + `<div class="mt-10"></div>` + tbl(`${esc((st && st.name) || "2군")}`, (st && st.staffList) || [], true)
       + frontEventsHistoryHtml("STAFF", "📒 연도별 인사 기록", "인사 기록이 없습니다. (코치 영입·해고·교체·재계약·계약 만료가 자동으로 쌓입니다)"));
+  } else if (activeFrontSubTab === "TEAMINFO") {
+    const sel = byId("frontTeamInfoSelect");
+    const cur = sel && sel.value !== "" ? Number(sel.value) : team.id;
+    if (sel) sel.innerHTML = optionsHtml(state.teams.map(t => [String(t.id), `${t.name}${t.isUser ? " ★" : ""}`]), String(cur));
+    const t = getTeamById(cur) || team;
+    setHtml("frontTeamInfoBox", teamInfoHtml(t) + `<button class="btn-main btn-block mt-10" onclick="openTeamDetailPage(${t.id}, 'front', true)">✏️ 구단 정보 수정 (${esc(t.name)})</button>
+      <div class="sub-info mt-6">구단명·연고지·구장·파크팩터·색상·영구결번·2군·구단주 정보를 수정할 수 있어요. 순위표에서 구단을 누르면 정보만 볼 수 있어요.</div>`);
   } else if (activeFrontSubTab === "MIL") {
     setHtml("frontMilHistoryBox", frontEventsHistoryHtml("MIL", "📒 연도별 병역 기록", "병역 기록이 없습니다. (입대·전역과 시즌 종료 시점 복무 현황이 쌓입니다)"));
   }
@@ -4934,9 +4941,11 @@ function onLineupTeamChange() {
   renderLineup();
 }
 
-function openTeamDetailPage(teamId, returnTab = "standings") {
+// 구단 페이지: 기본은 정보 보기 전용. 수정은 [프런트 → 구단 정보]에서 edit=true로 열 때만
+function openTeamDetailPage(teamId, returnTab = "standings", edit = false) {
   detailCtx.teamId = Number(teamId);
   detailCtx.returnTab = returnTab;
+  detailCtx.teamEdit = !!edit;
   showView("team-detail");
   renderTeamDetailPage();
 }
@@ -4948,10 +4957,47 @@ const TEAM_ADV_FIELDS = [
   ["tAdvScoutRating", "scoutRating", 20, 99]
 ];
 
+function teamInfoHtml(team) {
+  ensureTeamRosterRulesState(team);
+  const o = ensureOwnerProfile(team); ensureOwnerGoal(team);
+  const st2 = getSecondTeamForFirstTeam(team);
+  const sw = c => `<span class="color-dot" style="background:${esc(c)}"></span>${esc(String(c || "").toUpperCase())}`;
+  const rank = 1 + state.teams.filter(t => winPct(t.w, t.l) > winPct(team.w, team.l)).length;
+  return `<div class="pd-panels">
+    ${pdPanel("구단", pdKv([
+      ["구단명", `${esc(team.name)} <span class="sub-info">(${esc(team.shortName || teamShort(team))})</span>`],
+      ["연고지 / 홈구장", esc(team.city || "-")],
+      ["연고 지역", esc(team.homeRegion || "-")],
+      ["구장 수용인원", `${(team.stadiumCap || 0).toLocaleString()}명`],
+      ["파크팩터", parkFactorText(team)],
+      ["2군", st2 ? `${esc(st2.name)}${st2.city ? ` · ${esc(st2.city)}` : ""}` : "-"],
+      ["대표 색상", (team.colors || []).map(sw).join(" ")],
+      ["영구결번", (team.retiredNumbers || []).length ? team.retiredNumbers.map(n => `#${n}`).join(", ") : "없음"]
+    ]))}
+    ${pdPanel("시즌 · 재정", pdKv([
+      ["성적", `${wlText(team)} (${formatPct(team.w, team.l)}) · ${rank}위`],
+      ["운영 예산", formatWon(team.budgetWon)],
+      ["선수 연봉 총액", formatWon(getTeamPayrollWon(team))],
+      ["팬 관심도", `${team.fanInterest ?? 50}`],
+      ["이사회 기대치", `${team.boardExpectation ?? "-"}%`]
+    ]))}
+    ${pdPanel("구단주", pdKv([
+      ["이름", esc(o.name || "-")],
+      ["나이", o.birthYear ? `${state.seasonYear - o.birthYear}세 (${o.birthYear}년생)` : "-"],
+      ["출신", esc(o.birthRegion || "-")],
+      ["시즌 목표", esc(ownerGoalLabel(team))],
+      ["소비 성향", esc((OWNER_SPEND[o.spend] || {}).label || "-")],
+      ["신뢰도", `${o.trust ?? 60} / 100`]
+    ]))}
+  </div>`;
+}
 function renderTeamDetailPage() {
   const team = getTeamById(detailCtx.teamId);
   ensureTeamRosterRulesState(team);
-  setText("teamDetailModeBadge", state.advancedEditorEnabled ? "기본 + 심화 에디터" : "기본 에디터");
+  const edit = !!detailCtx.teamEdit;
+  setText("teamDetailModeBadge", !edit ? "구단 정보" : state.advancedEditorEnabled ? "기본 + 심화 에디터" : "기본 에디터");
+  setHtml("teamInfoViewBox", edit ? "" : teamInfoHtml(team));
+  { const bb = byId("teamBasicEditorBox"); if (bb) bb.style.display = edit ? "block" : "none"; }
   setHtml("teamDetailSummary", `
     <div><strong>${esc(team.name)}</strong> · 연고지: <strong>${esc(team.homeRegion)}</strong> (${esc(team.city)}) · 수용 ${team.stadiumCap.toLocaleString()}명 · ${parkFactorText(team)}</div>
     <div class="sub-info">선수 총연봉: ${formatWon(getTeamPayrollWon(team))} · 예산: ${formatWon(team.budgetWon)} · 팬 관심도: ${team.fanInterest ?? 50}</div>
@@ -4972,7 +5018,7 @@ function renderTeamDetailPage() {
   renderRetiredChips(team);
 
   const advBox = byId("teamAdvancedEditorBox");
-  if (advBox) advBox.style.display = state.advancedEditorEnabled ? "block" : "none";
+  if (advBox) advBox.style.display = detailCtx.teamEdit && state.advancedEditorEnabled ? "block" : "none";
   if (state.advancedEditorEnabled) {
     setVal("tAdvBudgetEok", Math.round((team.baseBudgetWon || 13500000000) / 100000000));
     TEAM_ADV_FIELDS.forEach(([id, key]) => setVal(id, team[key]));
