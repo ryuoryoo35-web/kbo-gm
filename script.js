@@ -7316,7 +7316,7 @@ function foreignReleaseChoose(replace) {
     return `<div class="fr-card fr-${c.tier.toLowerCase()}">
       <div class="fr-card-head"><span class="fr-tier">${c.label}</span><b>${esc(cp.name)}</b> <span class="sub-info">${cp.pos} · ${cp.age}세 · ${esc(cp.nationality)}</span></div>
       <div>종합 <b>${m.current2080}</b> (${m.currentStars}★) <span class="sub-info">· ${keys}</span></div>
-      <div>희망 연봉 <b>${formatWon(c.askWon)}</b> ${over ? `<span class="res-loss">· 예산 ${formatWon(c.askWon - pend.roomAfter)} 초과</span>` : `<span class="sub-info">· 남는 예산 ${formatWon(pend.roomAfter - c.askWon)}</span>`}</div>
+      <div>희망 연봉 <b>${salaryText(cp, c.askWon)}</b> <span class="sub-info">(≈ ${formatWon(c.askWon)})</span> ${over ? `<span class="res-loss">· 예산 ${formatWon(c.askWon - pend.roomAfter)} 초과</span>` : `<span class="sub-info">· 남는 예산 ${formatWon(pend.roomAfter - c.askWon)}</span>`}</div>
       <button class="btn-main btn-block mt-6" onclick="foreignReleaseSign(${i})">${esc(cp.name)} 영입</button>
     </div>`;
   }).join("");
@@ -7742,7 +7742,7 @@ function renderFreeAgentMarket() {
     });
   const faSearchKey = (f) => [f.player.name, f.player.pos, posKorean(f.player), f.player.nationality || "", typeof f.fromTeamId === "number" ? getTeamById(f.fromTeamId).name : ""].join(" ").toLowerCase();
   const pCtx = pool.length ? scoutCtx(team) : null;
-  const poolHtml = pool.map(({ f, i }) => `<div data-fa-search="${esc(faSearchKey(f))}">` + freeAgentRowHtml(f.player, `희망 연봉 <b>${formatWon(f.askWon)}</b> · ${typeof f.fromTeamId === "number" ? `${esc(getTeamById(f.fromTeamId).name)}에서 방출 · ` : ""}${esc(f.since || "")}부터${pCtx ? scoutTagHtml(team, f.player, pCtx) : ""}`, `<div class="fa-act-col"><button class="btn-main" onclick="openNegotiation('POOL', ${i})">협상</button>${isForeignPlayer(f.player) ? "" : `<button class="btn-sub" onclick="openPoolDevSign(${i})">육성 계약</button>`}</div>`, `openFaPlayerPage('POOL', ${i})`) + `</div>`).join("")
+  const poolHtml = pool.map(({ f, i }) => `<div data-fa-search="${esc(faSearchKey(f))}">` + freeAgentRowHtml(f.player, `희망 연봉 <b>${salaryText(f.player, f.askWon)}</b> · ${typeof f.fromTeamId === "number" ? `${esc(getTeamById(f.fromTeamId).name)}에서 방출 · ` : ""}${esc(f.since || "")}부터${pCtx ? scoutTagHtml(team, f.player, pCtx) : ""}`, `<div class="fa-act-col"><button class="btn-main" onclick="openNegotiation('POOL', ${i})">협상</button>${isForeignPlayer(f.player) ? "" : `<button class="btn-sub" onclick="openPoolDevSign(${i})">육성 계약</button>`}</div>`, `openFaPlayerPage('POOL', ${i})`) + `</div>`).join("")
     || `<div class="sub-info">조건에 맞는 자유계약선수가 없습니다.</div>`;
   const fBtn = (k, label) => `<button class="${freeAgentFilter === k ? "btn-sm" : "btn-sub"}" onclick="setFreeAgentFilter('${k}')">${label}</button>`;
 
