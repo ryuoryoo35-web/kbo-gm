@@ -9086,9 +9086,22 @@ function draftAssign(pk, r) {
   return p;
 }
 
+// AI 구단: 보류선수 정원이 차 있으면 가장 쓸모없는 선수 1명을 방출해 자리를 만든 뒤 지명 (11라운드 전부 지명하는 경향)
+function aiMakeRoomForDraft(team) {
+  const reserve = team.roster.filter(x => x.level !== "군보류");
+  if (reserve.length < RESERVE_LIST_LIMIT) return true;
+  const thisYear = state.seasonYear;
+  const cands = reserve.filter(p => !p.isForeign && p.level !== "1군" && !p.injury && !(p.contract && p.contract.years > 1) && !(p.contract && p.contract.isFA) && p.startYear !== thisYear);
+  if (!cands.length) return false;
+  const worth = p => { const m = getPlayerOvrMetrics(p); return m.current2080 * 0.6 + m.potential2080 * 0.4 - Math.max(0, (p.age || 25) - 28) * 1.5; };
+  cands.sort((a, b) => worth(a) - worth(b));
+  releasePlayerToWaivers(team, cands[0]);
+  return true;
+}
 function aiDraftPick(pk) {
   const avail = (state.rookiePool || []).filter(r => r.draftedByTeamId === null);
   const team = getTeamById(pk.ownerId);
+  if (!team.isUser) aiMakeRoomForDraft(team);
   const youth = team.owner && team.owner.goal === "REBUILD" ? 0.8 : 0.65;
   avail.sort((a, b) => (b.rawPot * youth + b.rawCur * (1 - youth) + rand(-3, 3)) - (a.rawPot * youth + a.rawCur * (1 - youth) + rand(-3, 3)));
   draftAssign(pk, avail[0]);
