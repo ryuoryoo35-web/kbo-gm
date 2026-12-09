@@ -1517,3 +1517,14 @@ td.role-cell .role-sub { font-size: 0.85em; opacity: 0.75; white-space: nowrap; 
 
 .tab-order-btn { flex-shrink: 0; align-self: center; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border-color); background: transparent; color: var(--text-sub); font-size: 0.9rem; }
 .fa-act-col { display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
+/* 스카우터 */
+.scout-card { border: 1px solid var(--border, #ddd); border-radius: 10px; padding: 10px; }
+.scout-head b { font-size: 1.05em; }
+.scout-style { display: inline-block; padding: 1px 8px; border-radius: 10px; background: rgba(80, 130, 220, .15); font-size: .85em; font-weight: 600; white-space: nowrap; }
+.scout-tbl th, .scout-tbl td { text-align: center; }
+.scout-rec { border: 1px dashed rgba(80, 130, 220, .6); border-radius: 8px; padding: 8px; margin: 6px 0 8px; background: rgba(80, 130, 220, .06); }
+.scout-rec-head { font-weight: 600; margin-bottom: 4px; }
+.scout-rec-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 3px 0; }
+.scout-cands { display: flex; flex-direction: column; gap: 6px; }
+.scout-cand { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border: 1px solid var(--border, #ddd); border-radius: 8px; }
+.scout-cand-main { min-width: 0; }

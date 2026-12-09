@@ -41,7 +41,7 @@ const PITCHER_SPECIFIC_ROLES = ["선발", "롱릴리프", "셋업", "마무리",
 const SECOND_REQUIRED_COACH_ROLES = ["감독", "투수코치", "타격코치"];
 const ALL_STAFF_ROLES = [
   "감독", "수석코치", "야수 총괄 코치", "투수코치", "타격코치", "1루 주루코치", "3루 주루코치",
-  "작전코치", "수비코치", "외야 수비코치", "배터리코치", "재활코치", "멘탈코치", "전력분석코치", "트레이너", "스카우터",
+  "작전코치", "수비코치", "외야 수비코치", "배터리코치", "재활코치", "멘탈코치", "전력분석코치", "트레이너",
   "불펜코치", "투수 보조 코치", "타격 보조 코치"
 ];
 // 표시 순서: 보직 목록 순 (단장 맨 앞, 인스트럭터 맨 뒤)
@@ -1688,6 +1688,110 @@ function chooseCareerRole(s) {
   if (staffOccupation(s.role) === "코치" && Math.random() < 0.6) return s.role;
   return r.pitch >= r.hit && r.pitch >= r.field ? (Math.random() < 0.55 ? "투수코치" : Math.random() < 0.4 ? "배터리코치" : Math.random() < 0.5 ? "불펜코치" : "투수 보조 코치") : r.hit >= r.field ? (Math.random() < 0.55 ? "타격코치" : Math.random() < 0.5 ? "작전코치" : "타격 보조 코치") : (Math.random() < 0.5 ? "수비코치" : Math.random() < 0.5 ? "1루 주루코치" : "3루 주루코치");
 }
+// ===== 스카우터: 구단당 1명 · 등번호 없음 · 코치 명단에서 제외 (team.scouter) =====
+const SCOUT_BUDGET_MIN = 50000000, SCOUT_BUDGET_MAX = 500000000, SCOUT_BUDGET_STEP = 50000000;
+const SCOUT_AREAS = [["scoutAma", "아마추어"], ["scoutPro", "프로"], ["scoutIntl", "해외"]];
+const SCOUT_STYLES = {
+  "아마추어 발굴형": { b: { scoutAma: 8, scoutPro: -3, scoutIntl: -3 }, desc: "신인 드래프트·육성 테스트 선수를 정확히 봐요" },
+  "프로 분석형": { b: { scoutPro: 8, scoutAma: -3, scoutIntl: -3 }, desc: "트레이드 판단이 정확해요" },
+  "해외 네트워크형": { b: { scoutIntl: 8, scoutAma: -3, scoutPro: -3 }, desc: "외국인 대체 선수 후보 수준이 올라가요" },
+  "균형형": { b: { scoutAma: 3, scoutPro: 3, scoutIntl: 3 }, desc: "모든 분야를 고르게 봐요" },
+  "발로 뛰는 형": { b: {}, budgetMul: 1.6, desc: "스카우트 비용 효과가 1.6배예요" }
+};
+function scoutAvg(s) { const r = ensureCoachRatings(s); return (r.scoutAma + r.scoutPro + r.scoutIntl) / 3; }
+function pickScoutStyle(s) {
+  const r = ensureCoachRatings(s);
+  if (Math.random() < 0.3) return Math.random() < 0.5 ? "균형형" : "발로 뛰는 형";
+  const top = SCOUT_AREAS.map(([k]) => k).sort((a, b) => r[b] - r[a])[0];
+  return top === "scoutAma" ? "아마추어 발굴형" : top === "scoutPro" ? "프로 분석형" : "해외 네트워크형";
+}
+function ensureScoutStyle(s) { if (!SCOUT_STYLES[s.scoutStyle]) s.scoutStyle = pickScoutStyle(s); return s.scoutStyle; }
+function clampScoutBudget(v) { return Math.max(SCOUT_BUDGET_MIN, Math.min(SCOUT_BUDGET_MAX, Math.round((Number(v) || SCOUT_BUDGET_MIN) / SCOUT_BUDGET_STEP) * SCOUT_BUDGET_STEP)); }
+// 비용 효과: 비용이 많을수록, 스카우터 능력이 좋을수록 추가로 발휘 (5천만 → 0, 5억 → 능력 40이면 +4 · 80이면 +14)
+function scoutBudgetBonus(team) {
+  const sc = team && team.scouter;
+  if (!sc) return 0;
+  const ratio = (clampScoutBudget(team.scoutBudgetWon) - SCOUT_BUDGET_MIN) / (SCOUT_BUDGET_MAX - SCOUT_BUDGET_MIN);
+  const cap = 4 + Math.max(0, scoutAvg(sc) - 40) / 4;
+  const mul = (SCOUT_STYLES[ensureScoutStyle(sc)] || {}).budgetMul || 1;
+  return Math.round(ratio * cap * mul * 10) / 10;
+}
+function scoutEff(team, area) {
+  const sc = team && team.scouter;
+  if (!sc) return 25;
+  const r = ensureCoachRatings(sc);
+  const st = SCOUT_STYLES[ensureScoutStyle(sc)] || { b: {} };
+  return Math.max(20, Math.min(80, Math.round((r[area] || 40) + (st.b[area] || 0) + scoutBudgetBonus(team))));
+}
+// 팀 스카우트 등급(20~99): 신인·육성 테스트 표시 오차에 쓰임 = 아마추어 스카우팅 최종값 기준
+function refreshScoutRating(team) {
+  team.scoutRating = Math.max(20, Math.min(99, Math.round(30 + (scoutEff(team, "scoutAma") - 20) * 69 / 60)));
+  return team.scoutRating;
+}
+function setupScouter(team, s) {
+  s.role = "스카우터"; s.subRole = ""; s.interim = false; s.number = null;
+  ensureCoachRatings(s); ensureScoutStyle(s);
+  if (!s.contractYears) s.contractYears = rand(1, 3);
+  team.scouter = s;
+  team.scouterVacant = false;
+}
+function ensureTeamScouter(team) {
+  if (!team) return;
+  if (typeof team.scoutBudgetWon !== "number") team.scoutBudgetWon = team.isUser ? SCOUT_BUDGET_MIN : rand(1, 4) * SCOUT_BUDGET_STEP;
+  team.scoutBudgetWon = clampScoutBudget(team.scoutBudgetWon);
+  const st = getSecondTeamForFirstTeam(team);
+  const found = [];
+  [team, st].forEach(o => {
+    if (!o || !Array.isArray(o.staffList)) return;
+    o.staffList.filter(x => x.role === "스카우터").forEach(x => found.push(x));
+    o.staffList = o.staffList.filter(x => x.role !== "스카우터");
+    o.staffList.forEach(x => { if (x.subRole === "스카우터") x.subRole = ""; });
+    if (Array.isArray(o.vacantRoles)) o.vacantRoles = o.vacantRoles.filter(r => r !== "스카우터");
+  });
+  if (!team.scouter && found.length) setupScouter(team, found.slice().sort((a, b) => scoutAvg(b) - scoutAvg(a))[0]);
+  found.filter(x => x !== team.scouter).forEach(x => {
+    if (!Array.isArray(state.coachFA)) state.coachFA = [];
+    x.number = null;
+    state.coachFA.push({ staff: x, askWon: coachAskWon(x), fromTeam: team.name, since: state.seasonYear, reason: "스카우터 정리" });
+  });
+  if (!team.scouter && !team.scouterVacant) {
+    const s = createCoachRecord("스카우터", new Set(), team, rand(0, 99));
+    s.salaryWon = rand(5, 12) * 10000000;
+    setupScouter(team, s);
+  }
+  if (team.scouter) { team.scouter.number = null; team.scouter.role = "스카우터"; ensureScoutStyle(team.scouter); }
+  refreshScoutRating(team);
+}
+function ensureAllScouters() { if (state && Array.isArray(state.teams)) state.teams.forEach(ensureTeamScouter); }
+function scouterToMarket(team, reason) {
+  const s = team.scouter;
+  if (!s) return null;
+  team.scouter = null;
+  s.prevRole = "스카우터";
+  s.number = null;
+  if (!Array.isArray(state.coachFA)) state.coachFA = [];
+  state.coachFA.push({ staff: s, askWon: coachAskWon(s), fromTeam: team.name, since: state.seasonYear, reason });
+  if (team.isUser) team.scouterVacant = true;
+  return s;
+}
+// 시즌 종료: 계약 1년 차감 → 만료 시 유저는 자동 재계약(끄면 시장으로), AI는 70% 재계약
+function handleScouterSeasonEnd(team) {
+  const s = team.scouter;
+  if (!s) return;
+  s.coachYears = (s.coachYears || 0) + 1;
+  if ((s.contractYears || 1) > 1) { s.contractYears -= 1; return; }
+  const keep = team.isUser ? s.autoExtend !== false : Math.random() < 0.7;
+  if (keep) {
+    s.contractYears = team.isUser ? 1 : rand(1, 3);
+    s.salaryWon = Math.max(30000000, Math.round(s.salaryWon * (1 + (scoutAvg(s) - 50) * 0.004) / 1000000) * 1000000);
+    return;
+  }
+  scouterToMarket(team, "계약 만료");
+  if (team.isUser) { pushLeagueNews("코치", { 팀: team.name, 선수: `스카우터 ${s.name} 계약 만료`, 금액: "" }); return; }
+  const pool = state.coachFA || [];
+  const x = pool.filter(y => y.staff !== s && staffOccupation(y.staff.role) !== "단장").sort((a, b) => scoutAvg(b.staff) - scoutAvg(a.staff))[0];
+  if (x) { pool.splice(pool.indexOf(x), 1); x.staff.salaryWon = x.askWon; x.staff.contractYears = rand(1, 3); setupScouter(team, x.staff); }
+}
 // 선수 시절 포지션·능력치·특성 → 코치 능력치 (20~80)
 function retiredPlayerCoachRatings(p) {
   const v = k => (typeof p[k] === "number" ? p[k] : 50);
@@ -2491,7 +2595,7 @@ function ensureTeamBoardAndBudget(team) {
   const baseBudget = 13500000000 + (team.rating - 60) * 250000000;
   if (typeof team.baseBudgetWon !== "number") team.baseBudgetWon = Math.max(9000000000, baseBudget);
   // 방출 선수 잔여 연봉(releasePaidWon)도 이번 시즌 예산에서 차감
-  team.budgetWon = Math.max(0, team.baseBudgetWon - team.capPenaltyDeductedWon + (team.ownerBonusWon || 0) + calcOwnerSupportWon(team) - (team.releasePaidWon || 0) - (team.signingBonusWon || 0) - (team.incentivePaidWon || 0) - (team.tradeCashWon || 0) - (team.deficitCarryWon || 0));
+  team.budgetWon = Math.max(0, team.baseBudgetWon - team.capPenaltyDeductedWon + (team.ownerBonusWon || 0) + calcOwnerSupportWon(team) - (team.releasePaidWon || 0) - (team.signingBonusWon || 0) - (team.incentivePaidWon || 0) - (team.tradeCashWon || 0) - (team.deficitCarryWon || 0) - (team.scoutBudgetWon || 0));
   return payrollWon;
 }
 
@@ -2514,7 +2618,7 @@ function evaluateBoardForTeam(team, options = { showAlert: false }) {
       team.capViolationApplied = true;
       team.boardExpectation = Math.max(5, team.boardExpectation - rules.expectDropPct);
       if (streak >= 3) team.draftRound1LastPickPenalty = true;
-      team.budgetWon = Math.max(0, team.baseBudgetWon - team.capPenaltyDeductedWon + (team.ownerBonusWon || 0) + calcOwnerSupportWon(team) - (team.releasePaidWon || 0) - (team.signingBonusWon || 0) - (team.incentivePaidWon || 0) - (team.tradeCashWon || 0) - (team.deficitCarryWon || 0));
+      team.budgetWon = Math.max(0, team.baseBudgetWon - team.capPenaltyDeductedWon + (team.ownerBonusWon || 0) + calcOwnerSupportWon(team) - (team.releasePaidWon || 0) - (team.signingBonusWon || 0) - (team.incentivePaidWon || 0) - (team.tradeCashWon || 0) - (team.deficitCarryWon || 0) - (team.scoutBudgetWon || 0));
 
       adjustOwnerTrust(team, streak >= 2 ? -20 : -10, "재정");
       pushLeagueNews("샐러리캡 제재", {
@@ -3665,6 +3769,7 @@ function renderActiveTab(tabName) {
 // 헤더 + 지금 보이는 화면만 다시 그림 (상세 페이지가 열려 있으면 상세 페이지도 갱신)
 function renderAll() {
   if (!state) return;
+  try { ensureAllScouters(); } catch (_) {}
   applyThemeFromState();
   renderHeader();
   const activeView = document.querySelector(".view.active");
@@ -3783,7 +3888,7 @@ function switchFrontSubTab(sub) {
   renderFront();
 }
 // 연봉 협상 · 연봉조정은 [프런트] 탭 하위 (영입/이적에서 옮김)
-const FRONT_SUBS = ["FIN", "SAL", "SALTALK", "ARB", "STAFF", "MIL", "TEAMINFO"];
+const FRONT_SUBS = ["FIN", "SAL", "SALTALK", "ARB", "STAFF", "SCOUT", "MIL", "TEAMINFO"];
 function openSalaryTalksTab(sub = "SALTALK") {
   const btn = document.querySelector('[data-tab="front"]');
   if (btn) switchTab("front", btn); else showView("front");
@@ -3812,6 +3917,7 @@ function renderFront() {
   markSubTab("front", activeFrontSubTab);
   if (activeFrontSubTab === "SALTALK") renderSalaryTalks();
   if (activeFrontSubTab === "ARB") renderArbitrationPanel();
+  if (activeFrontSubTab === "SCOUT") renderScoutPanel();
   const st = getSecondTeamForFirstTeam(team);
   const staffAll = [...(team.staffList || []), ...((st && st.staffList) || [])];
   if (activeFrontSubTab === "FIN") {
@@ -3819,13 +3925,15 @@ function renderFront() {
     const room = getBudgetRoomWon(team);
     const gate = ensureSeasonGate(team);
     const staffPay = staffAll.reduce((a, s) => a + (s.salaryWon || 0), 0);
+    const scPay = (team.scouter && team.scouter.salaryWon) || 0;
     const rank = (fn) => 1 + state.teams.filter(t => fn(t) > fn(team)).length;
     const pos = v => v >= 0 ? "money-pos" : "res-loss";
     setHtml("frontFinanceBox", finTable("재정 요약", [
       finRow(`운영 예산 <span class="sub-info">(리그 ${rank(t => t.budgetWon || 0)}위)</span>`, formatWon(team.budgetWon)),
       finRow(`선수 연봉 총액 <span class="sub-info">(리그 ${rank(t => getTeamPayrollWon(t))}위)</span>`, formatWon(payroll)),
       finRow("FA·영입 가용 금액", formatWon(room), pos(room)),
-      finRow("코칭스태프 연봉", formatWon(staffPay))
+      finRow("코칭스태프 연봉", formatWon(staffPay)),
+      finRow("스카우터 연봉 · 스카우트 비용", `${formatWon((team.scouter && team.scouter.salaryWon) || 0)} · ${formatWon(team.scoutBudgetWon || 0)}`)
     ]) + (deficitStatusHtml(team) ? `<div class="cap-alert mt-6">${deficitStatusHtml(team)}</div>` : ""));
     const o = ensureOwnerProfile(team);
     setHtml("frontOwnerInfoBox", finTable("구단주 정보", [
@@ -3863,7 +3971,9 @@ function renderFront() {
       `<tr><td colspan="3" class="fin-head">지출</td></tr>`,
       finRow("선수 연봉", formatWon(payroll), "res-loss", "-"),
       finRow("코칭스태프 연봉", formatWon(staffPay), "res-loss", "-"),
-      finRow("<b>지출 합계</b>", `<b>${formatWon(payroll + staffPay)}</b>`, "res-loss", "=")
+      finRow("스카우터 연봉", formatWon(scPay), "res-loss", "-"),
+      finRow(`스카우트 비용 <span class="sub-info">(예산에서 차감)</span>`, formatWon(team.scoutBudgetWon || 0), "res-loss", "-"),
+      finRow("<b>지출 합계</b>", `<b>${formatWon(payroll + staffPay + scPay + (team.scoutBudgetWon || 0))}</b>`, "res-loss", "=")
     ]) + `<div class="sub-info mt-6">입장 수입은 시즌이 끝나면 다음 시즌 예산에 최대 ±5% 반영돼요.</div>`);
     setHtml("frontFinHistoryBox", frontFinanceHistoryHtml());
   } else if (activeFrontSubTab === "SAL") {
@@ -6495,6 +6605,7 @@ function toggleCoachAutoExtend() {
 
 function applyNextSeasonCoachExtensions(team) {
   handleStaffSeasonEnd(team, team, false);
+  handleScouterSeasonEnd(team);
   const st2 = getSecondTeamForFirstTeam(team);
   if (st2) handleStaffSeasonEnd(st2, team, true);
   (team.staffList || []).forEach(s => {
@@ -6775,6 +6886,7 @@ function buildReplacementCandidates(team, released, roomWon) {
   const used = new Set(state.teams.flatMap(t => t.roster.map(p => p.name)));
   const round = w => Math.round(w / 1000000) * 1000000;
   const topAsk = Math.min(cap, Math.max(kind === "ASIA" ? 150000000 : 300000000, round(Math.max(0, roomWon) * (0.85 + Math.random() * 0.35))));
+  const ib = Math.round((scoutEff(team, "scoutIntl") - 50) / 5); // 해외 스카우팅이 좋으면 후보 수준↑
   const tiers = [
     { key: "TOP", label: "최상급", target: rand(68, 78), age: [27, 32], ask: topAsk },
     { key: "MID", label: "중간급", target: Math.random() < 0.15 ? rand(60, 70) : rand(40, 60), age: [25, 33], ask: Math.max(kind === "ASIA" ? 60000000 : 100000000, round(topAsk * (0.35 + Math.random() * 0.25))) },
@@ -6784,7 +6896,7 @@ function buildReplacementCandidates(team, released, roomWon) {
     const p = generatePlayer(posPool[rand(0, posPool.length - 1)], used, 0, team);
     makeForeignPlayer(p, kind, used);
     setAgeWithBirth(p, kind === "ASIA" ? foreignGenAge("ASIA") : rand(Math.max(27, t.age[0]), Math.max(29, t.age[1])));
-    setPlayerOverallTarget(p, t.target);
+    setPlayerOverallTarget(p, Math.max(25, Math.min(85, t.target + ib)));
     p.salaryWon = Math.min(cap, t.ask);
     ensurePlayerShape(p, 0, null);
     return { tier: t.key, label: t.label, player: p, askWon: Math.min(cap, t.ask) };
@@ -6841,8 +6953,12 @@ function foreignReleaseChoose(replace) {
       <button class="btn-main btn-block mt-6" onclick="foreignReleaseSign(${i})">${esc(cp.name)} 영입</button>
     </div>`;
   }).join("");
+  const afford = pend.candidates.map((c, i) => ({ c, i })).filter(o => o.c.askWon <= pend.roomAfter);
+  const frec = scoutRecommend(team, "scoutIntl", afford, o => o.c.player.id, o => getPlayerOvrMetrics(o.c.player).current2080 - o.c.askWon / 100000000, 1, 12)[0];
+  const frecHtml = scoutRecBox(team, "scoutIntl", "해외", frec ? [`<div class="scout-rec-row"><span><b>${esc(frec.c.player.name)}</b> <span class="sub-info">${frec.c.label} · ${frec.c.player.pos} · 예산 안에서 가장 낫다고 봅니다</span></span><button class="btn-xs" onclick="foreignReleaseSign(${frec.i})">영입</button></div>`] : [`<div class="sub-info">예산 안에서 추천할 후보가 없습니다.</div>`]);
   setHtml("actionModalBody", `
     <div class="sub-info mb-8">${esc(p.name)} 대신 영입할 선수를 고르세요. 방출 후 잔여 예산 <b>${formatWon(pend.roomAfter)}</b></div>
+    ${frecHtml}
     ${cards}
     <button class="btn-sub btn-block mt-6" onclick="foreignReleaseChoose(false)">대체 선수 영입 포기하고 방출만</button>
   `);
@@ -9387,6 +9503,9 @@ function renderDraftRoom() {
   const mine = d.picks.filter(pk => pk.ownerId === user.id);
   const upcoming = d.picks.slice(d.cursor, d.cursor + 6);
   const totalLeft = d.picks.length - d.cursor;
+  const allLeft = (state.rookiePool || []).filter(r => r.draftedByTeamId === null);
+  const recs = done ? [] : scoutRecommend(user, "scoutAma", allLeft, r => r.id, r => r.rawPot * 0.65 + r.rawCur * 0.35, 3, 14);
+  const recHtml = done ? "" : scoutRecBox(user, "scoutAma", "아마추어", recs.map((r, i) => { const v = disp(r); return `<div class="scout-rec-row"><span>${i + 1}. <b>${esc(r.name)}</b> <span class="sub-info">${r.pos} · ${r.age}세 · 현재 ${v.cur} · 잠재 ${v.pot}</span></span>${myTurn ? `<button class="btn-xs" onclick="draftRoomPick('${r.id}')">지명</button>` : ""}</div>`; }));
   box.innerHTML = `
     <div class="dr-head">
       <div><div class="dr-title">${d.year} KBO 신인 드래프트</div><div class="sub-info">${esc(isOffseason() ? offseasonDateLabel(state.offseason.day) : "")} · 총 ${DRAFT_ROUNDS}라운드 · 남은 지명 ${totalLeft}</div></div>
@@ -9399,6 +9518,7 @@ function renderDraftRoom() {
       : done ? `<div class="dr-actions"><button class="btn-main" onclick="closeDraftRoom()">드래프트 마치기</button></div>` : `<div class="dr-actions"><button class="btn-sub" onclick="draftRoomRun(true)">⏩ 내 차례까지 빠르게</button></div>`}
     <div class="dr-grid">
       <div class="dr-col">
+        ${recHtml}
         <div class="section-title">지명 대상 <span class="sub-info">(스카우트 ${scout} · 오차 ±${errRange})</span></div>
         <div class="dr-filters">
           <select onchange="setDraftRoomSort(this.value)">${optionsHtml([["POT", "잠재력순"], ["CUR", "현재능력순"]], draftRoom.sort)}</select>
@@ -9608,6 +9728,8 @@ function renderSecondDraftRoom() {
   pool.forEach(x => { x.m = getPlayerOvrMetrics(x.p); });
   if (sdRoom.sort === "AGE") pool.sort((a, b) => a.p.age - b.p.age); else if (sdRoom.sort === "SAL") pool.sort((a, b) => (a.p.salaryWon || 0) - (b.p.salaryWon || 0)); else pool.sort((a, b) => sdWorth(b.p) - sdWorth(a.p));
   const done_ = d.picks.slice(0, d.cursor).reverse();
+  const sdRecs = done ? [] : scoutRecommend(user, "scoutPro", sdPool(user.id), x => x.p.id, x => sdWorth(x.p), 3, 10);
+  const sdRecHtml = done ? "" : scoutRecBox(user, "scoutPro", "프로", sdRecs.map((x, i) => { const m = getPlayerOvrMetrics(x.p); return `<div class="scout-rec-row"><span>${i + 1}. <b>${esc(x.p.name)}</b> <span class="sub-info">${x.p.pos} · ${x.p.age}세 · ${esc(teamShort(x.team))} · 현재 ${m.current2080} · 잠재 ${m.potential2080}</span></span>${myTurn ? `<button class="btn-xs" onclick="sdUserPick('${x.p.id}')">지명</button>` : ""}</div>`; }));
   const myLost = done_.filter(pk => pk.fromId === user.id);
   const line = pk => `<div class="dr-feed-row ${pk.ownerId === user.id ? "is-mine" : pk.fromId === user.id ? "is-lost" : ""}"><span class="dr-slot">${pk.round}R ${pk.slot}</span> <b>${esc(teamShort(getTeamById(pk.ownerId)))}</b> · ${pk.pid ? `${esc(pk.name)} <span class="sub-info">${pk.pos} ← ${esc(teamShort(getTeamById(pk.fromId)))}</span>` : `<span class="sub-info">패스</span>`}</div>`;
   box.innerHTML = `
@@ -9622,6 +9744,7 @@ function renderSecondDraftRoom() {
       : done ? `<div class="dr-actions"><button class="btn-main" onclick="closeSecondDraftRoom()">드래프트 마치기</button></div>` : `<div class="dr-actions"><button class="btn-sub" onclick="sdRun(true)">⏩ 내 차례까지 빠르게</button></div>`}
     <div class="dr-grid">
       <div class="dr-col">
+        ${sdRecHtml}
         <div class="section-title">지명 가능 선수 <span class="sub-info">(각 구단 보호 35인 외 · 구단당 최대 ${SD_LOSS_MAX}명)</span></div>
         <div class="dr-filters">
           <select onchange="setSdSort(this.value)">${optionsHtml([["WORTH", "가치순"], ["AGE", "나이 어린 순"], ["SAL", "연봉 낮은 순"]], sdRoom.sort)}</select>
@@ -9882,6 +10005,7 @@ function tradeEvaluate(other, mine, theirs) {
 
 // 트레이드 조언: 스카우트(프로 스카우팅 최고) → 없으면 수석코치가 우리 입장에서 한마디. 능력치 낮으면 판단이 빗나갈 수 있음
 function tradeAdvisor(user) {
+  if (user.scouter) return user.scouter;
   const staff = (user.staffList || []).filter(s => ["스카우터", "수석코치", "전력분석코치"].includes(s.role) || ["스카우터", "전력분석코치"].includes(s.subRole));
   if (!staff.length) return null;
   staff.forEach(ensureCoachRatings);
@@ -9891,7 +10015,7 @@ function tradeAdvisor(user) {
 function tradeAdviceHtml(user, other, mine, theirs) {
   const adv = tradeAdvisor(user);
   if (!adv) return "";
-  const sk = adv.ratings.scoutPro || 50;
+  const sk = adv === user.scouter ? scoutEff(user, "scoutPro") : (adv.ratings.scoutPro || 50);
   const pk = keys => keys.reduce((a, k) => a + pickValue(parsePickKey(k), user), 0);
   const cashV = (tradeCtx.cash || 0) / 100000000 * 8;
   const giveV = mine.reduce((a, p) => a + tradeValue(p, user), 0) + pk(tradeCtx.picksMine) + Math.max(0, cashV);
@@ -9916,7 +10040,7 @@ function tradeAdviceHtml(user, other, mine, theirs) {
   if (theirs.some(p => p.unhappy)) notes.push("불만이 쌓인 선수가 섞여 있습니다");
   const sure = sk >= 65 ? "" : sk >= 45 ? " (제 판단이 틀릴 수도 있습니다)" : " (솔직히 확신은 없습니다)";
   const label = adv.role === "스카우터" || !["스카우터", "전력분석코치"].includes(adv.subRole) ? adv.role : `${adv.role} 겸 ${adv.subRole}`;
-  return `<div class="trade-advice"><span class="sub-info">💬 ${esc(label)} ${esc(adv.name)} <span class="sub-info">(프로 스카우팅 ${sk})</span></span>
+  return `<div class="trade-advice"><span class="sub-info">💬 ${esc(label)} ${esc(adv.name)} <span class="sub-info">(프로 스카우팅 ${sk}${adv === user.scouter ? ` · ${esc(adv.scoutStyle)}` : ""})</span></span>
     <div><b class="${verdict[1]}">"${verdict[0]}"</b>${notes.length ? ` ${esc(notes.join(" · "))}.` : ""}${sure}</div></div>`;
 }
 
@@ -13402,3 +13526,153 @@ new MutationObserver(muts => {
     tables.forEach(t => { if (seen.has(t)) return; seen.add(t); const k = sortKeyFor(t); const st = k && tableSortState[k]; if (st && t.tHead && t.tHead.rows.length === 1) applyTableSort(t, st.col, st.dir); });
   }));
 }).observe(document.documentElement, { childList: true, subtree: true });
+// ===== [프런트] 스카우터 화면 =====
+function scoutAreaVal(s, k) { return ensureCoachRatings(s)[k] || 40; }
+function scoutCandRow(s, sub, btn) {
+  const st = ensureScoutStyle(s);
+  return `<div class="scout-cand"><div class="scout-cand-main"><b>${esc(s.name)}</b> <span class="scout-style">${esc(st)}</span><div class="sub-info">${sub}</div><div class="sub-info">${SCOUT_AREAS.map(([k, l]) => `${l} <b>${scoutAreaVal(s, k)}</b>`).join(" · ")}</div></div>${btn}</div>`;
+}
+function renderScoutPanel() {
+  const team = getUserTeam();
+  const box = byId("frontScoutBox");
+  if (!box || !team) return;
+  ensureTeamScouter(team);
+  const sc = team.scouter;
+  const ageOf = s => s.birthDate ? state.seasonYear - parseInt(s.birthDate.slice(0, 4), 10) : "-";
+  const bonus = scoutBudgetBonus(team);
+  const budgetOpts = [];
+  for (let v = SCOUT_BUDGET_MIN; v <= SCOUT_BUDGET_MAX; v += SCOUT_BUDGET_STEP) budgetOpts.push([String(v), formatWon(v)]);
+  const scout = team.scoutRating;
+  let cur;
+  if (sc) {
+    const sty = SCOUT_STYLES[ensureScoutStyle(sc)];
+    const rows = SCOUT_AREAS.map(([k, label]) => {
+      const base = scoutAreaVal(sc, k), sb = sty.b[k] || 0;
+      return `<tr><th>${label} 스카우팅</th><td>${base}</td><td class="${sb > 0 ? "money-pos" : sb < 0 ? "res-loss" : ""}">${sb > 0 ? "+" : ""}${sb || "-"}</td><td class="money-pos">${bonus ? `+${bonus}` : "-"}</td><td><b>${scoutEff(team, k)}</b></td></tr>`;
+    }).join("");
+    const ib = Math.round((scoutEff(team, "scoutIntl") - 50) / 5);
+    cur = `<div class="scout-card">
+      <div class="scout-head"><b>${esc(sc.name)}</b> <span class="sub-info">${ageOf(sc)}세 · ${esc(sc.nationality || "대한민국")}${sc.prevRole && sc.prevRole !== "스카우터" ? ` · 전 ${esc(sc.prevRole)}` : ""} · 등번호 없음</span></div>
+      <div class="mt-6">성향 <span class="scout-style">${esc(sc.scoutStyle)}</span> <span class="sub-info">${esc(sty.desc)}</span></div>
+      <div class="sub-info mt-6">연봉 ${formatWon(sc.salaryWon)} · 계약 ${state.seasonYear + (sc.contractYears || 1) - 1}년까지 · 만료 시 ${sc.autoExtend === false ? "재계약 안 함" : "자동 재계약"}</div>
+      <div class="table-wrap mt-6"><table class="fin-table scout-tbl"><thead><tr><th>분야</th><th>기본</th><th>성향</th><th>비용 효과</th><th>최종</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="sub-info mt-6">팀 스카우트 등급 <b>${scout}</b> → 신인 드래프트 표시 오차 ±${Math.max(1, Math.round((100 - scout) / 5))} · 육성 테스트 ±${Math.max(1, Math.round((100 - scout) / 8))}<br>프로 스카우팅 ${scoutEff(team, "scoutPro")} → 트레이드 조언 정확도 · 해외 스카우팅 ${scoutEff(team, "scoutIntl")} → 외국인 대체 후보 수준 ${ib >= 0 ? "+" : ""}${ib}</div>
+      <div class="filter-row mt-10"><button class="btn-sub btn-xs" onclick="toggleScouterAutoExtend()">${sc.autoExtend === false ? "자동 재계약 켜기" : "자동 재계약 끄기"}</button><button class="btn-xs btn-danger-xs" onclick="dismissScouter()">해임</button></div>
+    </div>`;
+  } else {
+    cur = `<div class="cap-alert">스카우터가 없어요. 스카우트 등급이 ${scout}까지 떨어져 신인·육성 테스트 평가 오차가 커집니다. 아래에서 임명하거나 영입하세요.</div>`;
+  }
+  const st2 = getSecondTeamForFirstTeam(team);
+  const staffCands = [[team, false], [st2, true]].flatMap(([o, is2nd]) => ((o && o.staffList) || []).map((s, i) => ({ s, i, is2nd })))
+    .filter(({ s }) => s.role !== "감독" && s.role !== GM_ROLE)
+    .sort((a, b) => scoutAvg(b.s) - scoutAvg(a.s));
+  const market = (state.coachFA || []).map((x, i) => ({ x, i }))
+    .filter(({ x }) => !["감독", "단장", GM_ROLE].includes(x.staff.role))
+    .sort((a, b) => scoutAvg(b.x.staff) - scoutAvg(a.x.staff)).slice(0, 12);
+  box.innerHTML = `
+    <div class="section-title">스카우터 <span class="sub-info">(구단당 1명 · 코치 명단·등번호 없음)</span></div>
+    ${cur}
+    <div class="section-title mt-10">스카우트 비용 <span class="sub-info">(연간 · 운영 예산에서 차감)</span></div>
+    <div class="filter-row"><select id="scoutBudgetSel" aria-label="스카우트 비용" onchange="setScoutBudget(this.value)">${optionsHtml(budgetOpts, String(team.scoutBudgetWon))}</select>
+      <span class="sub-info">비용 효과 <b class="money-pos">+${bonus}</b> · 스카우터 능력이 좋을수록 같은 비용으로 더 큰 효과</span></div>
+    <div class="section-title mt-10">우리 코치 중에서 임명 <span class="sub-info">(맡던 보직은 공석 · 등번호 반납)</span></div>
+    <div class="scout-cands">${staffCands.map(({ s, i, is2nd }) => scoutCandRow(s, `${is2nd ? "2군 " : ""}${esc(s.role)}${s.number != null && s.number !== "" ? ` · #${s.number}` : ""} · 연봉 ${formatWon(s.salaryWon)}`, `<button class="btn-xs" onclick="appointScouterFromStaff(${is2nd}, ${i})">임명</button>`)).join("") || `<div class="sub-info">임명할 코치가 없어요.</div>`}</div>
+    <div class="section-title mt-10">코치 시장에서 영입 <span class="sub-info">(스카우트 능력 순 12명 · 2년 계약)</span></div>
+    <div class="scout-cands">${market.map(({ x, i }) => scoutCandRow(x.staff, `${esc(x.staff.role)} · 전 ${esc(x.fromTeam || "무소속")} · 요구 ${formatWon(x.askWon)}`, `<button class="btn-xs" onclick="hireScouterFromMarket(${i})">영입</button>`)).join("") || `<div class="sub-info">시장에 후보가 없어요. (시즌이 끝나면 코치 시장이 열립니다)</div>`}</div>`;
+}
+function setScoutBudget(v) {
+  const team = getUserTeam();
+  team.scoutBudgetWon = clampScoutBudget(v);
+  ensureTeamBoardAndBudget(team);
+  refreshScoutRating(team);
+  saveToStorage();
+  renderFront();
+}
+function replaceScouterText(team) {
+  const old = team.scouter;
+  return old ? `\n기존 스카우터 ${old.name}은(는) 코치 시장으로 나가고 1년치 연봉 ${formatWon(old.salaryWon)}을 지급합니다.` : "";
+}
+function releaseOldScouter(team) {
+  const old = team.scouter;
+  if (!old) return;
+  team.releasePaidWon = (team.releasePaidWon || 0) + (old.salaryWon || 0);
+  scouterToMarket(team, "교체");
+}
+function appointScouterFromStaff(is2nd, idx) {
+  const team = getUserTeam();
+  const obj = is2nd ? getSecondTeamForFirstTeam(team) : team;
+  const s = obj && (obj.staffList || [])[idx];
+  if (!s || s.role === "감독" || s.role === GM_ROLE) return;
+  if (!confirm(`${s.name}(${is2nd ? "2군 " : ""}${s.role})을(를) 스카우터로 임명할까요?\n${s.role} 자리는 공석이 되고 등번호${s.number != null && s.number !== "" ? ` #${s.number}` : ""}는 반납합니다. 연봉·계약은 그대로예요.${replaceScouterText(team)}`)) return;
+  releaseOldScouter(team);
+  const oldRole = s.role;
+  obj.staffList = obj.staffList.filter(x => x !== s);
+  obj.vacantRoles = [...new Set([...(obj.vacantRoles || []), oldRole])];
+  s.prevRole = oldRole;
+  setupScouter(team, s);
+  ensureTeamBoardAndBudget(team);
+  refreshScoutRating(team);
+  pushLeagueNews("코치", { 팀: team.name, 선수: `${oldRole} ${s.name} 스카우터 임명`, 금액: "" });
+  saveToStorage();
+  renderAll();
+  notify(`${s.name}을(를) 스카우터로 임명했습니다. (${oldRole} 공석)`);
+}
+function hireScouterFromMarket(faIdx) {
+  const team = getUserTeam();
+  const x = (state.coachFA || [])[faIdx];
+  if (!x) return;
+  if (!confirm(`${x.staff.name}을(를) 스카우터로 2년 · 연 ${formatWon(x.askWon)}에 영입할까요?${replaceScouterText(team)}`)) return;
+  releaseOldScouter(team);
+  state.coachFA = state.coachFA.filter(y => y !== x);
+  const s = x.staff;
+  if (s.role !== "스카우터") s.prevRole = s.role;
+  s.salaryWon = x.askWon; s.contractYears = 2; s.autoExtend = true;
+  setupScouter(team, s);
+  ensureTeamBoardAndBudget(team);
+  refreshScoutRating(team);
+  pushLeagueNews("코치", { 팀: team.name, 선수: `스카우터 ${s.name} 영입 (전 ${x.fromTeam || "무소속"})`, 금액: `2년 · 연 ${formatWon(s.salaryWon)}` });
+  saveToStorage();
+  renderAll();
+  notify(`${s.name} 스카우터 영입 완료`);
+}
+function dismissScouter() {
+  const team = getUserTeam();
+  const s = team.scouter;
+  if (!s) return;
+  const pay = (s.salaryWon || 0) * Math.max(1, s.contractYears || 1);
+  if (!confirm(`스카우터 ${s.name}을(를) 해임할까요?\n남은 계약 연봉 ${formatWon(pay)}을 지급합니다.`)) return;
+  team.releasePaidWon = (team.releasePaidWon || 0) + pay;
+  scouterToMarket(team, "해임");
+  ensureTeamBoardAndBudget(team);
+  refreshScoutRating(team);
+  pushLeagueNews("코치", { 팀: team.name, 선수: `스카우터 ${s.name} 해임`, 금액: "" });
+  saveToStorage();
+  renderAll();
+}
+function toggleScouterAutoExtend() {
+  const team = getUserTeam();
+  if (!team.scouter) return;
+  team.scouter.autoExtend = team.scouter.autoExtend === false;
+  saveToStorage();
+  renderFront();
+}
+
+// ===== 스카우터 추천: 분야 능력(최종값)이 낮을수록 판단이 흔들림 (같은 대상이면 같은 판단) =====
+function scoutNoise(team, id, area, spread) {
+  const eff = scoutEff(team, area);
+  const key = `${(team.scouter && team.scouter.id) || "x"}|${id}|${area}`;
+  let h = 0; for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
+  return ((h % 1000) / 1000 - 0.5) * 2 * spread * Math.max(0, (80 - eff) / 60);
+}
+function scoutRecommend(team, area, items, idOf, valOf, n = 3, spread = 12) {
+  if (!team || !team.scouter) return [];
+  return items.map(x => ({ x, v: valOf(x) + scoutNoise(team, idOf(x), area, spread) })).sort((a, b) => b.v - a.v).slice(0, n).map(o => o.x);
+}
+function scoutSure(eff) { return eff >= 65 ? "자신 있습니다" : eff >= 45 ? "괜찮은 선택일 겁니다" : "확신은 없습니다"; }
+function scoutRecBox(team, area, areaLabel, lines) {
+  const sc = team.scouter;
+  if (!sc) return `<div class="scout-rec sub-info">🔎 스카우터가 없어 추천을 받을 수 없어요. (프런트 › 스카우터)</div>`;
+  if (!lines.length) return "";
+  const eff = scoutEff(team, area);
+  return `<div class="scout-rec"><div class="scout-rec-head">🔎 스카우터 ${esc(sc.name)} 추천 <span class="sub-info">(${areaLabel} ${eff} · ${esc(sc.scoutStyle)}) "${scoutSure(eff)}"</span></div>${lines.join("")}</div>`;
+}
