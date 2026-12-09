@@ -5396,6 +5396,28 @@ function seasonTopHtml() {
       : `<div class="sub-info">아직 기록이 없습니다.</div>`);
 }
 
+// ===== 설정 › QnA =====
+let activeSettingsSubTab = "MAIN";
+function switchSettingsSubTab(sub) {
+  activeSettingsSubTab = sub;
+  markSubTab("settings", sub);
+  showSubPanels("settingsPanel", ["MAIN", "QNA"], sub);
+  if (sub === "QNA") renderSettingsQna();
+}
+const SETTINGS_QNA = [
+  ["휴대폰에 있는 게임(로스터)을 다른 기기로 옮기고 싶어요", `<ol class="qna-steps">
+    <li>휴대폰에서 <b>설정 › 게임 저장 · 복원</b>의 <b>세이브 파일로 저장 (.json)</b>을 눌러요. 다운로드 폴더에 <code>kbo-gm_연도_팀_날짜.json</code> 파일이 생겨요. 로스터·코치·계약·기록이 모두 들어 있어요.</li>
+    <li>이 파일을 카톡·메일·드라이브 등으로 다른 기기에 보내요.</li>
+    <li>받은 기기에서 <b>세이브 파일 열기 (.json)</b>를 누르고 파일을 고르면 그대로 이어서 할 수 있어요.</li></ol>`],
+  ["파일 없이 옮기는 방법도 있나요?", `<b>게임 데이터 내보내기</b>를 누르면 데이터가 클립보드에 복사돼요. 다른 기기에서 <b>게임 데이터 불러오기</b>에 붙여넣으면 돼요. 데이터가 길어서 메신저로 보내면 잘릴 수 있으니 파일 방식을 추천해요.`],
+  ["세이브 파일을 PC에서 고칠 수 있나요?", `네. .json 파일은 메모장 같은 편집기로 열어 이름·능력치 등을 고칠 수 있어요. 고친 뒤 <b>세이브 파일 열기</b>로 불러오면 돼요. 형식이 깨지면 불러오기가 거부되니 원본은 따로 보관하세요.`],
+  ["내 로스터로 새 게임을 시작하고 싶어요", `<b>로스터 양식 받기 (엑셀)</b>로 양식을 받아 팀별 탭에 선수·코치를 적은 뒤 <b>로스터 파일로 새 게임</b>으로 불러오면 돼요.`],
+  ["저장은 자동으로 되나요?", `네, 기기 안(브라우저 저장소)에 자동 저장돼요. 다만 브라우저 데이터를 지우거나 앱을 삭제하면 사라질 수 있으니, 가끔 <b>세이브 파일로 저장</b>으로 백업해 두세요.`],
+  ["규칙(샐러리캡·외국인·코치 정원)이 궁금해요", `화면 위 시즌 표시 옆 <b>?</b> 버튼을 누르면 규칙 도움말을 볼 수 있어요. <button class="btn-xs" onclick="openRulesHelp()">규칙 도움말 열기</button>`]
+];
+function renderSettingsQna() {
+  setHtml("settingsQnaBox", `<div class="section-title">QnA</div>${SETTINGS_QNA.map(([q, a], i) => `<details class="qna-item"${i === 0 ? " open" : ""}><summary>Q. ${q}</summary><div class="qna-a">${a}</div></details>`).join("")}`);
+}
 function switchRecordsSubTab(sub) {
   activeRecordsSubTab = sub;
   markSubTab("records", sub);

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=5.48.0" />
+  <link rel="stylesheet" href="style.css?v=5.48.1" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -561,6 +561,14 @@
 
     <!-- 9. 설정 탭 -->
     <section id="view-settings" class="view">
+      <div class="card">
+        <div class="filter-row" data-subtab-group="settings">
+          <button class="btn-sm" data-subtab="MAIN" onclick="switchSettingsSubTab('MAIN')">설정</button>
+          <button class="btn-sub" data-subtab="QNA" onclick="switchSettingsSubTab('QNA')">QnA</button>
+        </div>
+      </div>
+      <div id="settingsPanelQNA" style="display:none;"><div class="card" id="settingsQnaBox"></div></div>
+      <div id="settingsPanelMAIN">
       <!-- 구단 테마 & 라이벌 지정 & 구장/스카우트 설정 -->
       <div class="card">
         <div class="section-title">구단 테마 · 라이벌 · 스카우팅 설정</div>
@@ -664,6 +672,7 @@
           <button class="btn-sub" onclick="pickRosterFile()">로스터 파일로 새 게임</button>
         </div>
         <textarea id="jsonBox" spellcheck="false" aria-label="게임 데이터" class="json-box" placeholder="내보낸 게임 데이터를 복사하거나, 복원할 데이터를 붙여넣은 뒤 [게임 데이터 불러오기]를 누르세요."></textarea>
+      </div>
       </div>
     </section>
 
@@ -1183,6 +1192,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=5.48.0" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=5.48.1" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>
