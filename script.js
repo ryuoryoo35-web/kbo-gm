@@ -405,21 +405,22 @@ function applyPlayerPageTheme(team, viewId = "view-player-detail") {
   // 프로필 카드: 구단 메인 컬러 바탕 + 2번째 컬러 글씨 (대비가 너무 낮으면 3번째 컬러 → 흰/검정)
   const bg = normalizeHex(colors[0]) || "#4b5563";
   const fgCand = [colors[1], colors[2], "#ffffff", "#111111"].map(c => normalizeHex(c)).filter(Boolean);
-  const fg = fgCand.find(c => contrastRatio(bg, c) >= 3) || (relLuminance(bg) > 0.4 ? "#111111" : "#ffffff");
+  const fg = fgCand.find(c => contrastRatio(bg, c) >= 2.6 && contrastRatio("#0f172a", c) >= 3) || "#ffffff"; // 사선 그라데이션의 어두운 쪽에서도 보이게
   el.style.setProperty("--pd-bg", bg);
   el.style.setProperty("--pd-fg", fg);
 }
 function contrastRatio(a, b) { const la = relLuminance(a), lb = relLuminance(b); return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05); }
 function faViewEntry(kind, idx) {
   if (kind === "ULSAN") { const u = ulsanTeam(); const p = u && u.roster[idx]; return p ? { player: p } : null; }
+  if (kind === "SANGMU") { const sm = sangmuTeam(); const p = sm && (sm.roster || [])[idx]; return p ? { player: p } : null; }
   return kind === "FA" ? (state.freeAgents || [])[idx] : kind === "WAIVER" ? (state.waivers || [])[idx] : (state.freeAgentPool || [])[idx];
 }
 function openFaPlayerPage(kind, idx) {
   const e = faViewEntry(kind, idx);
   if (!e || !e.player) return;
   const ut = getUserTeam();
-  const label = kind === "ULSAN" ? `${ulsanName()} (독립구단)` : kind === "FA" ? "FA (무소속)" : kind === "WAIVER" ? `웨이버 공시 (원소속 ${getTeamById(e.fromTeamId).name})` : "자유계약 (무소속)";
-  detailCtx.faView = { kind, idx, team: { id: -1, name: label, isUser: false, roster: [e.player], staffList: [], retiredNumbers: [], colors: kind === "ULSAN" ? [...((ulsanTeam() || {}).colors || ["#0B3C7A", "#F2A900", "#FFFFFF"])] : [...FREE_AGENT_COLORS] } };
+  const label = kind === "SANGMU" ? `${(sangmuTeam() || {}).name || "상무"} (무소속)` : kind === "ULSAN" ? `${ulsanName()} (독립구단)` : kind === "FA" ? "FA (무소속)" : kind === "WAIVER" ? `웨이버 공시 (원소속 ${getTeamById(e.fromTeamId).name})` : "자유계약 (무소속)";
+  detailCtx.faView = { kind, idx, team: { id: -1, name: label, isUser: false, roster: [e.player], staffList: [], retiredNumbers: [], colors: kind === "SANGMU" ? [...((sangmuTeam() || {}).colors || ["#3B5323", "#C9A227", "#FFFFFF"])] : kind === "ULSAN" ? [...((ulsanTeam() || {}).colors || ["#0B3C7A", "#F2A900", "#FFFFFF"])] : [...FREE_AGENT_COLORS] } };
   void ut;
   openPlayerDetailPage(-1, 0, "market");
 }
@@ -3813,8 +3814,13 @@ function futuresExtraTeams() {
   // 처음 한 번: 상무 인원 채우기 (내 구단이 정해진 뒤에만, 내 구단 선수는 건드리지 않음)
   const sm = state.futuresExtra.find(t => t.extra === "SANGMU");
   if (sm && !sm.seeded && (state.teams || []).some(t => t.isUser)) {
-    sm.seeded = true;
+    sm.seeded = true; sm.freeSeeded = true;
     if (sangmuPlayers().length < 20) { try { getUserTeam().roster.forEach(p => delete p.sangmuApply); sangmuIntake(state.seasonYear); sangmuIntakeYearBefore(); } catch (e) { console.warn(e); } }
+  }
+  // 예전 세이브: 무소속 상무 선수가 없으면 현재 기수 몫을 한 번 채움
+  if (sm && sm.seeded && !sm.freeSeeded && (state.teams || []).some(t => t.isUser)) {
+    sm.freeSeeded = true;
+    try { makeSangmuFreePlayer(state.seasonYear); if (getCurrentSeasonDate().getMonth() + 1 < 6) makeSangmuFreePlayer(state.seasonYear - 1); } catch (e) { console.warn(e); }
   }
   const u = state.futuresExtra.find(t => t.extra === "ULSAN");
   if (u && (!Array.isArray(u.roster) || !u.roster.length)) { u.roster = []; refillUlsanRoster(u); }
@@ -3823,8 +3829,33 @@ function futuresExtraTeams() {
 function ulsanName() { const u = (state.futuresExtra || []).find(t => t.extra === "ULSAN"); return (u && u.name) || ULSAN_NAME; }
 function ulsanTeam() { return futuresExtraTeams().find(t => t.extra === "ULSAN"); }
 function sangmuPlayers() {
-  return (state.teams || []).flatMap(t => t.roster.filter(p => p.military === "복무중" && (p.militaryBranch || "상무") === "상무"));
+  const sm = (state.futuresExtra || []).find(t => t.extra === "SANGMU");
+  return [...(state.teams || []).flatMap(t => t.roster.filter(p => p.military === "복무중" && (p.militaryBranch || "상무") === "상무")), ...((sm && sm.roster) || [])];
 }
+// 상무 무소속 선수: 기수마다 1명 생성 (프로 구단 소속이 아닌 선수), 전역하면 자유계약 시장으로
+function sangmuTeam() { return (state.futuresExtra || []).find(t => t.extra === "SANGMU") || null; }
+function makeSangmuFreePlayer(year) {
+  const sm = sangmuTeam();
+  if (!sm) return null;
+  if (!Array.isArray(sm.roster)) sm.roster = [];
+  const used = allUsedPlayerNames();
+  const POS = ["SP", "RP", "C", "1B", "2B", "3B", "SS", "LF", "CF", "RF"];
+  const pos = POS[rand(0, POS.length - 1)];
+  const p = generatePlayer(pos, used, 90 + sm.roster.length, null);
+  setAgeWithBirth(p, rand(21, 27));
+  setPlayerOverallTarget(p, rand(38, 50));
+  p.potential = sampleNormal(55, 8, 40, 72);
+  p.isForeign = false; p.nationality = "대한민국";
+  p.salaryWon = MIN_SALARY_WON;
+  ensurePlayerShape(p, sm.roster.length, null);
+  p.military = "복무중"; p.militaryBranch = "상무";
+  p.militaryEndYear = year + 1; p.militaryEndMonth = 6;
+  p.level = "군보류"; p.squad = "MILITARY";
+  p.sangmuFree = true;
+  sm.roster.push(p);
+  return p;
+}
+function sangmuFreeIdx(p) { const sm = sangmuTeam(); return sm && Array.isArray(sm.roster) ? sm.roster.indexOf(p) : -1; }
 // 상무 입대: 매 시즌 시작(1월 입대 가정) · 다음 해 6월 전역 (약 18개월)
 const SANGMU_YEAR_MAX = 30;
 function sangmuEnlist(team, p, year) {
@@ -3866,11 +3897,13 @@ function sangmuIntake(year) {
     ensureTeamLineup(t);
   });
   ensureTeamLineup(user);
+  try { makeSangmuFreePlayer(year); } catch (e) { console.warn(e); }
   if (userResults.length) pushLeagueNews("영입", { 팀: user.name, 선수: `상무 지원 결과 · ${userResults.join(", ")}`, 금액: "" });
   return taken;
 }
 // 처음 만들 때: 지난해 입대한 기수(올해 6월 전역)도 채워 둠
 function sangmuIntakeYearBefore() {
+  try { makeSangmuFreePlayer(state.seasonYear - 1); } catch (e) { console.warn(e); }
   state.teams.filter(t => !t.isUser).forEach(t => {
     const c = sangmuCandidates(t).filter(p => p.level !== "1군");
     const p = c[rand(0, Math.max(0, c.length - 1))];
@@ -3908,6 +3941,19 @@ function sangmuMidDischarge() {
       if (t.isUser) pushLeagueNews("영입", { 팀: t.name, 선수: `${p.name}(${p.pos}) ${p.militaryBranch || "상무"} 전역 · 2군 합류`, 금액: "" });
     }
   }));
+  // 무소속 상무 선수: 전역하면 자유계약 시장으로
+  const sm = sangmuTeam();
+  if (sm && Array.isArray(sm.roster)) {
+    sm.roster = sm.roster.filter(p => {
+      if (!(p.militaryEndYear && state.seasonYear >= p.militaryEndYear)) return true;
+      p.military = "군필"; delete p.militaryEndYear; delete p.militaryEndMonth; delete p.sangmuFree;
+      p.level = "2군"; p.squad = "SECOND";
+      if (!Array.isArray(state.freeAgentPool)) state.freeAgentPool = [];
+      state.freeAgentPool.unshift({ player: p, askWon: Math.max(MIN_SALARY_WON, p.salaryWon || MIN_SALARY_WON), since: `${formatGameDateLabel(state.seasonYear, state.gamesPlayed)} 상무 전역` });
+      pushLeagueNews("영입", { 팀: "상무", 선수: `${p.name}(${p.pos}) 전역 · 자유계약 시장 등록`, 금액: "" });
+      return false;
+    });
+  }
 }
 function toggleSangmuApply(pid) {
   const p = getUserTeam().roster.find(x => x.id === pid);
@@ -3934,7 +3980,7 @@ function futuresCanPlay(st) {
 }
 function sangmuOwnerOf(p) { return (state.teams || []).find(t => t.roster.includes(p)) || null; }
 function allUsedPlayerNames() {
-  return new Set([...(state.teams || []).flatMap(t => t.roster.map(p => p.name)), ...((ulsanTeam && state.futuresExtra) ? (state.futuresExtra.find(t => t.extra === "ULSAN") || {}).roster || [] : []).map(p => p.name)]);
+  return new Set([...(((state.futuresExtra || []).find(t => t.extra === "SANGMU") || {}).roster || []).map(p => p.name), ...(state.teams || []).flatMap(t => t.roster.map(p => p.name)), ...((ulsanTeam && state.futuresExtra) ? (state.futuresExtra.find(t => t.extra === "ULSAN") || {}).roster || [] : []).map(p => p.name)]);
 }
 // 울산 선수 생성: 프로에서 기회를 못 받은 젊은 선수 + 재도전하는 베테랑
 function makeUlsanPlayer(pos, used, i) {
@@ -4042,6 +4088,8 @@ function ulsanNewSeason() {
   if (!u) return;
   u.w = 0; u.l = 0;
   futuresExtraTeams().forEach(t => { t.w = 0; t.l = 0; });
+  const smt = sangmuTeam();
+  ((smt && smt.roster) || []).forEach(p => { p.age = (p.age || 25) + 1; p.lastStats2 = { ...(p.stats2 || createEmptyStats()) }; p.stats2 = createEmptyStats(); p.recentPitchLog3d = []; if (p.injury) p.injury = null; });
   u.roster.forEach(p => { p.age = (p.age || 25) + 1; p.lastStats2 = { ...(p.stats2 || createEmptyStats()) }; p.stats2 = createEmptyStats(); p.recentPitchLog3d = []; if (p.injury) p.injury = null; });
   u.roster = u.roster.filter(p => {
     const m = getPlayerOvrMetrics(p);
@@ -4064,7 +4112,7 @@ function futuresExtraEditorHtml(x) {
     const m = getPlayerOvrMetrics(p);
     const owner = isU ? null : sangmuOwnerOf(p);
     return actRowHtml(`<div>${isU ? `<input type="text" class="fx-name" maxlength="12" value="${esc(p.name)}" onchange="fxRenamePlayer('${p.id}', this.value)" />` : `<b>${esc(p.name)}</b>`}
-      <span class="sub-info">${esc(p.pos)} · ${p.age}세${p.isForeign ? ` · ${esc(p.nationality)}` : ""}${owner ? ` · ${esc(owner.name)} · ${p.militaryEndYear || ""}${p.militaryEndMonth ? `.${p.militaryEndMonth}` : ""} 전역` : ""}</span></div>
+      <span class="sub-info">${esc(p.pos)} · ${p.age}세${p.isForeign ? ` · ${esc(p.nationality)}` : ""}${!isU ? ` · ${owner ? esc(owner.name) : "무소속"} · ${p.militaryEndYear || ""}${p.militaryEndMonth ? `.${p.militaryEndMonth}` : ""} 전역` : ""}</span></div>
       <div class="trade-meta">현재 ${m.current2080} · 잠재 ${m.potential2080}</div>`,
       isU ? `<button class="btn-sub" onclick="fxReleaseUlsan('${p.id}')">방출</button>` : "");
   }).join("");
@@ -4148,19 +4196,20 @@ function sangmuMarketHtml() {
     if (isPitcherPos(p.pos)) return s.ipOuts ? `${s.g}경기 ${(s.er * 27 / s.ipOuts).toFixed(2)} ${s.w}승${s.l}패${s.sv ? ` ${s.sv}세` : ""}` : "기록 없음";
     return s.ab ? `${s.g}경기 ${(s.h / s.ab).toFixed(3).replace(/^0/, "")} ${s.hr}홈런` : "기록 없음";
   };
-  const list = sangmuPlayers().map(p => ({ p, t: sangmuOwnerOf(p) })).filter(x => x.t)
+  const list = sangmuPlayers().map(p => ({ p, t: sangmuOwnerOf(p) }))
     .sort((a, b) => getPlayerOvrMetrics(b.p).current2080 - getPlayerOvrMetrics(a.p).current2080);
   const pit = list.filter(x => isPitcherPos(x.p.pos)).length;
-  const mine = list.filter(x => x.t.id === user.id).length;
+  const mine = list.filter(x => x.t && x.t.id === user.id).length;
   const rows = list.map(({ p, t }) => {
     const m = getPlayerOvrMetrics(p);
     const end = `${p.militaryEndYear || ""}${p.militaryEndMonth ? `.${p.militaryEndMonth}` : ""} 전역`;
-    return actRowHtml(`<div><b class="clickable-name" role="button" tabindex="0" onclick="openPlayerDetailPage(${t.id}, ${t.roster.indexOf(p)}, 'market')">${esc(p.name)}</b> <span class="sub-info">${esc(p.pos)} · ${p.age}세 · ${end}</span></div>
+    const open = t ? `openPlayerDetailPage(${t.id}, ${t.roster.indexOf(p)}, 'market')` : `openFaPlayerPage('SANGMU', ${sangmuFreeIdx(p)})`;
+    return actRowHtml(`<div><b class="clickable-name" role="button" tabindex="0" onclick="${open}">${esc(p.name)}</b> <span class="sub-info">${esc(p.pos)} · ${p.age}세 · ${end}</span></div>
       <div class="trade-meta">현재 ${m.current2080} · 잠재 ${m.potential2080} · 퓨처스 ${st(p)}</div>`,
-      `<span class="${t.id === user.id ? "fa-tag is-asia" : "sub-info"}">${esc(t.id === user.id ? "우리 선수" : t.name)}</span>`);
+      !t ? `<span class="fa-tag is-pre">무소속</span>` : `<span class="${t.id === user.id ? "fa-tag is-asia" : "sub-info"}">${esc(t.id === user.id ? "우리 선수" : t.name)}</span>`);
   }).join("");
   return `<div class="sub-info mb-8">상무 선수는 각 구단 소속 그대로 병역을 이행 중이라 영입·이적할 수 없어요. 선수 이름을 누르면 프로필을 볼 수 있어요.</div>
-    <div class="sub-info mb-8">선수단 ${list.length}명 (투수 ${pit} · 야수 ${list.length - pit}) · 우리 구단 ${mine}명 · 퓨처스 ${sm ? `${sm.w}승 ${sm.l}패` : "-"}</div>
+    <div class="sub-info mb-8">선수단 ${list.length}명 (투수 ${pit} · 야수 ${list.length - pit}) · 우리 구단 ${mine}명 · 무소속 ${list.filter(x => !x.t).length}명 (기수마다 1명 · 전역하면 자유계약 시장으로) · 퓨처스 ${sm ? `${sm.w}승 ${sm.l}패` : "-"}</div>
     ${rows || `<div class="sub-info">복무 중인 선수가 없어요.</div>`}`;
 }
 
@@ -6777,6 +6826,7 @@ function contractActionInfo(p, team) {
       const block = ulsanMoveBlock(getUserTeam(), p);
       return { text: `${ulsanName()} 소속 · 이적료 ${formatWon(ulsanFeeWon(p))} · 올해 남은 이적 인원 ${ulsanMovesLeft()}/${ULSAN_MOVE_LIMIT}명${block ? ` · ${block}` : ""}`, label: "영입하기", fn: `signUlsanPlayer('${p.id}')` };
     }
+    if (kind === "SANGMU") return { text: `상무 복무 중인 무소속 선수 · ${p.militaryEndYear || ""}.${p.militaryEndMonth || 6} 전역 후 자유계약 시장에 나와요.` };
     if (kind === "WAIVER") return { text: `웨이버 공시 중 · 남은 ${e.daysLeft ?? "-"}일. 클레임하면 현재 연봉을 그대로 넘겨받습니다.`, label: (e.claims || []).includes(getUserTeam().id) ? "클레임 취소" : "클레임", fn: `toggleWaiverClaim(${idx});closeDetailPage()` };
     const ask = kind === "FA" ? `희망 ${e.askBonusWon ? `계약금 ${formatEokMan(e.askBonusWon)} + ` : ""}연봉 ${formatEokMan(e.askWon)} × ${e.askYears || 1}년` : `희망 연봉 ${salaryText(p, e.askWon)}`;
     return { text: `${kind === "FA" ? "FA 시장" : "자유계약선수"} · ${ask}`, label: "협상하기", fn: `openNegotiation('${kind}', ${idx})` };
