@@ -1478,3 +1478,24 @@ td.role-cell .role-sub { font-size: 0.85em; opacity: 0.75; white-space: nowrap; 
 .slot-btns button { padding: 8px 12px; font-size: 0.85rem; border-radius: 8px; }
 .slot-btns .btn-main, .slot-btns .btn-sub { flex: 1; }
 .slot-hint { margin: 4px 0 12px; text-align: center; }
+
+/* 신인 드래프트장 */
+.draft-room { max-width: 1100px; }
+.dr-head { display: flex; justify-content: space-between; align-items: center; margin: 4px 0 10px; }
+.dr-title { font-size: 1.15rem; font-weight: 900; }
+.dr-now { padding: 10px 12px; border-radius: var(--radius-md); background: var(--bg-card); border: 1px solid var(--border-color); margin-bottom: 8px; }
+.dr-now.is-mine { border-color: #d4a24c; box-shadow: 0 0 0 1px #d4a24c inset; }
+.dr-turn { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 8px; background: #d4a24c; color: #111; font-weight: 800; font-size: 0.75rem; }
+.dr-actions { display: flex; gap: 6px; margin-bottom: 8px; }
+.dr-actions button { flex: 1; padding: 9px; }
+.dr-grid { display: grid; grid-template-columns: 1fr; gap: 10px; }
+@media (min-width: 820px) { .dr-grid { grid-template-columns: 3fr 2fr; } }
+.dr-col { background: var(--bg-card); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 10px 12px; }
+.dr-filters { display: flex; gap: 6px; margin-bottom: 6px; }
+.dr-list { max-height: 60vh; overflow-y: auto; }
+.dr-pros { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--border-color); }
+.dr-pros:last-child { border-bottom: none; }
+.dr-pros .btn-main { padding: 8px 14px; flex-shrink: 0; }
+.dr-feed-row { padding: 4px 0; font-size: 0.85rem; border-bottom: 1px dashed var(--border-color); }
+.dr-feed-row.is-mine { color: #f3c77a; }
+.dr-slot { display: inline-block; min-width: 48px; font-size: 0.75rem; color: var(--text-sub); }

@@ -3382,7 +3382,11 @@ function runSingleDayStep(options = {}) {
     if (!state.postseason.done) return postseasonDayStep(options);
     advanceNextSeasonYear(); startOffseason(); return null;
   }
-  if (isOffseason()) { offseasonDayStep(); return null; }
+  if (isOffseason()) {
+    if (draftUnfinished() && draftOpenNow()) return null; // 드래프트 날: 드래프트를 마쳐야 다음 날로
+    offseasonDayStep();
+    return null;
+  }
   state.gamesPlayed += 1;
   state.calendarDay = calDay() + 1;
 
@@ -3528,6 +3532,7 @@ function simDays(days, options = {}) {
   if (isSimulatingBatch || isFiredModalOpen()) return;
   luDiscardIfDirty("저장하지 않고 경기 진행");
   if (blockIfRosterShort()) return;
+  if (draftOpenNow()) { openDraftRoom(); return; }
   const untilSeasonEnd = Boolean(options.untilSeasonEnd);
   if (untilSeasonEnd && isRegularSeasonOver()) {
     notify("정규시즌이 끝났습니다. [플레이 볼!]/[+7일]로 포스트시즌과 오프시즌을 진행하세요.");
@@ -3573,6 +3578,7 @@ function simDays(days, options = {}) {
       // 경질 모달이 뜨면 남은 일정은 멈춤
       if (isFiredModalOpen()) { finish(); return; }
       if (!isOffseason() && rosterShortage(getUserTeam())) { finish(); blockIfRosterShort(); return; }
+      if (draftOpenNow()) { finish(); notify(`📋 오늘은 신인 드래프트 날입니다 (${draftDayLabel()}). 드래프트장으로 이동합니다.`); openDraftRoom(); return; }
       if (untilSeasonEnd) {
         if (isRegularSeasonOver() || step > 400) { totalDays = step; break; }
         totalDays = step + Math.max(1, remainingEstimate());
@@ -4714,10 +4720,10 @@ function renderDraftTab() {
   else if (sortMode === "CUR") pool.sort((a, b) => b.rawCur - a.rawCur);
   else pool.sort((a, b) => a.pos.localeCompare(b.pos));
 
-  const myTurn = state.draft && state.draft.year === state.seasonYear && state.draft.cursor < state.draft.picks.length;
+  const myTurn = false; // 지명은 드래프트장에서
   setHtml("rookieDraftStatus",
     `${draftStatusHtml()}<br>내 팀 스카우트 ${scout} (표시 오차 ±${errRange}) · 잔여 유망주 ${pool.length}명
-    ${myTurn ? `<div class="neg-steps mt-6"><button class="btn-sub" onclick="draftPassPick()">이번 지명 포기</button><button class="btn-sub" onclick="draftSimToEnd()">남은 드래프트 자동 진행</button></div>` : ""}`);
+    ${draftOpenNow() ? `<div class="neg-steps mt-6"><button class="btn-main" onclick="openDraftRoom()">🎤 드래프트장 입장</button></div>` : ""}`);
 
   byId("rookieDraftList").innerHTML = pool.length > 0
     ? pool.slice(0, 20).map(r => {
@@ -9088,6 +9094,7 @@ function draftAdvanceToUser() {
 }
 
 function userDraftPick(rookieId) {
+  if (draftUnfinished()) { openDraftRoom(); return; }
   const d = state.draft;
   if (!d || d.year !== state.seasonYear) { notify("진행 중인 신인 드래프트가 없습니다. 시즌이 끝나고 오프시즌이 되면 열립니다."); return; }
   const pk = draftAdvanceToUser();
@@ -9128,9 +9135,153 @@ function draftSimToEnd() {
   renderAll();
 }
 
+/* ---------- 드래프트 날: 12월 셋째 주 월요일 · 드래프트장에서 직접 지명 ---------- */
+// 오프시즌 day 0 = 12월 1일 (seasonYear - 1년)
+function draftDayIndex() {
+  const first = new Date(state.seasonYear - 1, 11, 1);
+  const firstMon = 1 + ((8 - first.getDay()) % 7); // 12월 첫 월요일 날짜
+  return firstMon + 14 - 1;
+}
+function draftDayLabel() { return offseasonDateLabel(draftDayIndex()); }
+function draftUnfinished() { const d = state.draft; return !!(d && d.year === state.seasonYear && d.cursor < d.picks.length); }
+// 드래프트가 열렸는지 (드래프트 날 도착 · 이미 시작한 예전 세이브 포함)
+function draftOpenNow() { return draftUnfinished() && (state.draft.cursor > 0 || (isOffseason() && state.offseason.day >= draftDayIndex())); }
+function draftDaysLeft() { return isOffseason() ? draftDayIndex() - state.offseason.day : null; }
+
+let draftRoom = { timer: null, sort: "POT", pos: "ALL", feed: [] };
+function openDraftRoom() {
+  if (!draftUnfinished()) { notify("진행 중인 신인 드래프트가 없습니다."); return; }
+  if (!draftOpenNow()) { notify(`신인 드래프트는 ${draftDayLabel()}에 열립니다.`); return; }
+  luDiscardIfDirty && luDiscardIfDirty("드래프트장 입장");
+  byId("draftRoomScreen").style.display = "flex";
+  document.body.classList.add("start-open");
+  renderDraftRoom();
+  draftRoomRun(false);
+}
+function closeDraftRoom() {
+  clearTimeout(draftRoom.timer); draftRoom.timer = null;
+  byId("draftRoomScreen").style.display = "none";
+  document.body.classList.remove("start-open");
+  saveNow();
+  renderAll();
+  if (draftUnfinished()) notify(`드래프트가 아직 끝나지 않았습니다. 드래프트를 마쳐야 다음 날로 넘어갈 수 있습니다.\n[드래프트] 탭이나 [플레이 볼!]로 다시 들어오세요.`);
+}
+function draftPickLine(pk) {
+  const t = getTeamById(pk.ownerId);
+  const r = pk.rookieId ? (state.rookiePool || []).find(x => x.id === pk.rookieId) : null;
+  const via = pk.origId !== pk.ownerId ? ` <span class="sub-info">(${esc(teamShort(getTeamById(pk.origId)))} 지명권)</span>` : "";
+  return { t, r, via };
+}
+// AI 지명을 한 장씩 보여 주며 진행. 내 차례가 오면 멈춤 (fast = 한 번에)
+function draftRoomRun(fast) {
+  clearTimeout(draftRoom.timer);
+  const d = state.draft;
+  const user = getUserTeam();
+  const stepOne = () => {
+    if (!draftUnfinished()) { saveNow(); renderDraftRoom(); return; }
+    const pk = d.picks[d.cursor];
+    if (pk.ownerId === user.id) { saveNow(); renderDraftRoom(); return; }
+    aiDraftPick(pk);
+    d.cursor += 1;
+    if (fast) { stepOne(); return; }
+    renderDraftRoom();
+    draftRoom.timer = setTimeout(stepOne, 450);
+  };
+  if (fast) { stepOne(); return; }
+  draftRoom.timer = setTimeout(stepOne, 350);
+}
+function draftRoomPick(rookieId) {
+  const d = state.draft;
+  const pk = d && d.picks[d.cursor];
+  if (!pk || pk.ownerId !== getUserTeam().id) return;
+  const r = (state.rookiePool || []).find(x => x.id === rookieId && x.draftedByTeamId === null);
+  if (!r) return;
+  const p = draftAssign(pk, r);
+  d.cursor += 1;
+  if (!p) notify("보류선수 명단이 꽉 차 지명을 포기했습니다.");
+  renderDraftRoom();
+  draftRoomRun(false);
+}
+function draftRoomPass() {
+  const d = state.draft;
+  const pk = d && d.picks[d.cursor];
+  if (!pk || pk.ownerId !== getUserTeam().id) return;
+  pk.passed = true;
+  d.cursor += 1;
+  renderDraftRoom();
+  draftRoomRun(false);
+}
+function draftRoomAutoRest() {
+  if (!confirm("남은 내 지명을 모두 자동으로 하고 드래프트를 끝까지 진행할까요?")) return;
+  clearTimeout(draftRoom.timer);
+  draftSimToEnd();
+  renderDraftRoom();
+}
+function setDraftRoomSort(v) { draftRoom.sort = v; renderDraftRoom(); }
+function setDraftRoomPos(v) { draftRoom.pos = v; renderDraftRoom(); }
+function renderDraftRoom() {
+  const box = byId("draftRoomBody");
+  if (!box || !state.draft) return;
+  const d = state.draft;
+  const user = getUserTeam();
+  const done = d.cursor >= d.picks.length;
+  const cur = done ? null : d.picks[d.cursor];
+  const myTurn = cur && cur.ownerId === user.id;
+  const scout = user.scoutRating ?? 60;
+  const errRange = Math.max(1, Math.round((100 - scout) / 5));
+  const disp = r => ({
+    cur: toScale20To80(clampInt(r.rawCur + (r.scoutErrorCur % (errRange + 1)), 20, 99, r.rawCur)),
+    pot: toScale20To80(clampInt(r.rawPot + (r.scoutErrorPot % (errRange + 1)), 20, 99, r.rawPot))
+  });
+  let pool = (state.rookiePool || []).filter(r => r.draftedByTeamId === null);
+  if (draftRoom.pos === "P") pool = pool.filter(r => isPitcherPos(r.pos));
+  else if (draftRoom.pos === "B") pool = pool.filter(r => !isPitcherPos(r.pos));
+  pool = pool.map(r => ({ r, ...disp(r) }));
+  if (draftRoom.sort === "CUR") pool.sort((a, b) => b.cur - a.cur || b.pot - a.pot);
+  else pool.sort((a, b) => b.pot - a.pot || b.cur - a.cur);
+  const recent = d.picks.slice(Math.max(0, d.cursor - 10), d.cursor).reverse();
+  const mine = d.picks.filter(pk => pk.ownerId === user.id);
+  const upcoming = d.picks.slice(d.cursor, d.cursor + 6);
+  const totalLeft = d.picks.length - d.cursor;
+  box.innerHTML = `
+    <div class="dr-head">
+      <div><div class="dr-title">${d.year} KBO 신인 드래프트</div><div class="sub-info">${esc(isOffseason() ? offseasonDateLabel(state.offseason.day) : "")} · 총 ${DRAFT_ROUNDS}라운드 · 남은 지명 ${totalLeft}</div></div>
+      <button class="btn-sub" onclick="closeDraftRoom()">나가기</button>
+    </div>
+    <div class="dr-now ${myTurn ? "is-mine" : ""}">
+      ${done ? `<b>🏁 드래프트 종료</b>` : `<span class="sub-info">현재 지명</span> <b>${cur.round}라운드 ${cur.slot}순위</b> · ${esc(getTeamById(cur.ownerId).name)}${myTurn ? ` <span class="dr-turn">내 차례</span>` : ` <span class="sub-info">지명 중…</span>`}`}
+    </div>
+    ${myTurn ? `<div class="dr-actions"><button class="btn-sub" onclick="draftRoomPass()">이번 지명 포기</button><button class="btn-sub" onclick="draftRoomAutoRest()">남은 드래프트 자동 진행</button></div>`
+      : done ? `<div class="dr-actions"><button class="btn-main" onclick="closeDraftRoom()">드래프트 마치기</button></div>` : `<div class="dr-actions"><button class="btn-sub" onclick="draftRoomRun(true)">⏩ 내 차례까지 빠르게</button></div>`}
+    <div class="dr-grid">
+      <div class="dr-col">
+        <div class="section-title">지명 대상 <span class="sub-info">(스카우트 ${scout} · 오차 ±${errRange})</span></div>
+        <div class="dr-filters">
+          <select onchange="setDraftRoomSort(this.value)">${optionsHtml([["POT", "잠재력순"], ["CUR", "현재능력순"]], draftRoom.sort)}</select>
+          <select onchange="setDraftRoomPos(this.value)">${optionsHtml([["ALL", "전체"], ["P", "투수"], ["B", "야수"]], draftRoom.pos)}</select>
+        </div>
+        <div class="dr-list">${pool.slice(0, 40).map(x => `
+          <div class="dr-pros">
+            <div class="dr-pros-main"><b>${esc(x.r.name)}</b> <span class="sub-info">${x.r.pos} · ${x.r.age}세 · ${esc(x.r.college ? `${x.r.college}(대졸)` : x.r.highSchool)}</span>
+              <div class="sub-info">현재 ${x.cur} (${scale20To80ToStars(x.cur).toFixed(1)}★) · 잠재 ${x.pot} (${scale20To80ToStars(x.pot).toFixed(1)}★) · ${esc(x.r.birthRegion)}</div></div>
+            ${myTurn ? `<button class="btn-main" onclick="draftRoomPick('${x.r.id}')">지명</button>` : ""}
+          </div>`).join("") || `<div class="sub-info">남은 유망주가 없습니다.</div>`}</div>
+      </div>
+      <div class="dr-col">
+        <div class="section-title">최근 지명</div>
+        <div class="dr-feed">${recent.map(pk => { const { t, r, via } = draftPickLine(pk); return `<div class="dr-feed-row ${pk.ownerId === user.id ? "is-mine" : ""}"><span class="dr-slot">${pk.round}R ${pk.slot}</span> <b>${esc(teamShort(t))}</b>${via} · ${r ? `${esc(r.name)} <span class="sub-info">${r.pos}</span>` : `<span class="sub-info">지명 포기</span>`}</div>`; }).join("") || `<div class="sub-info">아직 지명이 없습니다.</div>`}</div>
+        ${upcoming.length ? `<div class="section-title mt-8">다음 순서</div><div class="dr-feed">${upcoming.map(pk => `<div class="dr-feed-row ${pk.ownerId === user.id ? "is-mine" : ""}"><span class="dr-slot">${pk.round}R ${pk.slot}</span> ${esc(getTeamById(pk.ownerId).name)}</div>`).join("")}</div>` : ""}
+        <div class="section-title mt-8">우리 팀 지명 (${mine.filter(pk => pk.rookieId).length}명)</div>
+        <div class="dr-feed">${mine.map(pk => { const { r } = draftPickLine(pk); return `<div class="dr-feed-row"><span class="dr-slot">${pk.round}R ${pk.slot}</span> ${r ? `<b>${esc(r.name)}</b> <span class="sub-info">${r.pos} · ${esc(r.college || r.highSchool)}</span>` : pk.passed ? `<span class="sub-info">포기</span>` : `<span class="sub-info">대기</span>`}</div>`; }).join("") || `<div class="sub-info">이번 드래프트 지명권이 없습니다.</div>`}</div>
+      </div>
+    </div>
+`;
+}
+
 function draftStatusHtml() {
   const d = state.draft;
   if (!d || d.year !== state.seasonYear) return "아직 신인 드래프트가 없습니다. 시즌이 끝나면 열립니다. (다음 해 지명권은 지금도 트레이드 가능)";
+  if (draftUnfinished() && !draftOpenNow()) return `${d.year} 신인 드래프트 · <b>${draftDayLabel()}</b> 개최 (D-${draftDaysLeft()}) · 그날 드래프트장에서 직접 지명합니다. 지금은 유망주를 미리 살펴보세요.`;
   const user = getUserTeam();
   const cur = d.picks[d.cursor];
   const mine = d.picks.filter((pk, i) => pk.ownerId === user.id && i >= d.cursor);
@@ -12550,6 +12701,7 @@ function renderHomeSummary(userTeam) {
   const openTalks = (state.salaryTalks || []).filter(x => x.status === "OPEN").length;
   const holdTalks = (state.salaryTalks || []).filter(x => x.status === "UNSIGNED").length;
   if (isOffseason()) alerts.unshift(`🗓️ 오프시즌 ${offseasonDateLabel(state.offseason.day)}${openTalks ? ` · 연봉 미계약 ${openTalks}명 (마감 1월 31일, D-${Math.max(0, SALARY_DEADLINE_DAY - state.offseason.day)})` : " · 연봉 계약 완료"}`);
+  if (isOffseason() && draftUnfinished()) alerts.unshift(draftOpenNow() ? `📋 오늘은 신인 드래프트 날 — [플레이 볼!] 또는 드래프트 탭에서 드래프트장에 입장하세요` : `📋 신인 드래프트 ${draftDayLabel()} (D-${draftDaysLeft()})`);
   if (holdTalks) alerts.push(`📝 미계약 보류선수 ${holdTalks}명 — 계약 전까지 1군 불가`);
   const negoing = (state.freeAgents || []).concat(state.freeAgentPool || []).filter(e => e && e.negStartDay != null).length;
   if (negoing) alerts.push(`🤝 협상 중인 FA/자유계약 선수 ${negoing}명`);
