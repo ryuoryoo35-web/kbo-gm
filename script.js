@@ -1697,7 +1697,7 @@ function chooseCareerRole(s) {
   return r.pitch >= r.hit && r.pitch >= r.field ? (Math.random() < 0.55 ? "투수코치" : Math.random() < 0.4 ? "배터리코치" : Math.random() < 0.5 ? "불펜코치" : "투수 보조 코치") : r.hit >= r.field ? (Math.random() < 0.55 ? "타격코치" : Math.random() < 0.5 ? "작전코치" : "타격 보조 코치") : (Math.random() < 0.5 ? "수비코치" : Math.random() < 0.5 ? "1루 주루코치" : "3루 주루코치");
 }
 // ===== 스카우터: 구단당 1명 · 등번호 없음 · 코치 명단에서 제외 (team.scouter) =====
-const SCOUT_BUDGET_MIN = 50000000, SCOUT_BUDGET_MAX = 500000000, SCOUT_BUDGET_STEP = 50000000;
+const SCOUT_BUDGET_MIN = 50000000, SCOUT_BUDGET_MAX = 500000000, SCOUT_BUDGET_STEP = 50000000, SCOUT_BUDGET_DEFAULT = 300000000;
 const SCOUT_AREAS = [["scoutAma", "아마추어"], ["scoutPro", "프로"], ["scoutIntl", "해외"]];
 const SCOUT_STYLES = {
   "아마추어 발굴형": { b: { scoutAma: 8, scoutPro: -3, scoutIntl: -3 }, desc: "신인 드래프트·육성 테스트 선수를 정확히 봐요" },
@@ -1745,7 +1745,7 @@ function setupScouter(team, s) {
 }
 function ensureTeamScouter(team) {
   if (!team) return;
-  if (typeof team.scoutBudgetWon !== "number") team.scoutBudgetWon = team.isUser ? SCOUT_BUDGET_MIN : rand(1, 4) * SCOUT_BUDGET_STEP;
+  if (typeof team.scoutBudgetWon !== "number" || team.scoutBudgetV !== 1) { team.scoutBudgetWon = SCOUT_BUDGET_DEFAULT; team.scoutBudgetV = 1; } // 기본 3억
   team.scoutBudgetWon = clampScoutBudget(team.scoutBudgetWon);
   const st = getSecondTeamForFirstTeam(team);
   const found = [];
@@ -13620,7 +13620,7 @@ function renderScoutPanel() {
     <div class="section-title">스카우터 <span class="sub-info">(구단당 1명 · 코치 명단·등번호 없음)</span></div>
     ${cur}
     <div class="section-title mt-10">스카우트 비용 <span class="sub-info">(연간 · 운영 예산에서 차감)</span></div>
-    <div class="filter-row"><select id="scoutBudgetSel" aria-label="스카우트 비용" onchange="setScoutBudget(this.value)">${optionsHtml(budgetOpts, String(team.scoutBudgetWon))}</select>
+    <div class="filter-row"><select id="scoutBudgetSel" aria-label="스카우트 비용" onchange="setScoutBudget(this.value)">${optionsHtml(budgetOpts.map(([v, l]) => [v, Number(v) === SCOUT_BUDGET_DEFAULT ? `${l} (기본)` : l]), String(team.scoutBudgetWon))}</select>
       <span class="sub-info">비용 효과 <b class="money-pos">+${bonus}</b> · 스카우터 능력이 좋을수록 같은 비용으로 더 큰 효과</span></div>
     <div class="section-title mt-10">선수 선호 <span class="sub-info">(팀 방향 '${TEAM_DIRECTIONS[teamDirectionOf(team)].label}' 기준 · 신인·2차 드래프트 추천에 반영 · 부족한 포지션 우선)</span></div>
     <div class="scout-pref" style="--n:5">${SCOUT_PREFS.map((x, i) => `<button class="${scoutPrefOf(team) === i ? "btn-main" : "btn-sub"} btn-xs" onclick="setScoutPref(${i})">${x.label.replace(/ (매우 )?선호$/, "<br>$1선호")}</button>`).join("")}</div>
