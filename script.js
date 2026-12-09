@@ -3748,6 +3748,7 @@ function futuresExtraTeams() {
   if (u && (!Array.isArray(u.roster) || !u.roster.length)) { u.roster = []; refillUlsanRoster(u); }
   return state.futuresExtra;
 }
+function ulsanName() { const u = (state.futuresExtra || []).find(t => t.extra === "ULSAN"); return (u && u.name) || ULSAN_NAME; }
 function ulsanTeam() { return futuresExtraTeams().find(t => t.extra === "ULSAN"); }
 function sangmuPlayers() {
   return (state.teams || []).flatMap(t => t.roster.filter(p => p.military === "복무중" && (p.militaryBranch || "상무") === "상무"));
@@ -3930,11 +3931,11 @@ function doUlsanMove(team, p) {
   ulsanMovesLeft(); u.moves.n += 1;
   team.tradeCashWon = (team.tradeCashWon || 0) + fee;
   const sal = p.isForeign ? p.salaryWon : Math.max(MIN_SALARY_WON, Math.round((MIN_SALARY_WON + fee * 0.4) / 1000000) * 1000000);
-  addCareerEvent(p, `${ULSAN_NAME} 입단`, { name: ULSAN_NAME }, p.ulsanSince || state.seasonYear);
+  addCareerEvent(p, `${ulsanName()} 입단`, { name: ulsanName() }, p.ulsanSince || state.seasonYear);
   delete p.ulsanSince;
-  addPlayerToTeam(team, p, sal, `${ULSAN_NAME}에서 이적`);
+  addPlayerToTeam(team, p, sal, `${ulsanName()}에서 이적`);
   ensureTeamBoardAndBudget(team);
-  pushLeagueNews("영입", { 팀: team.name, 선수: `${p.name}(${p.pos}) ← ${ULSAN_NAME} · 이적료 ${formatWon(fee)}`, 금액: salaryText(p), 출신지역: "", 출신고: "", 출신대: "" });
+  pushLeagueNews("영입", { 팀: team.name, 선수: `${p.name}(${p.pos}) ← ${ulsanName()} · 이적료 ${formatWon(fee)}`, 금액: salaryText(p), 출신지역: "", 출신고: "", 출신대: "" });
   return fee;
 }
 function signUlsanPlayer(pid) {
@@ -3944,7 +3945,7 @@ function signUlsanPlayer(pid) {
   const block = ulsanMoveBlock(team, p);
   if (block) { notify(block); return; }
   const fee = ulsanFeeWon(p);
-  if (!confirm(`${p.name}(${p.pos} · ${p.age}세)을(를) ${ULSAN_NAME}에서 데려올까요?\n\n이적료 ${formatWon(fee)} (예산에서 빠짐)\n올해 남은 울산 이적 인원: ${ulsanMovesLeft()}명\n\n영입 선수는 2군에 등록됩니다.`)) return;
+  if (!confirm(`${p.name}(${p.pos} · ${p.age}세)을(를) ${ulsanName()}에서 데려올까요?\n\n이적료 ${formatWon(fee)} (예산에서 빠짐)\n올해 남은 울산 이적 인원: ${ulsanMovesLeft()}명\n\n영입 선수는 2군에 등록됩니다.`)) return;
   doUlsanMove(team, p);
   refillUlsanRoster(u);
   saveNow(); renderAll();
@@ -3977,6 +3978,61 @@ function ulsanNewSeason() {
   });
   refillUlsanRoster(u);
 }
+// ===== 프런트 › 구단 정보: 상무·울산 편집 =====
+function futuresExtraEditorHtml(x) {
+  if (!x) return "";
+  const isU = x.extra === "ULSAN";
+  const pool = isU ? x.roster || [] : sangmuPlayers();
+  const parks = futuresStadiumList();
+  const parkCur = x.city || (isU ? "울산 문수야구장" : "문경 상무 야구장");
+  const colors = x.colors || (isU ? ["#0B3C7A", "#F2A900"] : ["#3B5323", "#C9A227"]);
+  const roster = [...pool].sort((a, b) => (isPitcherPos(a.pos) - isPitcherPos(b.pos)) || getPlayerOvrMetrics(b).current2080 - getPlayerOvrMetrics(a).current2080).map(p => {
+    const m = getPlayerOvrMetrics(p);
+    const owner = isU ? null : sangmuOwnerOf(p);
+    return `<div class="trade-row"><span class="trade-name">${isU ? `<input type="text" class="fx-name" maxlength="12" value="${esc(p.name)}" onchange="fxRenamePlayer('${p.id}', this.value)" />` : `<b>${esc(p.name)}</b>`}
+      <span class="sub-info">${esc(p.pos)} · ${p.age}세${p.isForeign ? ` · ${esc(p.nationality)}` : ""}${owner ? ` · ${esc(owner.name)} · ${p.militaryEndYear || ""}${p.militaryEndMonth ? `.${p.militaryEndMonth}` : ""} 전역` : ""}</span></span>
+      <span class="trade-meta">현재 ${m.current2080} · 잠재 ${m.potential2080}</span>
+      ${isU ? `<button class="btn-xs btn-sub" onclick="fxReleaseUlsan('${p.id}')">방출</button>` : ""}</div>`;
+  }).join("");
+  return `<div class="section-title">${esc(x.name)} <span class="sub-info">${isU ? "독립구단" : "국군체육부대"} · 퓨처스 ${x.w}승 ${x.l}패</span></div>
+    <div class="grid-2">
+      <div class="field"><label for="fxName">구단명</label><input type="text" id="fxName" maxlength="20" value="${esc(x.name)}" /></div>
+      <div class="field"><label for="fxPark">홈구장</label><select id="fxPark">${stadiumOptionsHtml(parks, parkCur)}</select></div>
+      <div class="field"><label for="fxMgr">감독 이름</label><input type="text" id="fxMgr" maxlength="12" value="${esc(x.managerName || "")}" placeholder="예: 김감독" /></div>
+      <div class="field"><label>팀 색상</label><div class="filter-row"><input type="color" id="fxC1" value="${esc(colors[0])}" /><input type="color" id="fxC2" value="${esc(colors[1])}" /></div></div>
+    </div>
+    <button class="btn-main btn-block mt-6" onclick="saveFuturesExtra('${x.extra}')">${esc(x.name)} 정보 저장</button>
+    <div class="section-title mt-10">선수단 ${pool.length}명</div>
+    <div class="sub-info mb-6">${isU ? `선수 이름을 바로 고칠 수 있어요. 방출하면 새 선수가 입단해 ${ULSAN_ROSTER_SIZE}명을 맞춰요. 외국인 ${pool.filter(p => p.isForeign).length}/${ULSAN_FOREIGN_MAX}명.` : "상무 선수는 원소속 구단 선수예요. 이름·능력은 각 구단 선수단에서 고칠 수 있어요."}</div>
+    ${roster || `<div class="sub-info">선수가 없어요.</div>`}`;
+}
+function saveFuturesExtra(kind) {
+  const x = futuresExtraTeams().find(t => t.extra === kind);
+  if (!x) return;
+  const name = getVal("fxName").trim();
+  if (!name) { notify("구단명을 입력해 주세요."); return; }
+  if (state.teams.some(t => t.name === name) || (state.secondTeams || []).some(t => t.name === name) || futuresExtraTeams().some(t => t !== x && t.name === name)) { notify("다른 구단과 같은 이름은 쓸 수 없어요."); return; }
+  x.name = name;
+  x.city = getVal("fxPark") || x.city;
+  x.managerName = getVal("fxMgr").trim();
+  x.colors = [getVal("fxC1") || "#333333", getVal("fxC2") || "#999999"];
+  saveToStorage(); renderAll();
+  notify(`${name} 정보를 저장했어요.`);
+}
+function fxRenamePlayer(pid, v) {
+  const p = (ulsanTeam().roster || []).find(x => x.id === pid);
+  const n = String(v || "").trim();
+  if (!p || !n) return;
+  p.name = n; saveToStorage();
+}
+function fxReleaseUlsan(pid) {
+  const u = ulsanTeam();
+  const p = u.roster.find(x => x.id === pid);
+  if (!p || !confirm(`${p.name}을(를) ${u.name}에서 방출할까요? 빈자리는 새 선수로 채워져요.`)) return;
+  u.roster = u.roster.filter(x => x.id !== pid);
+  refillUlsanRoster(u);
+  saveToStorage(); renderAll();
+}
 function ulsanMarketHtml() {
   const team = getUserTeam(), u = ulsanTeam();
   const open = ulsanWindowOpen(), left = ulsanMovesLeft();
@@ -3993,7 +4049,7 @@ function ulsanMarketHtml() {
       <span class="trade-meta">현재 ${m.current2080} · 잠재 ${m.potential2080} · 퓨처스 ${st(p)} · 이적료 ${formatWon(ulsanFeeWon(p))}</span>
       <button class="btn-xs ${block ? "btn-sub" : "btn-main"}" ${block ? `title="${esc(block)}"` : ""} onclick="signUlsanPlayer('${p.id}')">영입</button></div>`;
   }).join("");
-  return `<div class="sub-info mb-8">${ULSAN_NAME}는 퓨처스리그에 참가하는 독립구단이에요. 1군 구단은 이적료를 내고 선수를 데려올 수 있어요.<br>
+  return `<div class="sub-info mb-8">${ulsanName()}는 퓨처스리그에 참가하는 독립구단이에요. 1군 구단은 이적료를 내고 선수를 데려올 수 있어요.<br>
     영입 기간: 포스트시즌 끝난 다음 날 ~ 7월 31일 · ${open ? "<b class='money-pos'>지금 영입 가능</b>" : "<span class='res-loss'>지금은 영입 기간이 아니에요</span>"} · 올해 남은 이적 인원 <b>${left}/${ULSAN_MOVE_LIMIT}명</b> (리그 전체)</div>
     <div class="sub-info mb-8">선수단 ${u.roster.length}명 · 외국인 ${u.roster.filter(p => p.isForeign).length}/${ULSAN_FOREIGN_MAX}명 · 퓨처스 ${u.w}승 ${u.l}패</div>${rows}`;
 }
@@ -4619,9 +4675,11 @@ function renderFront() {
       + frontEventsHistoryHtml("STAFF", "📒 연도별 인사 기록", "인사 기록이 없습니다. (코치 영입·해고·교체·재계약·계약 만료가 자동으로 쌓입니다)"));
   } else if (activeFrontSubTab === "TEAMINFO") {
     const sel = byId("frontTeamInfoSelect");
-    const cur = sel && sel.value !== "" ? Number(sel.value) : team.id;
-    if (sel) sel.innerHTML = optionsHtml(state.teams.map(t => [String(t.id), `${t.name}${t.isUser ? " ★" : ""}`]), String(cur));
-    const t = getTeamById(cur) || team;
+    const raw = sel && sel.value !== "" ? sel.value : String(team.id);
+    const extras = futuresExtraTeams();
+    if (sel) sel.innerHTML = optionsHtml([...state.teams.map(t => [String(t.id), `${t.name}${t.isUser ? " ★" : ""}`]), ...extras.map(x => [`X:${x.extra}`, `${x.name} (퓨처스)`])], raw);
+    if (raw.startsWith("X:")) { setHtml("frontTeamInfoBox", futuresExtraEditorHtml(extras.find(x => `X:${x.extra}` === raw))); return; }
+    const t = getTeamById(Number(raw)) || team;
     setHtml("frontTeamInfoBox", teamInfoHtml(t) + `<button class="btn-main btn-block mt-10" onclick="openTeamDetailPage(${t.id}, 'front', true)">✏️ 구단 정보 수정 (${esc(t.name)})</button>
       <div class="sub-info mt-6">구단명·연고지·구장·파크팩터·색상·영구결번·2군·구단주 정보를 수정할 수 있어요. 순위표에서 구단을 누르면 정보만 볼 수 있어요.</div>`);
   } else if (activeFrontSubTab === "MIL") {
@@ -4801,7 +4859,7 @@ function renderStandings() {
 
   const sTeams = sortByWinPct([...(state.secondTeams || []), ...futuresExtraTeams()]);
   setHtml("secondStandingsBody", sTeams.map((st, idx) => {
-    const ft = st.extra ? { name: st.extra === "SANGMU" ? "국군체육부대" : "독립구단" } : getFirstTeamByCode(st.firstTeamCode);
+    const ft = st.extra ? { name: st.extra === "SANGMU" ? "-" : "독립구단" } : getFirstTeamByCode(st.firstTeamCode);
     return `
       <tr>
         <td>${idx + 1}</td>
