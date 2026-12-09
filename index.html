@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=5.49.0" />
+  <link rel="stylesheet" href="style.css?v=5.50.0" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -696,7 +696,8 @@
             </div>
             <div class="field">
               <label for="tBasicCity">연고지 / 홈구장</label>
-              <input type="text" id="tBasicCity" maxlength="24" />
+              <select id="tBasicCity" onchange="onStadiumPick(this.value)"></select>
+              <div class="sub-info" id="tBasicCityHint"></div>
             </div>
             <div class="field">
               <label for="tBasicShort">약칭 (이니셜 · 영어 또는 한글, 최대 4자)</label>
@@ -766,7 +767,7 @@
             </div>
             <div class="field">
               <label for="tBasic2City">2군 연고지 / 홈구장</label>
-              <input type="text" id="tBasic2City" maxlength="24" placeholder="예: 경산 볼파크" />
+              <select id="tBasic2City"></select>
             </div>
           </div>
           <button class="btn-main btn-block mt-10" onclick="saveTeamBasicEditor()">구단 기본 정보 저장</button>
@@ -1225,6 +1226,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=5.49.0" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=5.50.0" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>

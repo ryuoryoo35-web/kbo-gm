@@ -3851,7 +3851,7 @@ function runSingleDayStep(options = {}) {
     }
   });
 
-  // 오늘의 대진: 정규 경기일은 10팀 무작위 5경기, 잔여 일정일은 우천 순연 경기만 (팀당 하루 1경기)
+// 오늘의 대진: 정규 경기일은 10팀 무작위 5경기, 잔여 일정일은 우천 순연 경기만 (팀당 하루 1경기)
   const matchups = [];
   if (!isMakeupDay) {
     const shuffled = [...state.teams].sort(() => Math.random() - 0.5);
@@ -3859,11 +3859,15 @@ function runSingleDayStep(options = {}) {
       const isHomeA = (i / 2 + state.gamesPlayed) % 2 === 0;
       matchups.push({ home: isHomeA ? shuffled[i] : shuffled[i + 1], away: isHomeA ? shuffled[i + 1] : shuffled[i] });
     }
+    fixSharedStadiumHomes(matchups);
   } else {
     const busy = new Set();
     const remaining = [];
+    const usedParks = new Set();
     (state.postponedGames || []).forEach(g => {
-      if (g.year === state.seasonYear && !busy.has(g.homeId) && !busy.has(g.awayId)) {
+      const park = stadiumKeyOf(getTeamById(g.homeId));
+      if (g.year === state.seasonYear && !busy.has(g.homeId) && !busy.has(g.awayId) && !(park && usedParks.has(park))) {
+        if (park) usedParks.add(park);
         busy.add(g.homeId);
         busy.add(g.awayId);
         matchups.push({ home: getTeamById(g.homeId), away: getTeamById(g.awayId) });
@@ -5832,8 +5836,9 @@ function renderTeamDetailPage() {
   { const pf = getParkFactor(team); setVal("tBasicParkR", pf.r); setVal("tBasicParkHr", pf.hr); }
   const st2 = getSecondTeamForFirstTeam(team);
   setVal("tBasic2Name", st2 ? st2.name : "");
-  setVal("tBasic2City", st2 ? (st2.city || "") : "");
-  setVal("tBasicCity", team.city || "");
+  setHtml("tBasic2City", stadiumOptionsHtml(FUTURES_STADIUMS, st2 ? (st2.city || FUTURES_STADIUMS[FUTURES_DEFAULT_BY_TEAM[team.id] ?? 0]) : ""));
+  setHtml("tBasicCity", stadiumOptionsHtml(STADIUMS, team.city || ""));
+  { const share = stadiumSharers(team); setText("tBasicCityHint", share.length ? `${share.map(t => t.name).join(", ")}와(과) 같은 구장을 써요.` : ""); }
   setVal("tBasicHomeRegion", team.homeRegion || "서울");
   setVal("tBasicStadiumCap", team.stadiumCap || 20000);
   { const o = ensureOwnerProfile(team); ensureOwnerGoal(team);
@@ -5972,9 +5977,12 @@ function teamShort(t) {
 }
 function saveTeamBasicEditor() {
   const team = getTeamById(detailCtx.teamId);
+  const oldCityForPark = team.city;
   const nameVal = getVal("tBasicName").trim();
   if (nameVal) team.name = nameVal;
-  team.city = getVal("tBasicCity").trim() || team.city;
+  const newCity = getVal("tBasicCity").trim() || team.city;
+  if (newCity !== team.city) { team.parkR = undefined; team.parkHr = undefined; } // 구장을 바꾸면 파크팩터는 새 구장 기본값
+  team.city = newCity;
   const shortVal = getVal("tBasicShort").trim().slice(0, 4);
   team.shortName = shortVal || null;
   const region = getVal("tBasicHomeRegion", team.homeRegion);
@@ -5988,6 +5996,7 @@ function saveTeamBasicEditor() {
     const os = getVal("tOwnerSpend", o.spend); if (OWNER_SPEND[os]) o.spend = os;
     o.trust = clampInt(getVal("tOwnerTrust"), 0, 100, o.trust ?? 60);
     ensureOwnerGoal(team); }
+  if (team.parkR === undefined && team.parkHr === undefined && newCity !== oldCityForPark) { /* 새 구장 기본값 사용 */ } else
   { const d = parkPresetFor(team), r = clampInt(getVal("tBasicParkR"), 80, 125, d.r), hr = clampInt(getVal("tBasicParkHr"), 60, 150, d.hr);
     team.parkR = r === d.r ? undefined : r; team.parkHr = hr === d.hr ? undefined : hr; }
   team.colors = [1, 2, 3].map(i => normalizeHex(getVal(`tBasicColor${i}`)) || team.colors[i - 1]);
@@ -9460,6 +9469,56 @@ const PARK_FACTOR_PRESETS = [
   ["고척", 96, 88], ["잠실", 92, 74], ["수원", 104, 110], ["위즈파크", 104, 110], ["문학", 103, 118], ["랜더스필드", 103, 118],
   ["한화생명", 101, 104], ["이글스파크", 101, 104], ["라이온즈파크", 108, 126], ["챔피언스필드", 103, 100], ["사직", 98, 92], ["NC파크", 102, 106]
 ];
+// ===== 홈구장 목록 (구단 에디터 드롭다운) =====
+// [이름(=team.city), 수용 인원, 지역]
+const STADIUMS = [
+  ["서울 고척", 16000, "서울"], ["서울 잠실", 25000, "서울"], ["수원 KT위즈파크", 20000, "경기"], ["인천 문학", 23000, "인천"],
+  ["대전 한화생명", 20000, "대전"], ["대구 삼성라이온즈파크", 24000, "대구"], ["광주 챔피언스필드", 20500, "광주"],
+  ["부산 사직", 24500, "부산"], ["창원 NC파크", 18000, "경남"], ["청주 야구장", 10000, "충북"], ["포항 야구장", 12000, "경북"], ["울산 문수야구장", 12000, "경남"]
+];
+const FUTURES_STADIUMS = [
+  "고양 국가대표 야구훈련장", "이천 챔피언스파크", "이천 베어스파크", "익산 야구장", "강화 퓨처스필드", "서산 퓨처스 훈련장",
+  "경산 볼파크", "함평 챌린저스필드", "김해 상동 야구장", "창원 마산 야구장", "문경 상무 야구장"
+];
+const FUTURES_DEFAULT_BY_TEAM = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]; // 구단 순서대로 위 목록의 기본 2군 구장
+function stadiumKeyOf(team) { return String((team && (team.stadium || team.city)) || "").trim(); }
+function stadiumOptionsHtml(list, cur) {
+  const names = list.map(x => (Array.isArray(x) ? x[0] : x));
+  const extra = cur && !names.includes(cur) ? [cur] : []; // 예전에 직접 적은 이름은 그대로 선택지에 남김
+  return [...names, ...extra].map(n => `<option value="${esc(n)}"${n === cur ? " selected" : ""}>${esc(n)}</option>`).join("");
+}
+function stadiumSharers(team) { const k = stadiumKeyOf(team); return k ? state.teams.filter(t => t !== team && stadiumKeyOf(t) === k) : []; }
+function onStadiumPick(name) {
+  const s = STADIUMS.find(x => x[0] === name);
+  if (s) { setVal("tBasicStadiumCap", s[1]); if (REGIONS.includes(s[2])) setVal("tBasicHomeRegion", s[2]); }
+  { const d = parkPresetFor({ city: name }); setVal("tBasicParkR", d.r); setVal("tBasicParkHr", d.hr); }
+  const team = getTeamById(detailCtx.teamId);
+  const share = state.teams.filter(t => t !== team && stadiumKeyOf(t) === name);
+  setText("tBasicCityHint", share.length ? `${share.map(t => t.name).join(", ")}와(과) 같은 구장을 써요. 같은 날 두 팀이 동시에 홈경기를 치르지 않게 일정이 짜여요.` : "수용 인원과 연고 지역이 구장에 맞춰 바뀌어요.");
+}
+// 같은 구장을 쓰는 두 팀(예: 잠실)이 같은 날 둘 다 홈이면 한 경기의 홈·원정을 바꿈
+// 시즌 동안 홈경기 수가 적은 팀이 홈을 가져가서 양쪽 홈경기 수가 비슷하게 유지됨
+let sharedHomeTally = { year: 0, n: {} };
+function fixSharedStadiumHomes(matchups) {
+  const yr = state.seasonYear;
+  if (sharedHomeTally.year !== yr) sharedHomeTally = { year: yr, n: {} };
+  const tally = sharedHomeTally.n;
+  const groups = new Map();
+  matchups.forEach(m => { const k = stadiumKeyOf(m.home); if (k) { if (!groups.has(k)) groups.set(k, []); groups.get(k).push(m); } });
+  const usedParks = new Set(groups.keys());
+  groups.forEach((list, k) => {
+    if (list.length < 2) return;
+    list.sort((x, y) => (tally[x.home.id] || 0) - (tally[y.home.id] || 0));
+    list.slice(1).forEach(m => {
+      const awayK = stadiumKeyOf(m.away);
+      if (awayK && usedParks.has(awayK) && awayK !== k) return; // 바꿔도 또 겹치면 그대로 둠(10팀 구조상 거의 없음)
+      const h = m.home; m.home = m.away; m.away = h;
+      if (awayK) usedParks.add(awayK);
+    });
+  });
+  matchups.forEach(m => { if (stadiumSharersCount(m.home) > 0) tally[m.home.id] = (tally[m.home.id] || 0) + 1; });
+}
+function stadiumSharersCount(team) { const k = stadiumKeyOf(team); return k ? state.teams.filter(t => t !== team && stadiumKeyOf(t) === k).length : 0; }
 function parkPresetFor(team) {
   const name = `${(team && (team.stadium || team.city)) || ""}`;
   const hit = PARK_FACTOR_PRESETS.find(([k]) => name.includes(k));
