@@ -1589,3 +1589,5 @@ td.role-cell { word-break: keep-all; min-width: 4.5em; }
 .tag-pick .btn-xs { min-width: 64px; }
 /* 라인업: 구단·1군/2군·AI 추천·저장·투수/야수 탭 영역을 헤더 아래에 고정 */
 .lineup-sticky { position: sticky; top: var(--topbar-h, 0px); z-index: 20; background: var(--bg-card); box-shadow: 0 6px 12px -8px rgba(0, 0, 0, 0.7); }
+/* 선수 상세: 돌아가기 · 선수 이름 카드 · 탭을 헤더 아래에 고정 */
+.pd-sticky { position: sticky; top: var(--topbar-h, 0px); z-index: 15; background: var(--bg-card); margin: -4px -4px 0; padding: 4px 4px 2px; box-shadow: 0 8px 12px -10px rgba(0, 0, 0, 0.8); }
