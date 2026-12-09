@@ -18,6 +18,9 @@ const FIRST_SQUAD_LIMIT = 29; // 2026년 1군 등록 29명 · 출장 27명
 const SEPT_FIRST_SQUAD_LIMIT = 34; // 9월 확대 엔트리 +5명 (기존 방식 유지)
 const GAME_ENTRY_LIMIT = 27;
 const RESERVE_LIST_LIMIT = 68; // 2026년 아시아쿼터 도입으로 소속선수 정원 65 → 68명
+// 보류선수(소속선수) 정원 계산: 군보류·육성선수 제외
+const countsTowardReserve = p => p.level !== "군보류" && !p.isDevelopmental;
+const reserveCount = team => (team.roster || []).filter(countsTowardReserve).length;
 
 const REGIONS = [
   "서울", "부산", "대구", "광주", "대전", "인천",
@@ -448,6 +451,7 @@ function normalizeAllSalaries() {
     if (!p || typeof p.salaryWon !== "number") return;
     const r = roundSalaryFor(p, p.salaryWon);
     if (r !== p.salaryWon) p.salaryWon = Math.max(MIN_SALARY_WON, r);
+    if (p.salaryWon < MIN_SALARY_WON) p.salaryWon = MIN_SALARY_WON; // 육성선수 포함 최저연봉 보장
     if (p.contract && typeof p.contract.salary === "number") p.contract.salary = p.salaryWon;
   };
   const fixS = st => { if (st && typeof st.salaryWon === "number") st.salaryWon = Math.max(1000000, Math.round(st.salaryWon / 1000000) * 1000000); };
@@ -1447,12 +1451,7 @@ function ensureTeamRosterRulesState(team) {
 
   team.roster.forEach((p, idx) => ensurePlayerShape(p, idx, team)); // 내부에서 migratePlayerRosterFields까지 처리
 
-  // 군보류 제외 보류선수 총 65명 제한
-  const activeReserve = team.roster.filter(p => p.level !== "군보류");
-  if (activeReserve.length > RESERVE_LIST_LIMIT) {
-    const overflowIds = new Set(activeReserve.slice(RESERVE_LIST_LIMIT).map(p => p.id));
-    team.roster = team.roster.filter(p => !overflowIds.has(p.id));
-  }
+  // 보류선수 68명 제한 (군보류·육성 제외): 예전엔 초과분을 몰래 지웠음 → 내 구단은 정리 창, AI는 하위 선수 방출로 처리 (여기서는 지우지 않음)
 
   // 외국인 규정 정리 (예전 세이브: 구단당 외국인 7명 생성 + 정리 후에도 국적 때문에 다시 외국인으로 돌아가던 문제)
   if (typeof team.asiaSwapsLeft !== "number") team.asiaSwapsLeft = FOREIGN_RULES.asiaSwaps;
@@ -4114,10 +4113,11 @@ function renderRoster() {
   const counts = { "1군": 0, "2군": 0, IL: 0, "군보류": 0 };
   let il10 = 0, il60 = 0;
   team.roster.forEach(p => { counts[p.level] = (counts[p.level] || 0) + 1; if (p.level === "IL") { if (injuryIl(p.injury, p) === 60) il60++; else il10++; } });
-  const reserveCnt = team.roster.length - counts["군보류"];
+  const reserveCnt = reserveCount(team);
+  const devCnt = team.roster.filter(p => p.isDevelopmental && p.level !== "군보류").length;
 
   setText("rosterSquadCounts",
-    `1군 ${counts["1군"]}/${getActiveFirstSquadLimit()}명(출전 ${GAME_ENTRY_LIMIT}명) · 2군 ${counts["2군"]}명 · IL-10 ${il10}명 · IL-60 ${il60}명 · 군보류 ${counts["군보류"]}명 · 보류 ${reserveCnt}/${RESERVE_LIST_LIMIT}`);
+    `1군 ${counts["1군"]}/${getActiveFirstSquadLimit()}명(출전 ${GAME_ENTRY_LIMIT}명) · 2군 ${counts["2군"]}명 · IL-10 ${il10}명 · IL-60 ${il60}명 · 군보류 ${counts["군보류"]}명 · 보류 ${reserveCnt}/${RESERVE_LIST_LIMIT}${devCnt ? ` · 육성 ${devCnt}명` : ""}`);
 
   const filtered = team.roster
     .map((p, idx) => ({ p, idx }))
@@ -4186,7 +4186,7 @@ function renderRoster() {
           <span class="clickable-name" onclick="openPlayerDetailPage(${team.id}, ${idx}, 'roster')">${esc(p.name)}</span> <span class="sub-info">/ ${handText(p)}</span>
           <div class="sub-info">${p.age}세 · <span class="stars">${starGlyphs(ovr.currentStars)}</span></div>
         </td>
-        <td><span class="${p.level === "1군" ? "tag-1st" : p.level === "IL" ? "tag-il" : "tag-2nd"}" ${p.injury ? `title="${esc(injuryStatusText(p.injury, p))}"` : ""}>${ilLabel(p)}</span>${p.injury ? `<div class="sub-info ${isHurt(p) && p.level !== "IL" ? "res-loss" : ""}">${isHurt(p) && p.level !== "IL" ? "🩹 출전 불가 · " : ""}${esc(injuryName(p.injury))}</div>` : ""}</td>
+        <td><span class="${p.level === "1군" ? "tag-1st" : p.level === "IL" ? "tag-il" : "tag-2nd"}" ${p.injury ? `title="${esc(injuryStatusText(p.injury, p))}"` : ""}>${ilLabel(p)}</span>${p.isDevelopmental ? ` <span class="tag-dev">육성</span>` : ""}${p.injury ? `<div class="sub-info ${isHurt(p) && p.level !== "IL" ? "res-loss" : ""}">${isHurt(p) && p.level !== "IL" ? "🩹 출전 불가 · " : ""}${esc(injuryName(p.injury))}</div>` : ""}</td>
         <td>${p.pos}</td>
         <td><div>${bodyText}</div><div class="sub-info">${originText}</div></td>
         <td>${salaryText(p)}</td>
@@ -4195,6 +4195,7 @@ function renderRoster() {
           ${p.level === "IL" ? (ilReady(p) && team.isUser ? `<button class="btn-xs" onclick="activateFromIl(${team.id}, '${p.id}', '1군')">1군 등록</button> <button class="btn-xs" onclick="activateFromIl(${team.id}, '${p.id}', '2군')">2군</button>` : `<span class="sub-info">${p.injury && p.injury.daysLeft > 0 ? `회복 ${p.injury.daysLeft}일` : p.injury ? `등록 ${p.injury.ilLeft}일` : ""}</span>`)
             : `<button class="btn-xs" onclick="togglePlayerSquad(${team.id}, '${p.id}')">${p.level === "1군" ? "말소" : "등록"}</button>`}
           ${isHurt(p) && p.level !== "IL" && team.isUser ? `<button class="btn-xs btn-danger-xs" onclick="openInjuryRegister(${team.id}, '${p.id}')">🩹 IL 등록</button>` : ""}
+          ${p.isDevelopmental && team.isUser ? `<button class="btn-xs" onclick="convertDevelopmental(${team.id}, '${p.id}')">정식 전환</button>` : ""}
           <button class="btn-xs ${compareIds.includes(p.id) ? "is-on" : ""}" onclick="toggleCompare('${p.id}')">${compareIds.includes(p.id) ? "비교 ✓" : "비교"}</button>
           ${earlyReturnBtn}
         </td>
@@ -5532,7 +5533,7 @@ function renderPlayerProfileHtml(p, team) {
     <div class="pd-hero">
       <div class="pd-hero-name"><span class="pd-num">#${p.number}</span> ${esc(p.name)}${p.nickname ? ` <span class="pd-nick">"${esc(p.nickname)}"</span>` : ""}</div>
       <div class="pd-hero-sub">${posKorean(p)} | ${esc(team.name)} | ${handText(p)} | ${p.age}세 | ${p.heightCm || "-"}cm · ${p.weightKg || "-"}kg | 연봉 ${salaryText(p)}</div>
-      ${team.id !== -1 ? `<div class="mt-6">${team.isUser ? `<button class="btn-xs btn-danger-xs" onclick="releaseUserPlayer('${p.id}', true)">✂️ 방출</button> ` : ""}<button class="btn-xs" onclick="toggleCompare('${p.id}')">${compareIds.includes(p.id) ? "✓ 비교 목록에 있음" : "+ 선수 비교에 추가"}</button>${compareIds.length ? ` <button class="btn-xs" onclick="openCompare()">비교 보기 (${compareIds.length})</button>` : ""}</div>` : ""}
+      ${team.id !== -1 ? `<div class="mt-6">${team.isUser ? `<button class="btn-xs btn-danger-xs" onclick="releaseUserPlayer('${p.id}', true)">✂️ 방출</button> ` : ""}${team.isUser && p.isDevelopmental ? `<button class="btn-xs" onclick="convertDevelopmental(${team.id}, '${p.id}')">정식 선수 전환</button> ` : ""}<button class="btn-xs" onclick="toggleCompare('${p.id}')">${compareIds.includes(p.id) ? "✓ 비교 목록에 있음" : "+ 선수 비교에 추가"}</button>${compareIds.length ? ` <button class="btn-xs" onclick="openCompare()">비교 보기 (${compareIds.length})</button>` : ""}</div>` : ""}
     </div>
     <div class="pd-tabs">${[["PROFILE", "프로필"], ["RATINGS", "능력치"], ["STATS", "기록"], ["CONTRACT", "계약"], ["EDITOR", "에디터"]].filter(([k]) => !(team.id === -1 && k === "EDITOR")).map(([k, l]) => `<button class="${pdTab === k ? "is-on" : ""}" onclick="setPdTab('${k}')">${l}</button>`).join("")}</div>`;
   if (pdTab === "EDITOR") return { header, body: "" };
@@ -6858,7 +6859,7 @@ function negSetCtype(t) {
   renderNegotiation();
 }
 function canSignPlayer(team, p, { viaWaiver = false } = {}) {
-  const reserve = team.roster.filter(x => x.level !== "군보류").length;
+  const reserve = reserveCount(team);
   if (reserve >= RESERVE_LIST_LIMIT) return { ok: false, reason: `보류선수가 ${RESERVE_LIST_LIMIT}명으로 꽉 찼습니다. 먼저 선수를 방출하세요.` };
   const q = validateForeignQuota(team, p, "2군");
   if (!q.ok) return q;
@@ -7010,8 +7011,9 @@ function processWaiversDaily() {
 function aiWeeklyRosterMoves() {
   state.teams.forEach(t => {
     if (t.isUser) return;
-    const reserve = t.roster.filter(x => x.level !== "군보류");
-    if (reserve.length >= RESERVE_LIST_LIMIT - 1 || Math.random() < 0.06) {
+    if (reserveCount(t) > RESERVE_LIST_LIMIT) aiMakeRoomForDraft(t);
+    aiConvertDevelopmentals(t);
+    if (reserveCount(t) >= RESERVE_LIST_LIMIT - 1 || Math.random() < 0.06) {
       const cut = t.roster.filter(x => x.level === "2군" && (x.age || 25) >= 30 && !x.isForeign)
         .sort((a, b) => getPlayerOvrMetrics(a).rawCurrentOvr - getPlayerOvrMetrics(b).rawCurrentOvr)[0];
       if (cut) releasePlayerToWaivers(t, cut);
@@ -7087,7 +7089,7 @@ function renderFreeAgentMarket() {
   const team = getUserTeam();
   const regs = team.roster.filter(isRegularForeign);
   const asia = team.roster.filter(p => p.asiaQuota);
-  const reserve = team.roster.filter(p => p.level !== "군보류").length;
+  const reserve = reserveCount(team);
   const room = getBudgetRoomWon(team);
   const status = `
     <div class="fa-status">
@@ -7720,7 +7722,7 @@ function compAiChoose(from, to, item) {
   const pool = compEligible(to, item.faId).filter(p => !item.protectedIds.includes(p.id));
   const best = pool.map(p => ({ p, v: tradeValue(p, from) })).sort((a, b) => b.v - a.v)[0];
   const extraCashValue = (r.cashOnly - r.withPlayer) * item.prevWon / 100000000 * 8; // 포기하는 보상금의 가치
-  const full = from.roster.filter(x => x.level !== "군보류").length >= RESERVE_LIST_LIMIT;
+  const full = reserveCount(from) >= RESERVE_LIST_LIMIT;
   return best && !full && best.v >= extraCashValue ? best.p.id : null;
 }
 function resolveComp(item, pickedId) {
@@ -7798,7 +7800,7 @@ function chooseCompPlayer(id, pid) {
   const item = (state.faComp || []).find(x => x.id === id);
   if (!item || item.stage !== "CHOOSE") return;
   const user = getUserTeam();
-  if (pid && user.roster.filter(x => x.level !== "군보류").length >= RESERVE_LIST_LIMIT) { notify(`보류선수가 ${RESERVE_LIST_LIMIT}명으로 꽉 차 보상선수를 받을 수 없습니다. 보상금만 받거나 먼저 방출하세요.`); return; }
+  if (pid && reserveCount(user) >= RESERVE_LIST_LIMIT) { notify(`보류선수가 ${RESERVE_LIST_LIMIT}명으로 꽉 차 보상선수를 받을 수 없습니다. 보상금만 받거나 먼저 방출하세요.`); return; }
   const { p, cash } = resolveComp(item, pid || null);
   notify(p ? `보상선수 ${p.name}(${p.pos})을 지명했습니다. 보상금 ${formatEokMan(cash)}도 함께 받습니다. (2군 등록)` : `보상금 ${formatEokMan(cash)}만 받았습니다.`);
   saveNow();
@@ -9079,7 +9081,7 @@ function makeRookiePlayer(team, r) {
 
 function draftAssign(pk, r) {
   const team = getTeamById(pk.ownerId);
-  const reserve = team.roster.filter(x => x.level !== "군보류").length;
+  const reserve = reserveCount(team);
   if (!r) { pk.passed = true; return null; }
   r.draftedByTeamId = team.id;
   pk.rookieId = r.id;
@@ -9095,11 +9097,11 @@ function draftAssign(pk, r) {
 // 드래프트 중에는 정원과 상관없이 11라운드 전부 지명. 끝난 뒤 정원(68명) 초과분 정리:
 // AI 구단은 가장 쓸모없는 선수부터 웨이버 공시, 내 구단은 정리 창에서 직접
 function aiMakeRoomForDraft(team) {
-  while (team.roster.filter(x => x.level !== "군보류").length > RESERVE_LIST_LIMIT) { if (!aiTrimOne(team)) return false; }
+  while (reserveCount(team) > RESERVE_LIST_LIMIT) { if (!aiTrimOne(team)) return false; }
   return true;
 }
 function aiTrimOne(team) {
-  const reserve = team.roster.filter(x => x.level !== "군보류");
+  const reserve = team.roster.filter(countsTowardReserve);
   const thisYear = state.seasonYear;
   const cands = reserve.filter(p => !p.isForeign && p.level !== "1군" && !p.injury && !(p.contract && p.contract.years > 1) && !(p.contract && p.contract.isFA) && p.startYear !== thisYear);
   if (!cands.length) return false;
@@ -9114,14 +9116,14 @@ function draftPostProcess() {
   d.trimmed = true;
   state.teams.forEach(t => { if (!t.isUser) aiMakeRoomForDraft(t); });
 }
-function userReserveOver() { const t = getUserTeam(); return Math.max(0, t.roster.filter(x => x.level !== "군보류").length - RESERVE_LIST_LIMIT); }
+function userReserveOver() { return Math.max(0, reserveCount(getUserTeam()) - RESERVE_LIST_LIMIT); }
 // 보류선수 정원 초과 정리 창
 function openReserveTrim() {
   const team = getUserTeam();
   const over = userReserveOver();
   if (!over) { closeActionModal(); notify(`보류선수 ${RESERVE_LIST_LIMIT}명 이내로 정리됐습니다.`); renderAll(); return; }
   const worth = p => { const m = getPlayerOvrMetrics(p); return m.current2080 * 0.6 + m.potential2080 * 0.4 - Math.max(0, (p.age || 25) - 28) * 1.5; };
-  const list = team.roster.filter(x => x.level !== "군보류").sort((a, b) => worth(a) - worth(b));
+  const list = team.roster.filter(countsTowardReserve).sort((a, b) => worth(a) - worth(b));
   setText("actionModalTitle", `보류선수 정리 · ${over}명 초과`);
   setHtml("actionModalBody", `<div class="sub-info mb-8">신인 지명으로 보류선수가 <b>${RESERVE_LIST_LIMIT + over}/${RESERVE_LIST_LIMIT}명</b>입니다. <b>${over}명</b>을 방출해야 다음 날로 진행할 수 있습니다. (능력·잠재력이 낮은 순)</div>
     <div class="trim-list">${list.map(p => { const m = getPlayerOvrMetrics(p); const pay = calcReleasePayoutWon(p);
@@ -9636,7 +9638,7 @@ function processSecondDraftDuties(prevYear) {
     if (prevYear < duty.year + 1) return; // 아직 2시즌이 안 지남
     delete p.secondDraftDuty;
     const orig = getTeamById(duty.fromId);
-    const back = orig && (orig.isUser || sdWorth(p) >= 42) && orig.roster.filter(x => x.level !== "군보류").length < RESERVE_LIST_LIMIT;
+    const back = orig && (orig.isUser || sdWorth(p) >= 42) && reserveCount(orig) < RESERVE_LIST_LIMIT;
     if (back) {
       movePlayerByTrade(t, orig, p);
       p.careerLog[p.careerLog.length - 1].text = `2차 드래프트 등록 의무 미충족 · ${t.name}에서 복귀`;
@@ -9758,7 +9760,7 @@ function tradeCheck(user, other, mine, theirs) {
   if (tradeCtx.cash > 0 && isInDeficit(user)) return deficitBlockText(user);
   if (tradeCtx.cash > 0 && getBudgetRoomWon(user) < tradeCtx.cash) return `현금 ${formatWon(tradeCtx.cash)}을 줄 예산 여유가 없습니다.`;
   if (tradeCtx.cash < 0 && getBudgetRoomWon(other) < -tradeCtx.cash) return `${other.name}은(는) 현금 ${formatWon(-tradeCtx.cash)}을 줄 예산 여유가 없습니다.`;
-  const reserveAfter = t => t.roster.filter(x => x.level !== "군보류").length;
+  const reserveAfter = t => reserveCount(t);
   if (reserveAfter(user) - mine.length + theirs.length > RESERVE_LIST_LIMIT) return `트레이드 후 내 보류선수가 ${RESERVE_LIST_LIMIT}명을 넘습니다.`;
   if (reserveAfter(other) - theirs.length + mine.length > RESERVE_LIST_LIMIT) return `상대 구단 보류선수가 ${RESERVE_LIST_LIMIT}명을 넘습니다.`;
   const salOut = mine.reduce((a, p) => a + (p.salaryWon || 0), 0), salIn = theirs.reduce((a, p) => a + (p.salaryWon || 0), 0);
@@ -10080,7 +10082,7 @@ function respondTradeOffer(id, accept) {
   const want = o.wantIds.map(pid => user.roster.find(p => p.id === pid)).filter(Boolean);
   const give = o.giveIds.map(pid => from.roster.find(p => p.id === pid)).filter(Boolean);
   if (!isTradeWindowOpen() || want.length !== o.wantIds.length || give.length !== o.giveIds.length) { notify("조건이 바뀌어 이 제의는 더 이상 유효하지 않습니다."); renderTradeMarket(); return; }
-  if (user.roster.filter(x => x.level !== "군보류").length - want.length + give.length > RESERVE_LIST_LIMIT) { notify(`보류선수가 ${RESERVE_LIST_LIMIT}명을 넘게 됩니다.`); return; }
+  if (reserveCount(user) - want.length + give.length > RESERVE_LIST_LIMIT) { notify(`보류선수가 ${RESERVE_LIST_LIMIT}명을 넘게 됩니다.`); return; }
   executeTrade(from, user, give, want, { cash: o.cash || 0, picksA: o.picks || [], picksB: [] });
   notify(`${from.name}의 제의를 수락했습니다!\n받음: ${[...give.map(p => p.name), ...(o.picks || []).map(k => pickLabel(parsePickKey(k)) + " 지명권"), ...(o.cash ? [`현금 ${formatWon(o.cash)}`] : [])].join(", ")}\n보냄: ${want.map(p => p.name).join(", ")}`);
 }
@@ -10836,10 +10838,11 @@ function offerTryoutContract(i) {
   const team = getUserTeam();
   const t = (state.tryout || [])[i];
   if (!t || t.status !== "OPEN") return;
-  const reserve = team.roster.filter(x => x.level !== "군보류").length;
-  if (reserve >= RESERVE_LIST_LIMIT) { notify(`보류선수가 ${RESERVE_LIST_LIMIT}명으로 꽉 찼습니다.`); return; }
+  // 육성선수는 보류선수(68명) 정원에 포함되지 않지만, 최저연봉은 반드시 지급 → 예산 여유가 있어야 영입 가능
   if (isInDeficit(team)) { notify(deficitBlockText(team)); return; }
   const bonus = TRYOUT_BONUS_OPTIONS[t.bonusIdx] || 0;
+  const room = getBudgetRoomWon(team);
+  if (room < MIN_SALARY_WON + bonus) { notify(`예산 여유가 부족합니다. 육성선수도 최저연봉 ${formatEokMan(MIN_SALARY_WON)}${bonus ? ` + 계약금 ${formatEokMan(bonus)}` : ""}을 지급해야 합니다. (예산 여유 ${formatEokMan(Math.max(0, room))})`); return; }
   if (Math.random() < tryoutAcceptChance(team, t)) {
     t.status = "SIGNED";
     const p = t.player;
@@ -10855,6 +10858,39 @@ function offerTryoutContract(i) {
   }
   saveNow();
   renderTryoutPanel();
+}
+
+// 육성선수 → 정식 선수 전환: 정규시즌은 5월 1일부터, 오프시즌은 언제든 · 보류선수 68명 정원 안에서
+function devConvertBlockReason(team, p) {
+  if (!p || !p.isDevelopmental) return "육성선수가 아닙니다.";
+  if (p.level === "군보류") return "군보류 선수는 전환할 수 없습니다.";
+  if (!isOffseason()) {
+    const d = getCurrentSeasonDate();
+    if (d.getMonth() < 4) return `육성선수는 5월 1일부터 정식 선수로 전환할 수 있습니다. (오늘 ${d.getMonth() + 1}월 ${d.getDate()}일)`;
+  }
+  if (reserveCount(team) >= RESERVE_LIST_LIMIT) return `보류선수가 ${RESERVE_LIST_LIMIT}명으로 꽉 찼습니다. 먼저 정리해 주세요.`;
+  return "";
+}
+function doConvertDevelopmental(team, p) {
+  p.isDevelopmental = false;
+  addCareerEvent(p, "정식 선수 전환 (육성선수에서)", team);
+  pushLeagueNews("영입", { 팀: team.name, 선수: `${p.name}(${p.pos}) 육성 → 정식 선수 전환`, 금액: salaryText(p), 출신지역: p.birthRegion || "", 출신고: p.highSchool || "", 출신대: p.college || "없음" });
+}
+function convertDevelopmental(teamId, pid) {
+  const team = getTeamById(Number(teamId));
+  const p = team && team.roster.find(x => x.id === pid);
+  const why = devConvertBlockReason(team, p);
+  if (why) { notify(why); return; }
+  if (!confirm(`${p.name}(${p.pos})을(를) 정식 선수로 전환합니다.\n보류선수 ${reserveCount(team)} → ${reserveCount(team) + 1}/${RESERVE_LIST_LIMIT}명 · 1군 등록이 가능해집니다.`)) return;
+  doConvertDevelopmental(team, p);
+  saveNow();
+  renderAll();
+  notify(`${p.name} 선수가 정식 선수가 됐습니다. 이제 1군에 등록할 수 있습니다.`);
+}
+// AI: 5월 이후 주 1회, 쓸 만한 육성선수를 정식 전환
+function aiConvertDevelopmentals(t) {
+  t.roster.filter(p => p.isDevelopmental && !devConvertBlockReason(t, p) && getPlayerOvrMetrics(p).current2080 >= 40 && Math.random() < 0.3)
+    .slice(0, 1).forEach(p => doConvertDevelopmental(t, p));
 }
 
 function renderTryoutPanel() {
@@ -10888,6 +10924,7 @@ function renderTryoutPanel() {
     <div class="fa-status mb-8">
       <div>${prestigeBadgeHtml(team)}</div>
       <div class="sub-info">명성이 높을수록 지원자가 많고(지금 ${3 + Math.floor(getTeamPrestige(team).score / 20)}명), 유망주가 섞일 확률과 계약 수락률이 올라갑니다. 육성선수로 등록되고 연봉(최저연봉) ${formatWon(MIN_SALARY_WON)}, 계약금은 예산에서 차감됩니다.</div>
+      <div class="sub-info">육성선수 ${team.roster.filter(p => p.isDevelopmental).length}명 · 연봉 합계 ${formatEokMan(team.roster.filter(p => p.isDevelopmental).reduce((a, p) => a + Math.max(MIN_SALARY_WON, p.salaryWon || 0), 0))} · 예산 여유 <b>${formatEokMan(Math.max(0, getBudgetRoomWon(team)))}</b> (최저연봉을 낼 여유가 없으면 영입 불가)</div>
     </div>
     <button class="btn-main btn-block mb-8" ${wait ? "disabled" : ""} onclick="openTryout()">${wait ? `다음 입단 테스트까지 ${wait}일` : "입단 테스트 열기"}</button>
     ${rows || `<div class="sub-info">입단 테스트를 열면 지원자가 나타납니다.</div>`}`;

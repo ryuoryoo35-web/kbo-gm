@@ -1508,3 +1508,5 @@ td.role-cell .role-sub { font-size: 0.85em; opacity: 0.75; white-space: nowrap; 
 .sd-row { cursor: pointer; }
 .sd-row.is-on { background: rgba(212,162,76,0.08); }
 .sd-row input { width: 20px; height: 20px; flex-shrink: 0; }
+
+.tag-dev { display:inline-block; padding:0 5px; border-radius:6px; font-size:0.68rem; background: rgba(56,189,248,0.15); color:#7dd3fc; border:1px solid rgba(56,189,248,0.35); }
