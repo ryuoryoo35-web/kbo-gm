@@ -2146,7 +2146,7 @@ function ensureOfficeSlots(rawSlots) {
 }
 
 function createEmptyStats() {
-  return { g: 0, ab: 0, h: 0, hr: 0, rbi: 0, bb: 0, so: 0, sb: 0, ipOuts: 0, er: 0, w: 0, l: 0, sv: 0, hld: 0, k: 0, gs: 0, ha: 0, hra: 0, bba: 0, gsb: 0, r: 0, d2: 0, d3: 0, cs: 0 };
+  return { g: 0, ab: 0, h: 0, hr: 0, rbi: 0, bb: 0, so: 0, sb: 0, ipOuts: 0, er: 0, w: 0, l: 0, sv: 0, hld: 0, k: 0, gs: 0, ha: 0, hra: 0, bba: 0, gsb: 0, r: 0, d2: 0, d3: 0, cs: 0, fg: 0, fo: 0, po: 0, fa: 0, fe: 0, fdp: 0, sba: 0, csa: 0 };
 }
 
 function getTeamPayrollWon(team) {
@@ -3672,6 +3672,7 @@ function applyGameResult(ctx, scoreHome, scoreAway, box = null) {
     { t: awayTeam, starter: awayStarter, batters: awayBatters, won: !isTie && !homeWon, lost: !isTie && homeWon, margin: scoreAway - scoreHome, runs: scoreAway, oppRuns: scoreHome, opp: homeTeam, home: false }
   ];
   sides.forEach(({ t, starter, batters, won, lost, margin, runs, oppRuns, opp, home }) => {
+    try { recordFielding(t, box, batters, home ? awayStarter : homeStarter); } catch (e) { console.warn(e); }
     const participants = [];
     // 선수별 최근 경기 기록용: 경기 전 기록 스냅샷
     const before = new Map(t.roster.map(p => [p.id, { ...(p.stats || {}) }]));
@@ -6111,7 +6112,7 @@ function renderDraftTab() {
 /* ==================== 통산 기록 ====================
    시즌이 끝날 때(advanceNextSeasonYear) 선수 stats를 p.career에 누적, 시즌 수(p.careerSeasons) +1
    단일 시즌 기록은 state.seasonBests에 종목별 TOP 10으로 보관. 은퇴 선수는 통산 기록과 함께 state.retiredPlayers에 */
-const CAREER_KEYS = ["g", "ab", "h", "hr", "rbi", "bb", "so", "sb", "ipOuts", "er", "w", "l", "sv", "hld", "k", "gs", "ha", "hra", "bba", "war", "gsb", "r", "d2", "d3", "cs"];
+const CAREER_KEYS = ["g", "ab", "h", "hr", "rbi", "bb", "so", "sb", "ipOuts", "er", "w", "l", "sv", "hld", "k", "gs", "ha", "hra", "bba", "war", "gsb", "r", "d2", "d3", "cs", "fg", "fo", "po", "fa", "fe", "fdp", "sba", "csa"];
 const RECORD_CATS = [
   { key: "hr", label: "홈런", kind: "BAT" },
   { key: "h", label: "안타", kind: "BAT" },
@@ -7063,7 +7064,7 @@ function renderPlayerProfileHtml(p, team) {
   } else if (pdTab === "CONTRACT") {
     body = contractTabHtml(p, team, personal, status);
   } else {
-    body = `${pdPanel("시즌별 기록", statsTableHtml(seasonHistoryRows(p, team), pitcher))}${pdPanel("최근 5경기", gameLogHtml(p, pitcher), "mt-10")}`;
+    body = `${pdPanel(pitcher ? "시즌별 기록" : "시즌별 공격 기록", statsTableHtml(seasonHistoryRows(p, team), pitcher))}${pitcher ? "" : pdPanel("시즌별 수비 기록", fieldingTableHtml(seasonHistoryRows(p, team)), "mt-10")}${pdPanel("최근 5경기", gameLogHtml(p, pitcher), "mt-10")}`;
   }
   return { header, body };
 }
@@ -7217,6 +7218,73 @@ function warText(w) { const v = Math.round((w || 0) * 10) / 10; return (v === 0 
 function ipText(outs) { outs = outs || 0; return `${Math.floor(outs / 3)}${outs % 3 ? "." + (outs % 3) : ""}`; }
 function per9(v, outs) { return outs ? (v * 27 / outs).toFixed(2) : "-"; }
 function rate3(v) { return v.toFixed(3).replace(/^0/, ""); }
+/* ---------- 수비 기록 (야수) ----------
+   경기마다 수비 위치·출전 이닝과 수비 능력(범위·포구·어깨)으로 자살·보살·실책·병살을 기록.
+   포수는 도루 허용·저지도 함께. 키: fg 수비경기, fo 수비 아웃(이닝×3), po 자살, fa 보살, fe 실책, fdp 병살, sba 도루허용, csa 도루저지 */
+const FIELD_RATES = { // 9이닝당 [자살, 보살, 실책, 병살]
+  C: [7.2, 0.6, 0.05, 0.05], "1B": [8.3, 0.6, 0.05, 0.8], "2B": [2.0, 2.8, 0.09, 0.65], "3B": [0.7, 1.9, 0.12, 0.17],
+  SS: [1.5, 2.8, 0.13, 0.6], LF: [1.8, 0.05, 0.03, 0.01], CF: [2.5, 0.06, 0.025, 0.01], RF: [1.9, 0.07, 0.03, 0.01]
+};
+function poissonDraw(mean) {
+  if (!(mean > 0)) return 0;
+  const L = Math.exp(-mean); let k = 0, q = 1;
+  do { k++; q *= Math.random(); } while (q > L && k < 50);
+  return k - 1;
+}
+function recordFielding(t, box, batters, oppStarter) {
+  const list = []; // { p, pos, outs }
+  const sideBox = box && box.sides && box.sides[t.id];
+  if (sideBox) {
+    const def = box.defMap && box.defMap[t.id];
+    const lines = sideBox.batters || [];
+    const subs = lines.filter(l => l.starter === false);
+    lines.forEach(l => {
+      const pos = (def && def.get && def.get(l.p.id)) || l.p.pos;
+      list.push({ p: l.p, pos, outs: l.starter === false ? 9 : (subs.some(x => def && def.get && def.get(x.p.id) === pos) ? 18 : 27) });
+    });
+  } else {
+    const order = (batters || []).slice(0, 9);
+    if (!order.length) return;
+    const tmp = { team: t, order };
+    liveAssignDefense(tmp, oppStarter);
+    order.forEach(p => list.push({ p, pos: tmp.def.get(p.id) || p.pos, outs: 27 }));
+  }
+  list.forEach(({ p, pos, outs }) => {
+    if (isPitcherPos(p.pos) || pos === "DH" || !FIELD_RATES[pos]) return;
+    const st = p.stats || (p.stats = createEmptyStats());
+    const [mPo, mA, mE, mDp] = FIELD_RATES[pos];
+    const f = outs / 27;
+    const rng = 1 + ((p.range || 50) - 50) / 150, glove = p.glove || 50, arm = p.arm || 50;
+    st.fg = (st.fg || 0) + 1;
+    st.fo = (st.fo || 0) + outs;
+    st.po = (st.po || 0) + poissonDraw(mPo * f * (pos === "C" || pos === "1B" ? 1 : rng));
+    st.fa = (st.fa || 0) + poissonDraw(mA * f * rng * (1 + (arm - 50) / 200));
+    st.fe = (st.fe || 0) + poissonDraw(mE * f * Math.max(0.25, 1 + (50 - glove) / 35));
+    st.fdp = (st.fdp || 0) + poissonDraw(mDp * f);
+    if (pos === "C") {
+      const att = poissonDraw(0.8 * f);
+      let cs = 0; const pc = Math.max(0.08, Math.min(0.5, 0.24 + (arm - 50) * 0.006 + ((p.catcherAbility || 50) - 50) * 0.003));
+      for (let i = 0; i < att; i++) if (Math.random() < pc) cs++;
+      st.sba = (st.sba || 0) + (att - cs); st.csa = (st.csa || 0) + cs;
+    }
+    (st.fpos = st.fpos || {})[pos] = (st.fpos[pos] || 0) + 1;
+  });
+}
+function fieldingTableHtml(rows) {
+  const head = ["구분", "소속팀", "리그", "주 포지션", "경기", "수비이닝", "자살", "보살", "실책", "병살", "수비율", "도루허용", "도루저지", "저지율"];
+  const data = rows.filter(r => r.label === "통산" || (r.s && r.s.fg));
+  if (data.length <= 1 && !(data[0] && data[0].s && data[0].s.fg)) return `<div class="sub-info">아직 수비 기록이 없습니다. (이번 업데이트 이후 경기부터 쌓여요)</div>`;
+  const totPos = {};
+  data.forEach(r => { if (r.label !== "통산" && r.s && r.s.fpos) Object.entries(r.s.fpos).forEach(([k, v]) => { totPos[k] = (totPos[k] || 0) + v; }); });
+  const cells = r => {
+    const s = r.label === "통산" ? { ...(r.s || {}), fpos: totPos } : (r.s || {});
+    const ch = (s.po || 0) + (s.fa || 0) + (s.fe || 0);
+    const fp = s.fpos ? Object.entries(s.fpos).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${posKorean({ pos: k })} ${v}`).slice(0, 2).join(", ") : "-";
+    const att = (s.sba || 0) + (s.csa || 0);
+    return [r.label, r.team, r.league, fp, s.fg || 0, ipText(s.fo || 0), s.po || 0, s.fa || 0, s.fe || 0, s.fdp || 0, ch ? rate3((s.po + s.fa) / ch) : "-", att ? s.sba || 0 : "-", att ? s.csa || 0 : "-", att ? `${Math.round((s.csa || 0) / att * 100)}%` : "-"];
+  };
+  return `<div class="table-wrap stats-wide"><table><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${data.map(r => `<tr>${cells(r).map(c => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+}
 function statsTableHtml(rows, pitcher) {
   const head = pitcher
     ? ["구분", "소속팀", "리그", "승", "패", "세", "홀", "ERA", "경기(선발)", "이닝", "피안타", "자책", "피홈런", "볼넷", "삼진", "WHIP", "HR/9", "BB/9", "K/9", "WAR"]
@@ -14007,6 +14075,7 @@ function liveFinish() {
     if (cb0) cb0();
     return;
   }
+  box.defMap = { [g.home.team.id]: g.home.def, [g.away.team.id]: g.away.def };
   const res = applyGameResult(g.ctx, g.home.runs, g.away.runs, box);
   const extra = box.tie ? " · 직접 지휘" : ` · 승 ${box.wName} / 패 ${box.lName}${box.svName ? ` / 세 ${box.svName}` : ""} · 직접 지휘`;
   if (state.userGameHistory[0]) state.userGameHistory[0].text += extra;
