@@ -1661,3 +1661,25 @@ td.role-cell { word-break: keep-all; min-width: 4.5em; }
 .as-side { background: rgba(148, 163, 184, 0.08); border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 2px; font-size: 0.88em; }
 .as-side-h { font-weight: 800; margin-bottom: 4px; }
 .as-mine { color: #facc15; }
+
+/* 선수단 표: 페이지를 넘겨도 열 너비가 바뀌지 않게 고정 */
+.roster-table { table-layout: fixed; min-width: 760px; }
+.roster-table col.rc-num    { width: 44px; }
+.roster-table col.rc-name   { width: 140px; }
+.roster-table col.rc-level  { width: 72px; }
+.roster-table col.rc-pos    { width: 56px; }
+.roster-table col.rc-sal    { width: 92px; }
+.roster-table col.rc-stars  { width: 80px; }
+.roster-table col.rc-manage { width: 150px; }
+.roster-table td:nth-child(2) { overflow: hidden; text-overflow: ellipsis; }
+.roster-table td:nth-child(3),
+.roster-table td:nth-child(8) { white-space: normal; }
+@media (max-width: 640px) {
+  .roster-table { min-width: 600px; }
+  .roster-table col.rc-name   { width: 96px; }
+  .roster-table col.rc-level  { width: 46px; }
+  .roster-table col.rc-pos    { width: 40px; }
+  .roster-table col.rc-sal    { width: 64px; }
+  .roster-table col.rc-stars  { width: 50px; }
+  .roster-table col.rc-manage { width: 90px; }
+}

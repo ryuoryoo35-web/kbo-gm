@@ -7,7 +7,7 @@
   <meta name="color-scheme" content="dark" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=6.15.1" />
+  <link rel="stylesheet" href="style.css?v=6.15.2" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -338,7 +338,11 @@
 
         <div class="swipe-hint">← 표를 옆으로 밀어서 더 보기 →</div>
         <div class="table-wrap swipe-table">
-          <table>
+          <table class="roster-table">
+            <colgroup>
+              <col class="rc-num" /><col class="rc-name" /><col class="rc-level" /><col class="rc-pos" />
+              <col class="rc-body" /><col class="rc-sal" /><col class="rc-stars" /><col class="rc-manage" />
+            </colgroup>
             <thead>
               <tr>
                 <th id="rosterNumTh" class="clickable-name" onclick="toggleRosterNumSort()">등번호</th>
@@ -1275,6 +1279,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=6.15.1" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=6.15.2" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>
