@@ -749,7 +749,11 @@ function onHexColorInput(i, pre = "tBasicColor") {
   if (sw) sw.style.background = hex || "transparent";
   if (inp) inp.classList.toggle("is-bad", !hex);
 }
+// 등번호 입력에 #을 붙이면(예: #15) 같은 팀 안에서 중복 등록 허용
+const jerseyAllowsDup = val => String(val ?? "").includes("#");
+const jerseyInputVal = o => `${o.numberDup ? "#" : ""}${o.number ?? ""}`;
 function clampJerseyNumber(val, fallback = 1) {
+  val = String(val ?? "").replace(/#/g, "").trim();
   const n = parseInt(val, 10);
   if (Number.isNaN(n)) return fallback;
   return Math.max(0, Math.min(200, n));
@@ -7480,7 +7484,7 @@ function renderPlayerDetailPage() {
   setVal("pBasicName", p.name);
   setVal("pBasicNickname", p.nickname || "");
   setVal("pBasicBirthDate", p.birthDate || "1998-01-01");
-  setVal("pBasicNumber", p.number);
+  setVal("pBasicNumber", jerseyInputVal(p));
   setVal("pBasicThrows", (p.throws === "L" ? "L" : "R") + (p.armSlot === "UNDER" ? "U" : ""));
   setVal("pBasicBats", ["L", "R", "S"].includes(p.bats) ? p.bats : "R");
   setVal("pBasicBirthRegion", p.birthRegion || "서울");
@@ -7525,13 +7529,16 @@ function savePlayerBasicEditor() {
   const team = getTeamById(detailCtx.teamId);
   const p = team.roster[detailCtx.playerIdx];
   if (!p) return;
-  const reqNum = clampJerseyNumber(getVal("pBasicNumber"), p.number);
-  if (reqNum !== parseInt(p.number, 10)) {
+  const rawNum = getVal("pBasicNumber");
+  const reqNum = clampJerseyNumber(rawNum, p.number);
+  const allowDup = jerseyAllowsDup(rawNum);
+  if (reqNum !== parseInt(p.number, 10) || (p.numberDup && !allowDup)) {
     if (ensureTeamRetiredNumbers(team, team.id).includes(reqNum)) { notify(`#${reqNum}은(는) 영구결번입니다.`); return; }
-    const dupOwner = teamNumberOwner(team, reqNum, p);
-    if (dupOwner) { notify(`#${reqNum}은(는) 이미 ${numberOwnerText(team, dupOwner)}이(가) 사용 중입니다.`); return; }
+    const dupOwner = allowDup ? null : teamNumberOwner(team, reqNum, p);
+    if (dupOwner) { notify(`#${reqNum}은(는) 이미 ${numberOwnerText(team, dupOwner)}이(가) 사용 중입니다. 같은 번호를 쓰려면 #${reqNum}처럼 #을 붙여 입력하세요.`); return; }
   }
   p.number = reqNum;
+  if (allowDup) p.numberDup = true; else delete p.numberDup;
   const thr = getVal("pBasicThrows"), bat = getVal("pBasicBats");
   if (["L", "R", "LU", "RU"].includes(thr)) {
     if (thr[0] === "L" && RIGHT_THROW_ONLY_POS.includes(p.pos)) { notify(`${posKorean(p)}는 좌투로 설정할 수 없습니다.`); return; }
@@ -7824,7 +7831,7 @@ function renderStaffDetailPage() {
   }
   setHtml("staffProfileBox", body);
   setVal("sBasicName", staff.name);
-  setVal("sBasicNumber", isScouter ? "" : staff.number);
+  setVal("sBasicNumber", isScouter ? "" : jerseyInputVal(staff));
   { const ni = byId("sBasicNumber"); if (ni) { ni.disabled = !!isScouter; ni.placeholder = isScouter ? "스카우터는 등번호 없음" : ""; } }
   setVal("sBasicNickname", staff.nickname || "");
   setVal("sBasicBirthDate", staff.birthDate || "1978-01-01");
@@ -7866,13 +7873,16 @@ function saveCoachRatingsEditor() {
 function saveStaffBasicEditor() {
   const { staff, parentTeam, isScouter } = getActiveStaffRecord();
   if (!staff) return;
-  const reqNum = isScouter ? null : clampJerseyNumber(getVal("sBasicNumber"), staff.number);
-  if (!isScouter && reqNum !== parseInt(staff.number, 10)) {
+  const rawNum = getVal("sBasicNumber");
+  const reqNum = isScouter ? null : clampJerseyNumber(rawNum, staff.number);
+  const allowDup = !isScouter && jerseyAllowsDup(rawNum);
+  if (!isScouter && (reqNum !== parseInt(staff.number, 10) || (staff.numberDup && !allowDup))) {
     if (ensureTeamRetiredNumbers(parentTeam, parentTeam.id).includes(reqNum)) { notify(`#${reqNum}은(는) 영구결번입니다.`); return; }
-    const dup = teamNumberOwner(parentTeam, reqNum, staff);
-    if (dup) { notify(`#${reqNum}은(는) 이미 ${numberOwnerText(parentTeam, dup)}이(가) 사용 중입니다.`); return; }
+    const dup = allowDup ? null : teamNumberOwner(parentTeam, reqNum, staff);
+    if (dup) { notify(`#${reqNum}은(는) 이미 ${numberOwnerText(parentTeam, dup)}이(가) 사용 중입니다. 같은 번호를 쓰려면 #${reqNum}처럼 #을 붙여 입력하세요.`); return; }
   }
   staff.number = reqNum;
+  if (allowDup) staff.numberDup = true; else delete staff.numberDup;
   const nameVal = getVal("sBasicName").trim();
   if (nameVal) staff.name = nameVal;
   staff.nickname = getVal("sBasicNickname").trim();
