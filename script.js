@@ -256,8 +256,8 @@ const DEFAULT_RULES = {
 };
 
 const DEFAULT_OFFICE_SLOTS = [
-  { id: "MAILBOX", title: "메일함", enabled: true },
   { id: "CALENDAR", title: "📅 일정 달력", enabled: true },
+  { id: "MAILBOX", title: "메일함", enabled: true },
   { id: "TEAM_SUMMARY", title: "내 구단 핵심 지표", enabled: true },
   { id: "LEAGUE_TRANSACTIONS", title: "최신 리그 뉴스", enabled: true },
   { id: "STANDINGS_PREVIEW", title: "리그 순위 TOP 5", enabled: true },
@@ -5116,7 +5116,10 @@ function renderOfficeWidgetsGrid(userTeam) {
   if (!grid) return;
   const mailOn = state.officeSlots.some(s => s.id === "MAILBOX" && s.enabled);
   setHtml("officeMailBox", mailOn ? mailboxHtml(userTeam) : "");
-  const enabledSlots = state.officeSlots.filter(s => s.enabled && s.id !== "MAILBOX");
+  // 일정 달력은 메일함 위에 (그리드 밖)
+  const calSlot = state.officeSlots.find(s => s.id === "CALENDAR" && s.enabled);
+  setHtml("officeCalBox", calSlot ? `<div class="card office-cal mb-10"><div class="section-title">${esc(calSlot.title)}</div>${officeCalendarHtml(userTeam)}</div>` : "");
+  const enabledSlots = state.officeSlots.filter(s => s.enabled && s.id !== "MAILBOX" && s.id !== "CALENDAR");
   if (enabledSlots.length === 0) {
     grid.innerHTML = `<div class="card sub-info">활성화된 위젯이 없습니다. [위젯 편집]에서 선택해 주세요.</div>`;
     return;
