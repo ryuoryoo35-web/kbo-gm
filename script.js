@@ -602,6 +602,8 @@ function advSalaryHint(k) {
 const USD_KRW = 1350;
 function isForeignPlayer(p) { return !!(p && (p.isForeign || (p.nationality && p.nationality !== "대한민국"))); }
 // 나이 = 시즌 연도 - 출생 연도 (생년월일이 있으면 항상 그것을 기준으로)
+// 새 게임의 첫 시즌
+const GAME_START_YEAR = 2027;
 const curSeasonYear = () => (typeof state !== "undefined" && state && state.seasonYear) || 2026;
 function birthYearOf(x) { const m = /^(\d{4})/.exec(String((x && x.birthDate) || "")); return m ? parseInt(m[1], 10) : null; }
 // 선수는 만 18세 미만이 될 수 없음 (생년이 너무 늦으면 18세로 보정)
@@ -2430,7 +2432,7 @@ function calcInitialBudgetWon(team, tier) {
   return Math.round(getTeamPayrollWon(team) * mult / 100000000) * 100000000;
 }
 
-function createFreshLeague(year = 2026) {
+function createFreshLeague(year = GAME_START_YEAR) {
   const usedNames = new Set();
   const schools = createDefaultSchools();
   const teams = DEFAULT_TEAM_PRESETS.map((preset, idx) => {
@@ -15058,7 +15060,7 @@ const isFaSheetName = s => /자유계약|FA|free/i.test(String(s || ""));
 
 // 표(행 배열) 묶음 → 새 리그
 function buildLeagueFromRosterGroups(byTeam, faRows) {
-  const league = createFreshLeague(2026);
+  const league = createFreshLeague(GAME_START_YEAR);
   const report = [];
   const prevState = state;
   state = league;
@@ -15321,7 +15323,7 @@ async function deleteSlot(n) {
   if (n === activeSlot) {
     clearTimeout(saveTimer); saveTimer = null;
     hasSaveData = false;
-    state = createFreshLeague(2026);
+    state = createFreshLeague(GAME_START_YEAR);
     populateAllSelects();
   }
   if (startTargetSlot === n) startTargetSlot = null;
@@ -15355,7 +15357,7 @@ function continueGame() {
 // 새 게임: 내 정보(이름·국적·나이) → 구단 선택
 let pendingProfile = null;
 function openTeamPicker(prebuiltLeague = null) {
-  pickPreview = prebuiltLeague || createFreshLeague(2026);
+  pickPreview = prebuiltLeague || createFreshLeague(GAME_START_YEAR);
   pickTeamId = null;
   const nat = byId("profNation");
   if (nat && !nat.options.length) nat.innerHTML = NATIONALITIES.map(n => `<option>${esc(n)}</option>`).join("");
@@ -15567,7 +15569,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   const loaded = await loadFromStorage();
   hasSaveData = !!loaded;
   // 저장된 게임이 없으면 화면 뒤를 채울 임시 리그만 만들고 저장은 구단 선택 후에
-  if (!loaded) state = createFreshLeague(2026);
+  if (!loaded) state = createFreshLeague(GAME_START_YEAR);
   populateAllSelects();
   // 서브탭 초기 강조 상태 맞추기
   markSubTab("lineup", activeLineupSubTab);
