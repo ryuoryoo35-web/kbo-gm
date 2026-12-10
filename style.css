@@ -1616,3 +1616,28 @@ td.role-cell { word-break: keep-all; min-width: 4.5em; }
 .neg-manual { display: flex; align-items: center; gap: 6px; justify-content: center; margin: 4px 0 6px; }
 .neg-manual input { width: 140px; text-align: right; font-weight: 700; }
 .neg-manual span { color: var(--text-sub); font-size: 0.85rem; }
+
+/* 오피스 › 일정 달력 */
+.office-cal { grid-column: 1 / -1; }
+.cal-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.cal-head b { font-size: 1rem; min-width: 96px; text-align: center; }
+.cal-head .btn-sub { padding: 4px 10px; }
+.cal-head .cal-today { margin-left: auto; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.cal-wd { text-align: center; font-size: 0.7rem; color: var(--text-sub); padding: 2px 0; }
+.cal-cell { min-height: 52px; border-radius: 6px; background: rgba(148, 163, 184, 0.06); padding: 3px 3px 4px; cursor: pointer; overflow: hidden; border: 1px solid transparent; }
+.cal-cell.is-empty { background: transparent; cursor: default; }
+.cal-cell.is-today { border-color: var(--team-2); background: color-mix(in srgb, var(--team-1) 22%, transparent); }
+.cal-cell.is-picked { outline: 2px solid var(--team-2); }
+.cal-cell.is-rest { opacity: 0.55; }
+.cal-d { font-size: 0.7rem; font-weight: 700; display: flex; justify-content: space-between; align-items: center; }
+.is-sun .cal-d, .cal-wd.is-sun { color: #f87171; }
+.is-sat .cal-d, .cal-wd.is-sat { color: #60a5fa; }
+.cal-ev { font-size: 0.62rem; letter-spacing: -1px; }
+.cal-g { margin-top: 2px; font-size: 0.62rem; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-soft); }
+.cal-g b { display: block; font-size: 0.66rem; }
+.cal-g.res-W b { color: #4ade80; } .cal-g.res-L b { color: #f87171; } .cal-g.res-D b, .cal-g.res-C b { color: var(--text-sub); }
+.cal-detail { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: rgba(148, 163, 184, 0.08); font-size: 0.84rem; line-height: 1.6; }
+.cal-detail-h { font-weight: 800; margin-bottom: 2px; }
+.cal-ups { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.cal-up { font-size: 0.74rem; padding: 2px 8px; border-radius: 999px; background: rgba(148, 163, 184, 0.1); color: var(--text-soft); }

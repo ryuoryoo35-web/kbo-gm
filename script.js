@@ -257,6 +257,7 @@ const DEFAULT_RULES = {
 
 const DEFAULT_OFFICE_SLOTS = [
   { id: "MAILBOX", title: "메일함", enabled: true },
+  { id: "CALENDAR", title: "📅 일정 달력", enabled: true },
   { id: "TEAM_SUMMARY", title: "내 구단 핵심 지표", enabled: true },
   { id: "LEAGUE_TRANSACTIONS", title: "최신 리그 뉴스", enabled: true },
   { id: "STANDINGS_PREVIEW", title: "리그 순위 TOP 5", enabled: true },
@@ -3623,6 +3624,7 @@ function addBatterLine(st, L) {
 }
 function applyGameResult(ctx, scoreHome, scoreAway, box = null) {
   const { homeTeam, awayTeam, isRival, att, homeStarter, awayStarter, homeBatters, awayBatters } = ctx;
+  try { recordCalendarResult(ctx, scoreHome, scoreAway); } catch (_) {}
   const homeWon = scoreHome > scoreAway;
   const isTie = scoreHome === scoreAway;
   if (isTie) {
@@ -4989,6 +4991,126 @@ function negotiateTradeOffer(id) {
   notify(`${gmLabel(getTeamById(o.fromTeamId))}의 제의를 불러왔습니다. 받을 선수·지명권·현금을 바꿔서 [트레이드 제안]을 누르면 됩니다.\n(먼저 제의한 구단이라 제의 조건보다 조금 더 요구해도 받아줄 수 있습니다. 원하던 선수를 빼면 관심이 사라집니다.)`);
 }
 
+/* ---------- 오피스 › 일정 달력: 내 팀 경기(지난 결과 · 앞으로 대진) + 주요 일정 ---------- */
+// 내 팀 경기 결과는 team.calLog[YYYY-MM-DD] = { o: 상대 id, h: 홈 여부, s: 내 점수, a: 상대 점수 }
+function recordCalendarResult(ctx, scoreHome, scoreAway) {
+  if (ctx.postseason) return;
+  const user = [ctx.homeTeam, ctx.awayTeam].find(t => t && t.isUser);
+  if (!user) return;
+  const home = user === ctx.homeTeam;
+  if (!user.calLog || typeof user.calLog !== "object") user.calLog = {};
+  const key = formatYmd(getCurrentSeasonDate());
+  user.calLog[key] = { o: (home ? ctx.awayTeam : ctx.homeTeam).id, h: home, s: home ? scoreHome : scoreAway, a: home ? scoreAway : scoreHome };
+  // 2년 지난 기록은 정리
+  const cut = `${state.seasonYear - 1}`;
+  Object.keys(user.calLog).forEach(k => { if (k.slice(0, 4) < cut) delete user.calLog[k]; });
+}
+let calView = null; // { y, m } 보고 있는 달 (m: 0~11)
+let calPicked = null; // 선택한 날짜 YYYY-MM-DD
+function calTodayDate() {
+  if (isOffseason()) return new Date(state.seasonYear - 1, 11, 1 + (state.offseason.day || 0));
+  return getCurrentSeasonDate();
+}
+function calScheduleMap(year) {
+  const map = new Map();
+  for (let d = 0; d < SEASON_GAMES; d++) map.set(formatYmd(gameDayToDate(year, d + 1)), d);
+  return map;
+}
+function calEvents(user, year) {
+  const ev = {}; // ymd → [[icon, text]]
+  const add = (date, icon, text) => { const k = typeof date === "string" ? date : formatYmd(date); (ev[k] = ev[k] || []).push([icon, text]); };
+  const firstWeekday = (y, m, wd) => { const d = new Date(y, m, 1); while (d.getDay() !== wd) d.setDate(d.getDate() + 1); return d; };
+  // 시즌
+  add(getOpeningDate(year), "🎉", `${year} 시즌 개막`);
+  add(gameDayToDate(year, SEASON_GAMES), "🏁", "정규시즌 마지막 경기일 (우천 순연 경기는 이후)");
+  add(new Date(year, 6, 31), "⏰", "트레이드·울산 영입 마감");
+  add(firstWeekday(year, 5, 0), "🎖️", "상무 전역 (6월 기수)");
+  // 오프시즌 (지난 12월 ~ 1월): 드래프트 · 연봉 일정
+  const off = day => new Date(year - 1, 11, 1 + day);
+  try { add(off(draftDayIndex()), "📝", "신인 드래프트"); add(off(secondDraftDayIndex()), "📝", "2차 드래프트"); } catch (_) {}
+  add(off(ARB_FILE_DAY), "⚖️", "연봉조정 신청");
+  add(off(ARB_HEARING_DAY), "⚖️", "연봉조정 심판");
+  add(off(SALARY_DEADLINE_DAY), "✍️", "연봉 계약 마감");
+  // 다음 오프시즌 (올해 12월)
+  const nextOff = day => new Date(year, 11, 1 + day);
+  add(nextOff(0), "❄️", "오프시즌 시작");
+  { const first = new Date(year, 11, 1); const firstMon = 1 + ((8 - first.getDay()) % 7); add(new Date(year, 11, firstMon + 14), "📝", "신인 드래프트 (예정)"); }
+  // 우리 선수 일정
+  user.roster.forEach(p => {
+    if (p.recallDate && p.level !== "1군" && p.recallDate.slice(0, 4) >= String(year - 1)) add(p.recallDate, "🔁", `${p.name} 1군 재등록 가능`);
+    if (p.military === "복무중" && p.militaryEndYear && p.militaryEndMonth) add(firstWeekday(p.militaryEndYear, p.militaryEndMonth - 1, 0), "🎖️", `${p.name} 전역 예정 (${p.militaryBranch || "상무"})`);
+    if (p.military === "미필" && !p.isForeign) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(p.birthDate || ""));
+      if (m) { const y29 = parseInt(m[1], 10) + FORCED_ENLIST_AGE; if (y29 === year || y29 === year + 1) add(`${y29}-${m[2]}-${m[3]}`, "🪖", `${p.name} 만 ${FORCED_ENLIST_AGE}세 · 현역 입대 예정`); }
+    }
+  });
+  return ev;
+}
+function calShift(n) {
+  const t = calTodayDate();
+  if (!calView) calView = { y: t.getFullYear(), m: t.getMonth() };
+  if (n === 0) { calView = { y: t.getFullYear(), m: t.getMonth() }; calPicked = formatYmd(t); }
+  else { const d = new Date(calView.y, calView.m + n, 1); calView = { y: d.getFullYear(), m: d.getMonth() }; }
+  renderOfficeWidgetsGrid(getUserTeam());
+}
+function calPick(k) { calPicked = calPicked === k ? null : k; renderOfficeWidgetsGrid(getUserTeam()); }
+function officeCalendarHtml(user) {
+  const today = calTodayDate();
+  const todayKey = formatYmd(today);
+  if (!calView) calView = { y: today.getFullYear(), m: today.getMonth() };
+  const { y, m } = calView;
+  const year = state.seasonYear;
+  const sched = calScheduleMap(year);
+  const log = user.calLog || {};
+  const ev = calEvents(user, year);
+  const gameOn = key => {
+    const r = log[key];
+    if (r) { const o = getTeamById(r.o); return { txt: `${r.h ? "vs" : "@"}${o ? teamShort(o) : ""}`, res: r.s > r.a ? "W" : r.s < r.a ? "L" : "D", score: `${r.s}:${r.a}`, opp: o, home: r.h }; }
+    if (!sched.has(key) || key.slice(0, 4) !== String(year)) return null;
+    const dIdx = sched.get(key);
+    const ms = seriesMatchupsForDay(dIdx);
+    const mm = ms && ms.find(x => x.home.id === user.id || x.away.id === user.id);
+    if (!mm) return null;
+    const home = mm.home.id === user.id, o = home ? mm.away : mm.home;
+    const past = dIdx < (state.gamesPlayed || 0) && !isOffseason();
+    return { txt: `${home ? "vs" : "@"}${teamShort(o)}`, res: past ? "C" : "", opp: o, home };
+  };
+  const first = new Date(y, m, 1);
+  const days = new Date(y, m + 1, 0).getDate();
+  const cells = [];
+  for (let i = 0; i < first.getDay(); i++) cells.push(`<div class="cal-cell is-empty"></div>`);
+  for (let d = 1; d <= days; d++) {
+    const key = `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    const g = gameOn(key);
+    const e = ev[key] || [];
+    const wd = new Date(y, m, d).getDay();
+    const cls = ["cal-cell", key === todayKey ? "is-today" : "", key === calPicked ? "is-picked" : "", wd === 0 ? "is-sun" : wd === 6 ? "is-sat" : "", wd === 1 && sched.has(key) === false && y === year && m >= 3 && m <= 8 ? "is-rest" : ""].filter(Boolean).join(" ");
+    cells.push(`<div class="${cls}" role="button" tabindex="0" onclick="calPick('${key}')">
+      <div class="cal-d">${d}${e.length ? `<span class="cal-ev">${e.slice(0, 2).map(x => x[0]).join("")}</span>` : ""}</div>
+      ${g ? `<div class="cal-g ${g.res ? `res-${g.res}` : ""}">${esc(g.txt)}${g.res && g.res !== "C" ? `<b>${g.res === "W" ? "승" : g.res === "L" ? "패" : "무"}</b>` : g.res === "C" ? "<b>취소</b>" : ""}</div>` : ""}
+    </div>`);
+  }
+  // 선택한 날 상세
+  let detail = "";
+  const pk = calPicked && calPicked.slice(0, 7) === `${y}-${String(m + 1).padStart(2, "0")}` ? calPicked : null;
+  if (pk) {
+    const g = gameOn(pk), e = ev[pk] || [];
+    const dt = new Date(pk + "T00:00:00");
+    const lines = [];
+    if (g) lines.push(`⚾ ${g.home ? "홈" : "원정"} · ${esc(g.opp ? g.opp.name : "")}${g.score ? ` · <b class="${g.res === "W" ? "money-pos" : g.res === "L" ? "res-loss" : ""}">${g.res === "W" ? "승" : g.res === "L" ? "패" : "무"} ${g.score}</b>` : g.res === "C" ? " · 우천 취소 (잔여 일정으로 순연)" : pk > todayKey ? " · 예정" : ""}`);
+    e.forEach(([i, t]) => lines.push(`${i} ${esc(t)}`));
+    if (!lines.length) lines.push(dt.getDay() === 1 && m >= 3 && m <= 8 ? "월요일 · 휴식일" : "일정 없음");
+    detail = `<div class="cal-detail"><div class="cal-detail-h">${m + 1}월 ${dt.getDate()}일 (${WEEKDAY_KO[dt.getDay()]})${pk === todayKey ? " · 오늘" : ""}</div>${lines.map(x => `<div>${x}</div>`).join("")}</div>`;
+  }
+  // 다가오는 일정 (오늘부터 3건)
+  const upcoming = Object.keys(ev).filter(k => k >= todayKey).sort().slice(0, 3).map(k => `<span class="cal-up">${k.slice(5).replace("-", "/")} ${ev[k][0][0]} ${esc(ev[k][0][1])}</span>`).join("");
+  const next = (() => { for (let i = 0; i < 20; i++) { const d = new Date(today.getTime()); d.setDate(d.getDate() + (isOffseason() ? i : i + 1)); const k = formatYmd(d); const g = gameOn(k); if (g && !g.res) return `${k.slice(5).replace("-", "/")}(${WEEKDAY_KO[d.getDay()]}) ${g.home ? "홈" : "원정"} ${esc(g.opp.name)}`; } return ""; })();
+  return `<div class="cal-head"><button class="btn-sub" onclick="calShift(-1)">◀</button><b>${y}년 ${m + 1}월</b><button class="btn-sub" onclick="calShift(1)">▶</button><button class="btn-sub cal-today" onclick="calShift(0)">오늘</button></div>
+    ${next ? `<div class="sub-info mb-6">다음 경기: <b>${next}</b></div>` : ""}
+    <div class="cal-grid">${WEEKDAY_KO.map((w, i) => `<div class="cal-wd ${i === 0 ? "is-sun" : i === 6 ? "is-sat" : ""}">${w}</div>`).join("")}${cells.join("")}</div>
+    ${detail}
+    ${upcoming ? `<div class="cal-ups">${upcoming}</div>` : ""}`;
+}
 function renderOfficeWidgetsGrid(userTeam) {
   const grid = byId("officeWidgetsGrid");
   if (!grid) return;
@@ -5001,6 +5123,9 @@ function renderOfficeWidgetsGrid(userTeam) {
   }
   grid.innerHTML = enabledSlots.map(slot => {
     let bodyHtml = "";
+    if (slot.id === "CALENDAR") {
+      return `<div class="card office-cal"><div class="section-title">${esc(slot.title)}</div>${officeCalendarHtml(userTeam)}</div>`;
+    }
     if (slot.id === "TEAM_SUMMARY") {
       bodyHtml = `<div class="sub-info">연고지: ${esc(userTeam.homeRegion)} · 예산: ${formatWon(userTeam.budgetWon)} · 전력: ${userTeam.rating}</div>`;
     } else if (slot.id === "LEAGUE_TRANSACTIONS") {
