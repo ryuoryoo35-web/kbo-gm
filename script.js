@@ -3522,6 +3522,7 @@ function prepareGameContext(teamA, teamB, isHomeA, options = { isDoubleHeaderSec
     const msg = `${teamA.name} vs ${teamB.name} 우천 취소(정규 일정 뒤 잔여 일정으로 재편성)`;
     if (!Array.isArray(state.postponedGames)) state.postponedGames = [];
     state.postponedGames.push({ awayId: isHomeA ? teamB.id : teamA.id, homeId: isHomeA ? teamA.id : teamB.id, year: state.seasonYear });
+    try { const u = teamA.isUser ? teamA : teamB.isUser ? teamB : null; if (u && !options.postseason) { if (!u.calLog || typeof u.calLog !== "object") u.calLog = {}; const k = formatYmd(curDate); if (!u.calLog[k]) u.calLog[k] = { o: (u === teamA ? teamB : teamA).id, h: u === teamA ? isHomeA : !isHomeA, c: 1 }; } } catch (_) {}
     return { rained: true, msg };
   }
 
@@ -5005,6 +5006,23 @@ function recordCalendarResult(ctx, scoreHome, scoreAway) {
   const cut = `${state.seasonYear - 1}`;
   Object.keys(user.calLog).forEach(k => { if (k.slice(0, 4) < cut) delete user.calLog[k]; });
 }
+// 달력 기록이 없는 지난 경기(달력 도입 전 저장 등)를 최근 경기 기록에서 채움
+function calBackfill(user, log) {
+  if (isOffseason() || !Array.isArray(state.userGameHistory)) return;
+  const byName = new Map(state.teams.map(t => [t.name, t]));
+  state.userGameHistory.forEach(h => {
+    const dm = /^(\d{2})-(\d{2})/.exec(String(h.dateLabel || ""));
+    const tm = /^(.+) (\d+) - (\d+) (.+?)(?: \(무승부\))? \(관중/.exec(String(h.text || ""));
+    if (!dm || !tm) return;
+    const key = `${state.seasonYear}-${dm[1]}-${dm[2]}`;
+    if (log[key]) return;
+    const away = byName.get(tm[1]), home = byName.get(tm[4]);
+    if (!away || !home || (away.id !== user.id && home.id !== user.id)) return;
+    const isHome = home.id === user.id, sa = +tm[2], sh = +tm[3];
+    log[key] = { o: (isHome ? away : home).id, h: isHome, s: isHome ? sh : sa, a: isHome ? sa : sh };
+  });
+  if (!user.calLog) user.calLog = log;
+}
 let calView = null; // { y, m } 보고 있는 달 (m: 0~11)
 let calPicked = null; // 선택한 날짜 YYYY-MM-DD
 function calTodayDate() {
@@ -5063,8 +5081,10 @@ function officeCalendarHtml(user) {
   const sched = calScheduleMap(year);
   const log = user.calLog || {};
   const ev = calEvents(user, year);
+  calBackfill(user, log);
   const gameOn = key => {
     const r = log[key];
+    if (r && r.c) { const o = getTeamById(r.o); return { txt: `${r.h ? "vs" : "@"}${o ? teamShort(o) : ""}`, res: "C", opp: o, home: r.h }; }
     if (r) { const o = getTeamById(r.o); return { txt: `${r.h ? "vs" : "@"}${o ? teamShort(o) : ""}`, res: r.s > r.a ? "W" : r.s < r.a ? "L" : "D", score: `${r.s}:${r.a}`, opp: o, home: r.h }; }
     if (!sched.has(key) || key.slice(0, 4) !== String(year)) return null;
     const dIdx = sched.get(key);
@@ -5073,7 +5093,8 @@ function officeCalendarHtml(user) {
     if (!mm) return null;
     const home = mm.home.id === user.id, o = home ? mm.away : mm.home;
     const past = dIdx < (state.gamesPlayed || 0) && !isOffseason();
-    return { txt: `${home ? "vs" : "@"}${teamShort(o)}`, res: past ? "C" : "", opp: o, home };
+    // 지난 날인데 기록이 없으면(달력 도입 전 경기 등) 취소로 단정하지 않고 대진만 표시
+    return { txt: `${home ? "vs" : "@"}${teamShort(o)}`, res: "", opp: o, home, past };
   };
   const first = new Date(y, m, 1);
   const days = new Date(y, m + 1, 0).getDate();
@@ -5097,7 +5118,7 @@ function officeCalendarHtml(user) {
     const g = gameOn(pk), e = ev[pk] || [];
     const dt = new Date(pk + "T00:00:00");
     const lines = [];
-    if (g) lines.push(`⚾ ${g.home ? "홈" : "원정"} · ${esc(g.opp ? g.opp.name : "")}${g.score ? ` · <b class="${g.res === "W" ? "money-pos" : g.res === "L" ? "res-loss" : ""}">${g.res === "W" ? "승" : g.res === "L" ? "패" : "무"} ${g.score}</b>` : g.res === "C" ? " · 우천 취소 (잔여 일정으로 순연)" : pk > todayKey ? " · 예정" : ""}`);
+    if (g) lines.push(`⚾ ${g.home ? "홈" : "원정"} · ${esc(g.opp ? g.opp.name : "")}${g.score ? ` · <b class="${g.res === "W" ? "money-pos" : g.res === "L" ? "res-loss" : ""}">${g.res === "W" ? "승" : g.res === "L" ? "패" : "무"} ${g.score}</b>` : g.res === "C" ? " · 우천 취소 (잔여 일정으로 순연)" : g.past ? " · 결과 기록 없음" : pk > todayKey ? " · 예정" : ""}`);
     e.forEach(([i, t]) => lines.push(`${i} ${esc(t)}`));
     if (!lines.length) lines.push(dt.getDay() === 1 && m >= 3 && m <= 8 ? "월요일 · 휴식일" : "일정 없음");
     detail = `<div class="cal-detail"><div class="cal-detail-h">${m + 1}월 ${dt.getDate()}일 (${WEEKDAY_KO[dt.getDay()]})${pk === todayKey ? " · 오늘" : ""}</div>${lines.map(x => `<div>${x}</div>`).join("")}</div>`;
