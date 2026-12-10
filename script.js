@@ -939,8 +939,9 @@ function recallWaitDays(p) {
   const d = Math.round((new Date(p.recallDate + "T00:00:00") - new Date(today + "T00:00:00")) / 86400000);
   return Math.max(1, d);
 }
-const recallNameCls = p => recallWaitDays(p) ? " recall-wait" : "";
-const recallNameTitle = p => recallWaitDays(p) ? ` title="1군 재등록까지 ${recallWaitDays(p)}일"` : "";
+// 이름 표시: 부상 중이면 빨간 이름 + 적십자, 아니면 1군 재등록 대기 표시
+const recallNameCls = p => isHurt(p) ? " is-hurt" : recallWaitDays(p) ? " recall-wait" : "";
+const recallNameTitle = p => isHurt(p) ? ` title="부상: ${esc(injuryName(p.injury))} · ${p.injury.daysLeft}일 남음"` : recallWaitDays(p) ? ` title="1군 재등록까지 ${recallWaitDays(p)}일"` : "";
 function recallWaitBtn(p) {
   const d = recallWaitDays(p);
   return `<button class="btn-xs" disabled title="1군 말소 후 10일이 지나야 재등록 가능 (${esc(p.recallDate)}부터)">재등록 D-${d}</button>`;
@@ -4856,7 +4857,7 @@ function renderFront() {
         if (i < yrs + opt) return `<span class="sub-info">${salaryText(p)}(옵션)</span>`;
         return "";
       });
-      return `<tr><td class="ta-left"><span class="clickable-name" onclick="openPlayerDetailPage(${team.id}, ${team.roster.indexOf(p)}, 'front')">${esc(p.name)}</span>${franchiseMarkHtml(p, team)}</td><td>${posKorean(p)}</td><td>${p.age}</td>${cells.map(c => `<td>${c}</td>`).join("")}</tr>`;
+      return `<tr><td class="ta-left"><span class="clickable-name${recallNameCls(p)}"${recallNameTitle(p)} onclick="openPlayerDetailPage(${team.id}, ${team.roster.indexOf(p)}, 'front')">${esc(p.name)}</span>${franchiseMarkHtml(p, team)}</td><td>${posKorean(p)}</td><td>${p.age}</td>${cells.map(c => `<td>${c}</td>`).join("")}</tr>`;
     }).join("");
     setHtml("frontSalaryBox", `<div class="table-wrap stats-wide"><table><thead><tr><th>이름</th><th>포지션</th><th>나이</th>${years.map(y => `<th>${y}</th>`).join("")}</tr></thead><tbody>${body}
       <tr class="fin-total"><td class="ta-left"><b>합계 (보장)</b></td><td></td><td></td>${totals.map(t => `<td><b>${t ? formatWon(t) : "-"}</b></td>`).join("")}</tr></tbody></table></div>`);
@@ -6877,8 +6878,9 @@ function renderPlayerProfileHtml(p, team) {
   const mood = p.unhappy ? `<span class="res-loss">😠 불만 (트레이드 요청)</span>` : loyalty >= 70 ? "😊 좋음" : loyalty >= 40 ? "🙂 보통" : "😐 서먹함";
   const header = `
     <div class="pd-hero">
-      <div class="pd-hero-name"><span class="pd-num">#${p.number}</span> ${esc(p.name)}${team && team.id !== -1 ? franchiseMarkHtml(p, team) : ""}${p.nickname ? ` <span class="pd-nick">"${esc(p.nickname)}"</span>` : ""}</div>
+      <div class="pd-hero-name"><span class="pd-num">#${p.number}</span> ${esc(p.name)}${isHurt(p) ? `<span class="hurt-cross" title="부상">✚</span>` : ""}${team && team.id !== -1 ? franchiseMarkHtml(p, team) : ""}${p.nickname ? ` <span class="pd-nick">"${esc(p.nickname)}"</span>` : ""}</div>
       <div class="pd-hero-sub">${posKorean(p)} | ${esc(team.name)} | ${handText(p)} | ${p.age}세 | ${p.heightCm || "-"}cm · ${p.weightKg || "-"}kg | 연봉 ${salaryText(p)}</div>
+      ${isHurt(p) ? `<div class="pd-recall pd-hurt">✚ 부상: ${esc(injuryName(p.injury))} · 복귀까지 ${p.injury.daysLeft}일</div>` : ""}
       ${recallWaitDays(p) ? `<div class="pd-recall">⏳ 1군 재등록까지 ${recallWaitDays(p)}일 <span class="sub-info">(${esc(p.recallDate)}부터 등록 가능)</span></div>` : ""}
       ${team.id !== -1 ? `<div class="mt-6">${team.isUser ? `<button class="btn-xs btn-danger-xs" onclick="releaseUserPlayer('${p.id}', true)">✂️ 방출</button> ` : ""}${team.isUser && p.isDevelopmental ? `<button class="btn-xs" onclick="convertDevelopmental(${team.id}, '${p.id}')">정식 선수 전환</button> ` : ""}<button class="btn-xs" onclick="toggleCompare('${p.id}')">${compareIds.includes(p.id) ? "✓ 비교 목록에 있음" : "+ 선수 비교에 추가"}</button>${compareIds.length ? ` <button class="btn-xs" onclick="openCompare()">비교 보기 (${compareIds.length})</button>` : ""}</div>` : ""}
     </div>
@@ -10138,7 +10140,7 @@ function myTeamRecordsHtml() {
   const qualTxt = myRec.qual ? `${pitcherView ? "규정이닝" : "규정타석"} 이상 ${rows.length}명 / 전체 ${totalRows}명` : `${rows.length}명`;
   const table = rows.length ? `<div class="swipe-hint">← 표를 옆으로 밀어서 더 보기 →</div>
     <div class="table-wrap swipe-table stats-wide"><table class="team-rec my-rec"><thead><tr><th>선수</th>${cols.map(th).join("")}</tr></thead><tbody>
-    ${rows.map(r => `<tr><td><span class="clickable-name" onclick="openPlayerDetailPage(${team.id}, ${team.roster.indexOf(r.p)}, 'records')">${esc(r.p.name)}</span><div class="sub-info">${r.p.pos} · ${r.p.level}</div></td>${cols.map(c => `<td>${c[3](c[2](r.s, r.p))}</td>`).join("")}</tr>`).join("")}
+    ${rows.map(r => `<tr><td><span class="clickable-name${recallNameCls(r.p)}"${recallNameTitle(r.p)} onclick="openPlayerDetailPage(${team.id}, ${team.roster.indexOf(r.p)}, 'records')">${esc(r.p.name)}</span><div class="sub-info">${r.p.pos} · ${r.p.level}</div></td>${cols.map(c => `<td>${c[3](c[2](r.s, r.p))}</td>`).join("")}</tr>`).join("")}
     <tr class="is-user"><td>합계</td>${cols.map(c => `<td>${c[0] === "war" ? warText(rows.reduce((a, r) => a + calcWar(r.s, pitcherView, r.p.pos), 0)) : c[3](c[2](tot, rows[0].p))}</td>`).join("")}</tr>
     </tbody></table></div>` : `<div class="sub-info">${myRec.qual && totalRows ? `${per} ${pitcherView ? "규정이닝" : "규정타석"}을 채운 ${pitcherView ? "투수" : "타자"}가 없습니다. (${qline.label})` : `${per} 기록이 있는 ${pitcherView ? "투수" : "타자"}가 없습니다.`}</div>`;
   return myRecTabsHtml(team) + `<div class="section-title">${esc(team.name)} ${pitcherView ? "투수" : "타자"} 기록 <span class="sub-info">(${per} · ${qualTxt} · 열 이름을 누르면 정렬 · 이름을 누르면 선수 상세)</span></div>${myRec.qual ? `<div class="sub-info mb-6">${myRec.period === "CAREER" ? (pitcherView ? "통산 1000이닝 이상" : "통산 3000타석 이상") : qline.label.replace(pitcherView ? /규정타석 \d+ · / : / · 규정이닝 [\d.]+/, "")}</div>` : ""}${table}`;
@@ -10282,7 +10284,7 @@ function openCompare() {
   }).join("")).join("");
   setText("actionModalTitle", `선수 비교 (${list.length}명)`);
   setHtml("actionModalBody", `
-    <div class="table-wrap"><table class="cmp-tbl"><thead><tr><th></th>${list.map(x => `<th><span class="clickable-name" onclick="closeActionModal();openPlayerDetailPage(${x.t.id}, ${x.t.roster.indexOf(x.p)}, 'roster')">${esc(x.p.name)}</span><div class="sub-info">${esc(teamShort(x.t))} · ${x.p.pos} · ${x.p.level}</div></th>`).join("")}</tr></thead>
+    <div class="table-wrap"><table class="cmp-tbl"><thead><tr><th></th>${list.map(x => `<th><span class="clickable-name${recallNameCls(x.p)}" onclick="closeActionModal();openPlayerDetailPage(${x.t.id}, ${x.t.roster.indexOf(x.p)}, 'roster')">${esc(x.p.name)}</span><div class="sub-info">${esc(teamShort(x.t))} · ${x.p.pos} · ${x.p.level}</div></th>`).join("")}</tr></thead>
     <tbody>${body}</tbody></table></div>
     <div class="sub-info mt-6">초록 굵은 글씨가 가장 좋은 값입니다 (나이·연봉·ERA·WHIP는 낮을수록). 이름을 누르면 선수 상세로 갑니다.</div>
     <button class="btn-sub btn-block mt-6" onclick="closeActionModal()">닫기</button>`);
@@ -13052,7 +13054,43 @@ function liveAssignDefense(side, oppStarter) {
   side.def = def;
 }
 const liveDefPos = (side, p) => (side.def && side.def.get(p.id)) || p.pos;
-const liveDefKo = (side, p) => posKorean({ pos: liveDefPos(side, p) });
+const liveDefKo = (side, p) => side.posPending && side.posPending.pid === p.id ? "-" : posKorean({ pos: liveDefPos(side, p) });
+// 대주자 수비 위치 미지정이면 경기 진행 막기
+function livePosBlocked() {
+  const u = live && liveUserSide(live);
+  if (u && u.posPending) { notify("대주자의 수비 위치를 먼저 지정해 주세요."); renderLiveGame(); return true; }
+  return false;
+}
+function liveConfirmPos() {
+  const g = live; if (!g) return;
+  const user = liveUserSide(g), pend = user.posPending;
+  if (!pend) return;
+  const pos = getVal("livePosSel");
+  if (!pos) { notify("수비 위치를 선택해 주세요."); return; }
+  const np = user.order.find(x => x.id === pend.pid);
+  const holder = user.order.find(x => x.id !== pend.pid && liveDefPos(user, x) === pos);
+  user.def.set(pend.pid, pos);
+  let extra = "";
+  if (holder) { user.def.set(holder.id, pend.vacated); extra = ` · ${esc(holder.name)} ${posKorean({ pos: pend.vacated })}(으)로 이동`; }
+  user.posPending = null;
+  livePush(g, `수비 위치: ${esc(np ? np.name : "")} ${posKorean({ pos })}${extra}`, "is-sub");
+  renderLiveGame();
+}
+function livePosModalHtml(g) {
+  const user = liveUserSide(g), pend = user.posPending;
+  if (!pend) return "";
+  const np = user.order.find(x => x.id === pend.pid);
+  const opts = LINEUP_DEFENSE_SLOTS.map(pos => {
+    const holder = user.order.find(x => x.id !== pend.pid && liveDefPos(user, x) === pos);
+    return `<option value="${pos}">${posKorean({ pos })} ${holder ? `(현재 ${esc(holder.name)} → ${posKorean({ pos: pend.vacated })} 이동)` : "(비어 있음)"}</option>`;
+  }).join("");
+  return `<div class="lv-pos-modal"><div class="lv-pos-box">
+    <div class="lv-pos-title">수비위치를 지정해 주세요</div>
+    <label class="lv-pos-row"><b>${esc(np ? np.name : "")}</b> : <select id="livePosSel"><option value="">선택</option>${opts}</select></label>
+    <div class="sub-info">지정하기 전에는 경기를 진행할 수 없어요.</div>
+    <button class="btn-main" onclick="liveConfirmPos()">확인</button>
+  </div></div>`;
+}
 
 const liveBatSide = g => (g.top ? g.away : g.home);
 const liveFieldSide = g => (g.top ? g.home : g.away);
@@ -13783,6 +13821,7 @@ let livePicker = null; // "PH" | "PITCH" | null
 
 
 function liveOpenPicker(kind) {
+  if (livePosBlocked()) return;
   if (live && g_optBlocked(live, kind)) { notify("지금은 감독에게 맡긴 상태입니다. 직접 지휘로 바꾼 뒤 지시하세요."); return; }
   livePicker = livePicker === kind ? null : kind;
   renderLiveGame();
@@ -13821,7 +13860,7 @@ function livePickRunner(baseIdx, id) {
   const old = r.p;
   const oi = user.order.findIndex(x => x.id === old.id);
   if (oi >= 0) user.order[oi] = np;
-  if (user.def) user.def.set(np.id, liveDefPos(user, old));
+  if (user.def) { const vac = (user.posPending && user.posPending.pid === old.id) ? user.posPending.vacated : liveDefPos(user, old); user.def.delete(old.id); user.posPending = { pid: np.id, vacated: vac }; }
   user.used.add(np.id);
   liveBatLine(user, np);
   g.bases[baseIdx] = { ...r, p: np };
@@ -13911,6 +13950,7 @@ const liveHalfIdx = g => g.inning * 2 + (g.top ? 0 : 1);
 // 시뮬레이션 단위: pitch(1구) · pa(1타석) · out(아웃 1개) · half(이번 공격/수비) · inning(이닝 끝) · key(승부처) · end(경기 끝)
 function liveRun(mode) {
   if (!live || live.over) return;
+  if (livePosBlocked()) return;
   const g = live;
   g.mode = mode;
   livePicker = null;
@@ -13937,6 +13977,7 @@ function liveRun(mode) {
 // 공 하나마다 작전 지시
 function liveUserPitch(intent) {
   if (!live || live.over) return;
+  if (livePosBlocked()) return;
   const g = live;
   const user = liveUserSide(g);
   g.mode = "pitch";
@@ -13958,6 +13999,7 @@ function liveUserPitch(intent) {
 // 강공: 작전 없이 이번 타석이 끝날 때까지 진행
 function liveUserSwingAway() {
   if (!live || live.over) return;
+  if (livePosBlocked()) return;
   const g = live;
   g.mode = "pa"; g.notice = ""; livePicker = null;
   let guard = 0;
@@ -13967,6 +14009,7 @@ function liveUserSwingAway() {
 }
 function liveTactic(kind) {
   if (!live || live.over) return;
+  if (livePosBlocked()) return;
   const g = live;
   const user = liveUserSide(g);
   if (g.opts.pitching !== "user") { notify("투수 운용을 감독에게 맡긴 상태입니다."); return; }
@@ -14232,7 +14275,7 @@ function liveRenderPlay(g) {
     <div class="lvg-top">${liveScoreboard(g)}</div>
     <div class="lvg-grid">
       <div class="lvg-l">${livePlayerCards(g)}${liveOffenseTable(g)}</div>
-      <div class="lvg-m">${liveFieldHtml(g)}<div class="lv-box-title">시뮬레이션 결과${g.log.length > 2 ? ` <span class="sub-info">· 드래그해서 이전 기록 보기</span>` : ""}</div><div class="lv-log lv-result">${liveLastPitchLine(g)}${g.log.slice(0, 30).map(x => `<div class="lv-log-item ${x.cls}">${x.text}</div>`).join("")}</div>${g.notice ? `<div class="lv-notice">⚡ ${esc(g.notice)}</div>` : ""}${picker ? `<div class="lv-picker">${picker}</div>` : ""}${liveControls(g)}</div>
+      <div class="lvg-m">${liveFieldHtml(g)}<div class="lv-box-title">시뮬레이션 결과${g.log.length > 2 ? ` <span class="sub-info">· 드래그해서 이전 기록 보기</span>` : ""}</div><div class="lv-log lv-result">${liveLastPitchLine(g)}${g.log.slice(0, 30).map(x => `<div class="lv-log-item ${x.cls}">${x.text}</div>`).join("")}</div>${g.notice ? `<div class="lv-notice">⚡ ${esc(g.notice)}</div>` : ""}${picker ? `<div class="lv-picker">${picker}</div>` : ""}${liveControls(g)}</div>${livePosModalHtml(g)}
       <div class="lvg-r">${livePitchSeq(g)}${liveQuickBox(g, g.away)}${liveQuickBox(g, g.home)}</div>
     </div>`;
 }
@@ -15857,7 +15900,7 @@ function leadersHtml(kind) {
     const pool = rows.filter(r => !qual || r[qual]).map(r => ({ r, v: fn(r) })).filter(x => asc ? x.v < 99 : x.v > 0);
     pool.sort((a, b) => asc ? a.v - b.v : b.v - a.v);
     const top = pool.slice(0, 3);
-    const body = top.length ? top.map((x, i) => `<div class="ldr-row ${x.r.t.isUser ? "is-user" : ""}"><span class="ldr-rank">${i + 1}</span><span class="ldr-name"><span class="clickable-name" onclick="openPlayerDetailPage(${x.r.t.id}, ${x.r.idx}, 'standings')">${esc(x.r.p.name)}</span> <span class="sub-info">${esc(teamShort(x.r.t))}</span></span><b class="ldr-val">${fmt(x.v)}</b></div>`).join("")
+    const body = top.length ? top.map((x, i) => `<div class="ldr-row ${x.r.t.isUser ? "is-user" : ""}"><span class="ldr-rank">${i + 1}</span><span class="ldr-name"><span class="clickable-name${recallNameCls(x.r.p)}" onclick="openPlayerDetailPage(${x.r.t.id}, ${x.r.idx}, 'standings')">${esc(x.r.p.name)}</span> <span class="sub-info">${esc(teamShort(x.r.t))}</span></span><b class="ldr-val">${fmt(x.v)}</b></div>`).join("")
       : `<div class="sub-info">${qual ? (qual === "qualPa" ? "규정타석" : "규정이닝") + "을 채운 선수가 없어요" : "기록이 없어요"}</div>`;
     return `<div class="ldr-card"><div class="ldr-title">${label}${qual ? ` <span class="sub-info">(${qual === "qualPa" ? "규정타석" : "규정이닝"})</span>` : ""}</div>${body}</div>`;
   }).join("");

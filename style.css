@@ -1643,3 +1643,16 @@ td.role-cell { word-break: keep-all; min-width: 4.5em; }
 .cal-up { font-size: 0.74rem; padding: 2px 8px; border-radius: 999px; background: rgba(148, 163, 184, 0.1); color: var(--text-soft); }
 .lv-pick-head { font-size: .85em; margin: 8px 2px 4px; color: #cbd5e1; }
 .lv-pick-head:first-child { margin-top: 0; }
+/* 부상 선수: 빨간 이름 + 적십자 */
+.clickable-name.is-hurt { color: #f87171; text-decoration-color: #f87171; }
+.clickable-name.is-hurt::after, .hurt-cross {
+  content: "✚"; display: inline-block; margin-left: 4px; padding: 0 3px; border-radius: 3px;
+  background: #fff linear-gradient(#fff, #fff); color: #dc2626; font-size: 0.72em; font-weight: 900; line-height: 1.35; vertical-align: 0.12em; text-decoration: none;
+}
+.pd-hurt { background: rgba(239, 68, 68, 0.2) !important; color: #fca5a5 !important; }
+/* 대주자 수비 위치 지정 팝업 */
+.lv-pos-modal { position: fixed; inset: 0; z-index: 9999; background: rgba(2, 6, 23, 0.72); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.lv-pos-box { background: #0f172a; border: 1px solid #334155; border-radius: 12px; padding: 16px; width: min(360px, 100%); display: flex; flex-direction: column; gap: 10px; }
+.lv-pos-title { font-weight: 800; font-size: 1.05em; }
+.lv-pos-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.lv-pos-row select { flex: 1; min-width: 0; padding: 6px; border-radius: 8px; background: #1e293b; color: #f8fafc; border: 1px solid #475569; }
