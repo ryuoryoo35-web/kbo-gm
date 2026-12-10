@@ -327,6 +327,7 @@ const NEWS_TEMPLATES = {
   FA: ["{팀}, FA {선수}와 계약 체결 ({금액})"],
   "감독 경질/선임": ["{팀}, {선수} 감독 선임 발표 ({출신지역} 출신)"],
   "샐러리캡 제재": ["{팀}, 샐러리캡 초과 제재 적용 — 다음 시즌 예산 {금액} 차감"],
+  올스타: ["{선수}"],
   "트레이드 요청": ["[언해피] {팀} 소속 {선수}, 구단에 트레이드 요청 ({출신고})"]
 };
 
@@ -897,18 +898,35 @@ function getOpeningDate(year) {
   return d;
 }
 
+/* ---------- 올스타 휴식기 ----------
+   올스타전: 7월 둘째 토요일, 퓨처스 올스타전: 그 전날(금). 목~일 4일은 정규시즌 경기 없음.
+   진행 중이던 예전 세이브는 날짜가 어긋나지 않게 다음 시즌부터 적용 (state.allStarFrom) */
+function allStarDate(year) {
+  const d = new Date(year, 6, 1);
+  while (d.getDay() !== 6) d.setDate(d.getDate() + 1);
+  d.setDate(d.getDate() + 7);
+  return d;
+}
+function allStarBreakOn(year) { return !!(state && state.allStarFrom && year >= state.allStarFrom); }
+function isAllStarBreakDay(date) {
+  const y = date.getFullYear();
+  if (!allStarBreakOn(y)) return false;
+  const as = allStarDate(y), diff = Math.round((date - as) / 86400000);
+  return diff >= -2 && diff <= 1; // 목·금·토·일
+}
 // dayNo번째 경기일(1부터)의 날짜. 0이면 개막일(아직 경기 전)
 function gameDayToDate(year, dayNo) {
   const y = parseInt(year || 2026, 10);
   const n = Math.max(1, parseInt(dayNo || 0, 10) || 1);
-  let list = seasonDateCache.get(y);
+  const ck = `${y}|${allStarBreakOn(y) ? 1 : 0}`;
+  let list = seasonDateCache.get(ck);
   if (!list) {
     list = [getOpeningDate(y)];
-    seasonDateCache.set(y, list);
+    seasonDateCache.set(ck, list);
   }
   while (list.length < n) {
     const next = new Date(list[list.length - 1].getTime());
-    do { next.setDate(next.getDate() + 1); } while (next.getDay() === 1);
+    do { next.setDate(next.getDate() + 1); } while (next.getDay() === 1 || isAllStarBreakDay(next));
     list.push(next);
   }
   return new Date(list[n - 1].getTime());
@@ -2936,6 +2954,7 @@ function advanceNextSeasonYear() {
   try { ulsanNewSeason(); } catch (e) { console.warn(e); }
   state.gamesPlayed = 0;
   state.seriesPlanV = 2;
+  if (!state.allStarFrom) state.allStarFrom = state.seasonYear;
   state.postponedGames = []; // 지난 시즌 미편성 순연 경기 정리
   state.logs = [];
   state.userGameHistory = [];
@@ -3192,7 +3211,7 @@ function recentAwardPoints(p, year = state.seasonYear) {
   return (p.awards || []).reduce((a, x) => {
     const y = parseInt(String(x), 10);
     if (!(y >= year - 2 && y <= year)) return a;
-    return a + (/MVP|골든글러브/.test(x) ? 2 : 1);
+    return a + (/MVP|골든글러브/.test(x) && !/올스타/.test(x) ? 2 : 1);
   }, 0);
 }
 
@@ -3933,6 +3952,107 @@ function manAgeOn(p, date) {
   const bm = parseInt(m[2], 10), bd = parseInt(m[3], 10);
   return y - parseInt(m[1], 10) - ((mo < bm || (mo === bm && d < bd)) ? 1 : 0);
 }
+/* ---------- 올스타전 ----------
+   드림(베어스·위즈·랜더스·라이온즈·자이언츠) vs 나눔(히어로즈·트윈스·이글스·타이거즈·다이노스).
+   전반기 성적 + 능력으로 포지션별 베스트 + 벤치 + 투수 선발. 퓨처스 올스타는 명단만 발표 */
+const ALLSTAR_DREAM_IDX = [2, 3, 4, 6, 8];
+function allStarSides() {
+  const teams = [...state.teams].sort((a, b) => a.id - b.id);
+  const dream = teams.length === 10 ? teams.filter((_, i) => ALLSTAR_DREAM_IDX.includes(i)) : teams.filter((_, i) => i % 2 === 0);
+  return { dream, nanum: teams.filter(t => !dream.includes(t)) };
+}
+function allStarBatScore(p) {
+  const s = p.stats || {}, ab = s.ab || 0, bb = s.bb || 0;
+  const ops = ab ? ((s.h || 0) + bb) / (ab + bb) + ((s.h || 0) + (s.d2 || 0) + 2 * (s.d3 || 0) + 3 * (s.hr || 0)) / ab : 0;
+  const perf = ab >= 40 ? (ops - 0.72) * 120 + (s.hr || 0) * 0.4 + (s.sb || 0) * 0.15 : -12;
+  return perf + batterOvr(p) * 0.6 + Math.min(6, (p.awards || []).length * 1.5) + Math.random() * 3;
+}
+function allStarPitScore(p) {
+  const s = p.stats || {}, ip = (s.ipOuts || 0) / 3;
+  const era = ip ? (s.er || 0) * 9 / ip : 9;
+  const perf = ip >= 12 ? (4.6 - era) * 6 + (s.w || 0) * 1.5 + (s.sv || 0) + (s.hld || 0) * 0.6 + (s.k || 0) * 0.05 : -12;
+  return perf + pitcherOvr(p) * 0.6 + Math.min(6, (p.awards || []).length * 1.5) + Math.random() * 3;
+}
+function allStarPick(teams, futures) {
+  const ok = p => (futures ? p.level === "2군" : p.level === "1군") && !isHurt(p) && p.military !== "복무중";
+  const pool = teams.flatMap(t => t.roster.filter(ok).map(p => ({ p, t })));
+  const bats = pool.filter(x => !isPitcherPos(x.p.pos)).map(x => ({ ...x, sc: futures ? batterOvr(x.p) + (25 - Math.min(25, x.p.age || 25)) + Math.random() * 4 : allStarBatScore(x.p) }));
+  const pits = pool.filter(x => isPitcherPos(x.p.pos)).map(x => ({ ...x, sc: futures ? pitcherOvr(x.p) + (25 - Math.min(25, x.p.age || 25)) + Math.random() * 4 : allStarPitScore(x.p) }));
+  const taken = new Set();
+  const best = (arr, f) => { const c = arr.filter(x => !taken.has(x.p.id) && f(x)).sort((a, b) => b.sc - a.sc)[0]; if (c) taken.add(c.p.id); return c; };
+  const out = [];
+  ["C", "1B", "2B", "3B", "SS", "LF", "CF", "RF"].forEach(pos => {
+    const of = ["LF", "CF", "RF"];
+    const c = best(bats, x => x.p.pos === pos) || (of.includes(pos) ? best(bats, x => of.includes(x.p.pos)) : null) || best(bats, () => true);
+    if (c) out.push({ ...c, slot: pos, starter: true });
+  });
+  { const c = best(bats, () => true); if (c) out.push({ ...c, slot: "DH", starter: true }); }
+  for (let i = 0; i < (futures ? 5 : 7); i++) { const c = best(bats, () => true); if (c) out.push({ ...c, slot: c.p.pos, starter: false }); }
+  for (let i = 0; i < (futures ? 5 : 6); i++) { const c = best(pits, x => x.p.pos === "SP"); if (c) out.push({ ...c, slot: "SP", starter: i === 0 }); }
+  for (let i = 0; i < (futures ? 5 : 7); i++) { const c = best(pits, x => x.p.pos !== "SP"); if (c) out.push({ ...c, slot: c.p.pos, starter: false }); }
+  return out;
+}
+function allStarCheck(today) {
+  const y = state.seasonYear;
+  if (!allStarBreakOn(y) || formatYmd(today) <= formatYmd(allStarDate(y))) return;
+  if (!state.allStarDone || typeof state.allStarDone !== "object") state.allStarDone = {};
+  if (state.allStarDone[y]) return;
+  state.allStarDone[y] = true;
+  runAllStar(y);
+}
+function runAllStar(y) {
+  const { dream, nanum } = allStarSides();
+  const user = getUserTeam();
+  const asD = allStarDate(y), fuD = new Date(y, asD.getMonth(), asD.getDate() - 1);
+  const lbl = d => `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}(${WEEKDAY_KO[d.getDay()]})`;
+  const pack = arr => arr.map(x => ({ id: x.p.id, name: x.p.name, teamId: x.t.id, slot: x.slot, starter: x.starter }));
+  // 퓨처스: 명단만
+  const fD = allStarPick(dream, true), fN = allStarPick(nanum, true);
+  [...fD, ...fN].forEach(x => { (x.p.futuresAllStarYears = x.p.futuresAllStarYears || []).push(y); });
+  const myF = [...fD, ...fN].filter(x => x.t === user);
+  pushLeagueNews("올스타", { 선수: `${y} 퓨처스 올스타 명단 발표${myF.length ? ` · ${user.name} ${myF.length}명 선정: ${myF.map(x => x.p.name).join(", ")}` : ` · ${user.name} 선정 선수 없음`}` }, lbl(fuD));
+  // 1군 올스타
+  const D = allStarPick(dream, false), N = allStarPick(nanum, false);
+  [...D, ...N].forEach(x => { (x.p.allStarYears = x.p.allStarYears || []).push(y); });
+  const mine = [...D, ...N].filter(x => x.t === user);
+  pushLeagueNews("올스타", { 선수: `${y} 올스타 명단 발표${mine.length ? ` · ${user.name} ${mine.length}명 선정: ${mine.map(x => `${x.p.name}${x.starter ? "(베스트)" : ""}`).join(", ")}` : ` · ${user.name} 선정 선수 없음`}` }, lbl(asD));
+  // 경기: 베스트 타자·투수 능력 차이 + 운
+  const power = arr => { const b = arr.filter(x => !isPitcherPos(x.p.pos)), pt = arr.filter(x => isPitcherPos(x.p.pos)); const avg = (a, f) => a.length ? a.reduce((s, x) => s + f(x.p), 0) / a.length : 50; return avg(b, batterOvr) - avg(pt, pitcherOvr) * 0.3; };
+  const runs = (me, opp) => { let r = 0; for (let i = 0; i < 9; i++) if (Math.random() < 0.38 + (power(me) - power(opp)) * 0.006) r += Math.random() < 0.3 ? rand(2, 4) : 1; return r; };
+  let sd = runs(D, N), sn = runs(N, D);
+  if (sd === sn) { if (Math.random() < 0.5) sd++; else sn++; }
+  const win = sd > sn ? D : N;
+  const wb = win.filter(x => !isPitcherPos(x.p.pos));
+  const mvp = wb.map(x => ({ x, w: Math.random() * (batterOvr(x.p) + (x.starter ? 15 : 0)) })).sort((a, b) => b.w - a.w)[0]?.x;
+  if (mvp) { mvp.p.awards = mvp.p.awards || []; mvp.p.awards.push(`${y} 올스타전 MVP`); }
+  const derbyPool = [...D, ...N].filter(x => !isPitcherPos(x.p.pos)).sort((a, b) => (b.p.power || 50) - (a.p.power || 50)).slice(0, 8);
+  const derby = derbyPool.map(x => ({ x, hr: Math.max(0, Math.round(((x.p.power || 50) - 30) / 5 + rand(-3, 4))) })).sort((a, b) => b.hr - a.hr)[0];
+  const rec = { year: y, dream: pack(D), nanum: pack(N), fDream: pack(fD), fNanum: pack(fN), sd, sn, mvp: mvp ? { name: mvp.p.name, teamId: mvp.t.id } : null, derby: derby ? { name: derby.x.p.name, teamId: derby.x.t.id, hr: derby.hr } : null };
+  if (!Array.isArray(state.allStarHistory)) state.allStarHistory = [];
+  state.allStarHistory = [rec, ...state.allStarHistory.filter(h => h.year !== y)].slice(0, 30);
+  pushLeagueNews("올스타", { 선수: `${y} 올스타전 드림 ${sd} : ${sn} 나눔${mvp ? ` · MVP ${mvp.p.name}(${teamShort(mvp.t)})` : ""}${derby ? ` · 홈런더비 ${derby.x.p.name} ${derby.hr}개` : ""}` }, lbl(asD));
+  if (mine.length) {
+    user.fanInterest = Math.min(100, (user.fanInterest ?? 50) + Math.min(3, Math.ceil(mine.length / 2)));
+    (state.seasonSummaryExtra = state.seasonSummaryExtra || []).push(`🌟 올스타 ${mine.length}명 선정 (${mine.map(x => x.p.name).join(", ")})${mvp && mvp.t === user ? ` · ${mvp.p.name} 올스타전 MVP` : ""}`);
+  }
+  if (myF.length) (state.seasonSummaryExtra = state.seasonSummaryExtra || []).push(`⭐ 퓨처스 올스타 ${myF.length}명 선정`);
+  try { notify(`🌟 ${y} 올스타전: 드림 ${sd} : ${sn} 나눔${mvp ? ` · MVP ${mvp.p.name}` : ""} · 우리 팀 올스타 ${mine.length}명, 퓨처스 올스타 ${myF.length}명`); } catch (_) {}
+}
+function allStarHtml() {
+  const list = state.allStarHistory || [];
+  if (!list.length) return `<div class="section-title mt-10">올스타전</div><div class="sub-info">아직 올스타전 기록이 없습니다. (7월 둘째 토요일 개최)</div>`;
+  const uid = getUserTeam().id;
+  const nm = r => { const t = getTeamById(r.teamId); return `<span class="${r.teamId === uid ? "as-mine" : ""}">${r.starter ? "<b>" : ""}${esc(r.name)}${r.starter ? "</b>" : ""} <span class="sub-info">${esc(r.slot)}·${esc(t ? teamShort(t) : "")}</span></span>`; };
+  const side = (label, arr) => `<div class="as-side"><div class="as-side-h">${label}</div>${arr.map(nm).join("")}</div>`;
+  const last = list[0];
+  return `<div class="section-title mt-10">올스타전</div>
+    <div class="tx-item"><div><strong>${last.year} 올스타전</strong> 드림 <b>${last.sd}</b> : <b>${last.sn}</b> 나눔</div>
+      <div class="tx-meta">${last.mvp ? `MVP ${esc(last.mvp.name)}` : ""}${last.derby ? ` · 홈런더비 ${esc(last.derby.name)} (${last.derby.hr}개)` : ""} · 굵은 글씨는 베스트, 노란색은 우리 팀</div>
+      <div class="as-grid">${side("드림 올스타", last.dream)}${side("나눔 올스타", last.nanum)}</div>
+      <details class="mt-6"><summary class="sub-info">퓨처스 올스타 명단 (경기는 진행하지 않음)</summary><div class="as-grid">${side("드림", last.fDream || [])}${side("나눔", last.fNanum || [])}</div></details>
+    </div>
+    ${list.slice(1).map(h => `<div class="tx-item"><div><strong>${h.year}</strong> 드림 ${h.sd} : ${h.sn} 나눔</div><div class="tx-meta">${h.mvp ? `MVP ${esc(h.mvp.name)}` : ""}${h.derby ? ` · 홈런더비 ${esc(h.derby.name)}` : ""}</div></div>`).join("")}`;
+}
 function forcedEnlistCheck(date = getCurrentSeasonDate()) {
   const end = new Date(date.getFullYear(), date.getMonth() + ACTIVE_DUTY_MONTHS, 1);
   state.teams.forEach(t => {
@@ -4360,6 +4480,7 @@ function runSingleDayStep(options = {}) {
 
   const today = getCurrentSeasonDate();
   try { forcedEnlistCheck(today); } catch (e) { console.warn(e); } // 만 29세 생일이 된 미필 → 즉시 현역 입대
+  try { allStarCheck(today); } catch (e) { console.warn(e); } // 올스타 휴식기를 지나면 퓨처스·올스타전 개최
   const isMakeupDay = state.gamesPlayed > SEASON_GAMES;
   // 주간 처리는 일요일 경기 뒤에 한 번 (기존: 7경기일마다 → 실제 달력과 어긋남)
   const isWeeklyTick = today.getDay() === 0;
@@ -5045,6 +5166,7 @@ function calEvents(user, year) {
   add(gameDayToDate(year, SEASON_GAMES), "🏁", "정규시즌 마지막 경기일 (우천 순연 경기는 이후)");
   add(new Date(year, 6, 31), "⏰", "트레이드·울산 영입 마감");
   add(new Date(year, FOREIGN_SWAP_DEADLINE.m - 1, FOREIGN_SWAP_DEADLINE.d), "🌏", "외국인 선수 교체 마감");
+  if (allStarBreakOn(year)) { const as = allStarDate(year); add(new Date(year, as.getMonth(), as.getDate() - 2), "⏸️", "올스타 휴식기 시작 (목~일 경기 없음)"); add(new Date(year, as.getMonth(), as.getDate() - 1), "⭐", "퓨처스 올스타전 (명단 발표)"); add(as, "🌟", "KBO 올스타전"); }
   add(firstWeekday(year, 5, 0), "🎖️", "상무 전역 (6월 기수)");
   // 오프시즌 (지난 12월 ~ 1월): 드래프트 · 연봉 일정
   const off = day => new Date(year - 1, 11, 1 + day);
@@ -5108,7 +5230,7 @@ function officeCalendarHtml(user) {
     const g = gameOn(key);
     const e = ev[key] || [];
     const wd = new Date(y, m, d).getDay();
-    const cls = ["cal-cell", key === todayKey ? "is-today" : "", key === calPicked ? "is-picked" : "", wd === 0 ? "is-sun" : wd === 6 ? "is-sat" : "", wd === 1 && sched.has(key) === false && y === year && m >= 3 && m <= 8 ? "is-rest" : ""].filter(Boolean).join(" ");
+    const cls = ["cal-cell", key === todayKey ? "is-today" : "", key === calPicked ? "is-picked" : "", wd === 0 ? "is-sun" : wd === 6 ? "is-sat" : "", (wd === 1 || isAllStarBreakDay(new Date(y, m, d))) && sched.has(key) === false && y === year && m >= 3 && m <= 8 ? "is-rest" : ""].filter(Boolean).join(" ");
     cells.push(`<div class="${cls}" role="button" tabindex="0" onclick="calPick('${key}')">
       <div class="cal-d">${d}${e.length ? `<span class="cal-ev">${e.slice(0, 2).map(x => x[0]).join("")}</span>` : ""}</div>
       ${g ? `<div class="cal-g ${g.res ? `res-${g.res}` : ""}">${esc(g.txt)}${g.res && g.res !== "C" ? `<b>${g.res === "W" ? "승" : g.res === "L" ? "패" : "무"}</b>` : g.res === "C" ? "<b>취소</b>" : ""}</div>` : ""}
@@ -6294,7 +6416,7 @@ function renderRecordsTab() {
     const list = state.awardsHistory || [];
     box.innerHTML = `<div class="section-title">시즌별 수상자</div>` + (list.length > 0
       ? list.map(a => `<div class="tx-item"><div><strong>${a.year}시즌</strong> MVP: ${esc(a.mvpName)} · 신인왕: ${esc(a.rookieName)}</div><div class="tx-meta">${esc(a.mvpVotes)}</div>${(a.gg || []).length ? `<div class="tx-meta">🥇 골든글러브: ${a.gg.map(x => `${esc(x.pos)} ${esc(x.name)}`).join(" · ")}</div>` : ""}${(a.titles || []).length ? `<div class="tx-meta">👑 타이틀: ${a.titles.map(x => `${esc(x.cat)} ${esc(x.name)}(${esc(x.v)})`).join(" · ")}</div>` : ""}</div>`).join("")
-      : `<div class="sub-info">아직 시상식 기록이 없습니다.</div>`);
+      : `<div class="sub-info">아직 시상식 기록이 없습니다.</div>`) + allStarHtml();
   } else if (activeRecordsSubTab === "TEAM") {
     box.innerHTML = myTeamRecordsHtml();
   } else if (activeRecordsSubTab === "TEAM_RANK") {
@@ -6904,7 +7026,8 @@ function renderPlayerProfileHtml(p, team) {
     ["내구성", toScale20To80(p.durability || 50) >= 55 ? "튼튼함" : toScale20To80(p.durability || 50) >= 40 ? "보통" : "잔부상 잦음"],
     ["피로도", `${Math.round(p.fatigue || 0)}%`],
     pitcher ? ["최근 투구", recent || "없음"] : null,
-    ["수상", p.awards && p.awards.length ? esc(p.awards.join(", ")) : "없음"]
+    ["수상", p.awards && p.awards.length ? esc(p.awards.join(", ")) : "없음"],
+    ["올스타", (p.allStarYears || []).length || (p.futuresAllStarYears || []).length ? `${(p.allStarYears || []).length ? `${p.allStarYears.length}회 (${p.allStarYears.join(", ")})` : ""}${(p.futuresAllStarYears || []).length ? `${(p.allStarYears || []).length ? " · " : ""}퓨처스 ${p.futuresAllStarYears.length}회` : ""}` : "없음"]
   ]);
   const core = pitcher
     ? ratingBarHtml("구위", p.stuff) + ratingBarHtml("무브먼트", p.movement) + ratingBarHtml("제구", p.control) + ratingBarHtml("스태미나", p.stamina || 50)
@@ -10629,10 +10752,11 @@ function tuesdayWeekLens(perRound, n3, n2, rounds) {
   full.forEach((g, w) => { g.L = Math.floor((w + 1) * x / full.length) > Math.floor(w * x / full.length) ? [2, 2, 2] : [3, 3]; });
   return segs.flatMap(g => g.L);
 }
-function seriesPlanKey() { return `${state.seriesPlanV === 2 ? "v2|" : ""}${state.seasonYear}|${state.teams.map(t => `${t.id}:${stadiumKeyOf(t) || ""}`).join(",")}`; }
+function seriesPlanKey() { return `${state.seriesPlanV === 2 ? "v2|" : ""}${allStarBreakOn(state.seasonYear) ? "as|" : ""}${state.seasonYear}|${state.teams.map(t => `${t.id}:${stadiumKeyOf(t) || ""}`).join(",")}`; }
 function seriesPlan() {
   // 화요일 시작 일정은 새 시즌부터 (이미 진행 중인 시즌은 상대별 경기 수가 어긋나지 않게 기존 일정 유지)
   if (state.seriesPlanV !== 2 && (state.gamesPlayed || 0) <= 0 && !isOffseason()) state.seriesPlanV = 2;
+  if (!state.allStarFrom && (state.gamesPlayed || 0) <= 0 && !isOffseason()) state.allStarFrom = state.seasonYear;
   const key = seriesPlanKey();
   if (!seriesPlanCache || seriesPlanCache.key !== key) seriesPlanCache = buildSeriesPlan() || { key, none: true };
   return seriesPlanCache.none ? null : seriesPlanCache;
@@ -12305,7 +12429,7 @@ function calcFairSalary(p, team) {
       perfText = `타율 ${avg.toFixed(3).replace(/^0/, "")} · ${s.hr || 0}홈런 ${s.rbi || 0}타점 ${s.sb || 0}도루`;
     } else { perf = -0.1; perfText = `출전 적음 (${ab}타수)`; }
   }
-  const awP = recentAwardPoints(p, state.seasonYear - 1) ? (p.awards || []).filter(x => parseInt(String(x), 10) === state.seasonYear - 1 || parseInt(String(x), 10) === state.seasonYear).reduce((a, x) => a + (/MVP|골든글러브/.test(x) ? 2 : 1), 0) : 0;
+  const awP = recentAwardPoints(p, state.seasonYear - 1) ? (p.awards || []).filter(x => parseInt(String(x), 10) === state.seasonYear - 1 || parseInt(String(x), 10) === state.seasonYear).reduce((a, x) => a + (/MVP|골든글러브/.test(x) && !/올스타/.test(x) ? 2 : 1), 0) : 0;
   if (awP) { perf += Math.min(0.3, awP * 0.06); perfText += ` · 수상 가산`; } // 직전 시즌 수상
   perf = Math.max(-1, Math.min(1.4, perf));
   const perfWon = prev * (1 + (perf >= 0 ? perf * 0.75 : perf * 0.25));
