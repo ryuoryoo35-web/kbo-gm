@@ -5354,9 +5354,19 @@ function getFirstLeagueCodeRangeText() {
   return codes.length ? `${codes[0]}~${codes[codes.length - 1]}` : "";
 }
 
-function changeRosterPage(delta) {
+function changeRosterPage(delta, fromBottom) {
+  const before = rosterPage;
   rosterPage = Math.max(1, rosterPage + Number(delta || 0));
   renderRoster();
+  // 표 아래 버튼으로 넘겼으면 새 페이지의 첫 줄이 보이게 페이지 정보 줄로 스크롤
+  if (fromBottom && rosterPage !== before) {
+    const anchor = byId("rosterPageInfo");
+    if (anchor) {
+      const bar = document.querySelector(".topbar");
+      const barH = bar && getComputedStyle(bar).position === "sticky" ? bar.offsetHeight : 0;
+      window.scrollTo({ top: Math.max(0, anchor.getBoundingClientRect().top + window.scrollY - barH - 8), behavior: "smooth" });
+    }
+  }
 }
 
 function renderRoster() {
@@ -5421,7 +5431,9 @@ function renderRoster() {
   rosterPage = Math.max(1, Math.min(totalPages, rosterPage));
   const startIdx = (rosterPage - 1) * ROSTER_PAGE_SIZE;
   const pageRows = filtered.slice(startIdx, startIdx + ROSTER_PAGE_SIZE);
-  setText("rosterPageInfo", `${rosterPage} / ${totalPages} 페이지 (총 ${filtered.length}명)`);
+  const pageInfoText = `${rosterPage} / ${totalPages} 페이지 (총 ${filtered.length}명)`;
+  setText("rosterPageInfo", pageInfoText);
+  setText("rosterPageInfoBottom", pageInfoText);
   renderCompareBar();
 
   setHtml("rosterBody", pageRows.map(({ p, idx }) => {
