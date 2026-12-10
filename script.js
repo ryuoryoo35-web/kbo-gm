@@ -538,7 +538,7 @@ function advContractSet(p) {
   const c = p.contract || {};
   const u = isForeignPlayer(p) ? 10000 * USD_KRW : 10000;
   const yrs = Math.max(1, Math.min(10, c.years || 1));
-  setVal("pAdvCtKind", c.isFA ? "FA" : (yrs > 1 || c.multi) ? "MULTI" : "RESERVE");
+  setVal("pAdvCtKind", p.isDevelopmental ? "DEV" : c.isFA ? "FA" : (yrs > 1 || c.multi) ? "MULTI" : "RESERVE");
   setVal("pAdvCtYears", String(yrs));
   setVal("pAdvCtBonus", c.bonus ? Math.round(c.bonus / u * 10) / 10 : "");
   setVal("pAdvCtIncentive", c.incentiveWon ? Math.round(c.incentiveWon / u * 10) / 10 : "");
@@ -547,7 +547,7 @@ function advContractSet(p) {
   setVal("pAdvCtOptOut", String(c.optOutAfter || 0));
   setVal("pAdvCtMemo", c.memo || "");
   const el = byId("pAdvCtKind"); if (el) el.disabled = !!p.isForeign;
-  setHtml("pAdvCtHint", `${p.isForeign ? "외국인은 계약 형태 대신 FO/AQ로 관리돼요. " : ""}계약금·인센티브 단위는 위 연봉 통화(만원 / 만 달러)를 따라요. 출전 조건: ${esc(contractConditionText(p))}${(c.incentives || []).length ? ` · 협상으로 정한 성적 옵션 ${c.incentives.length}개는 그대로 유지돼요` : ""}`);
+  setHtml("pAdvCtHint", `${p.isForeign ? "외국인은 계약 형태 대신 FO/AQ로 관리돼요. " : "육성선수 계약은 1년이고, 보류선수 정원에서 빠지며 1군에 등록할 수 없어요. "}계약금·인센티브 단위는 위 연봉 통화(만원 / 만 달러)를 따라요. 출전 조건: ${esc(contractConditionText(p))}${(c.incentives || []).length ? ` · 협상으로 정한 성적 옵션 ${c.incentives.length}개는 그대로 유지돼요` : ""}`);
 }
 function advContractApply(p) {
   const c = p.contract || (p.contract = { years: 1, salary: p.salaryWon, option: null });
@@ -560,6 +560,14 @@ function advContractApply(p) {
     c.multi = kind === "MULTI"; // 다년 계약은 잔여 1년(마지막 해)도 가능
     if (kind === "RESERVE") yrs = 1;
     if (kind === "MULTI" && yrs === 1 && !(c.elapsed > 0)) c.elapsed = 1;
+    // 육성선수: 1년 계약 · 보류선수 정원 제외 · 1군 등록 불가(정식 전환 전까지 2군)
+    const wasDev = !!p.isDevelopmental;
+    p.isDevelopmental = kind === "DEV";
+    if (kind === "DEV") {
+      yrs = 1; c.isFA = false; c.multi = false;
+      if (p.level === "1군") { p.level = "2군"; p.squad = "SECOND"; notify("육성선수는 1군에 등록할 수 없어 2군으로 옮겼어요."); }
+    }
+    void wasDev;
   }
   c.years = yrs;
   c.salary = p.salaryWon;
