@@ -2934,6 +2934,7 @@ function advanceNextSeasonYear() {
   }));
   try { ulsanNewSeason(); } catch (e) { console.warn(e); }
   state.gamesPlayed = 0;
+  state.seriesPlanV = 2;
   state.postponedGames = []; // 지난 시즌 미편성 순연 경기 정리
   state.logs = [];
   state.userGameHistory = [];
@@ -3040,7 +3041,7 @@ function openRulesHelp(tab) {
       <p><b>일정</b><br>상한은 2028년까지 매년 5% 올라요. 하한은 ${CAP_LOWER_START}년에 ${formatWon(scheduledCapLower(CAP_LOWER_START))}으로 도입되고 2028년까지 매년 5% 올라요.</p>
       <p><b>제재</b><br>시즌이 끝날 때 판정해요. 상한 초과는 초과분의 30%(1회)·50%(2회 연속)·100%(3회 이상) 야구발전기금, 하한 미달은 미달분의 같은 비율로 유소년 발전기금을 내요. 제재금은 다음 시즌 예산에서 한 번만 빠져요.</p>
       <p><b>프랜차이즈 선수 (${FRANCHISE_RULE_YEAR}년~)</b><br>같은 팀 ${FRANCHISE_MIN_SEASONS}시즌 이상 국내 선수 1명의 연봉·계약금·옵션 50%만 반영해요. 이름 옆에 <span class="fr-mark">★</span>가 붙고, 충성도 85 이상 유지, 팬 관심도 보너스가 있어요. AI 구단은 프랜차이즈 선수를 트레이드하지 않아요.</p>`],
-    FOREIGN: ["외국인", `<p><b>정원</b><br>외국인 ${FOREIGN_RULES.regularMax}명 + 아시아쿼터 ${FOREIGN_RULES.asiaMax}명. 시즌 중 교체는 외국인 ${FOREIGN_RULES.regularSwaps}번, 아시아쿼터 ${FOREIGN_RULES.asiaSwaps}번이에요.</p>
+    FOREIGN: ["외국인", `<p><b>정원</b><br>외국인 ${FOREIGN_RULES.regularMax}명 + 아시아쿼터 ${FOREIGN_RULES.asiaMax}명. 시즌 중 교체는 외국인 ${FOREIGN_RULES.regularSwaps}번, 아시아쿼터 ${FOREIGN_RULES.asiaSwaps}번이고, 8월 15일이 지나면 교체할 수 없어요.</p>
       <p><b>연봉</b><br>외국인 3명 총액 ${formatUsd(FOREIGN_TEAM_CAP_USD * USD_KRW)} (재계약 연차마다 +10만 달러), 신규 외국인 1인 ${formatUsd(FOREIGN_RULES.newForeignMaxSalaryWon)}까지, 아시아쿼터 1인 ${formatUsd(FOREIGN_RULES.asiaMaxSalaryWon)}까지예요. AI 구단도 같은 상한을 지켜요.</p>
       <p><b>아시아쿼터</b><br>${ASIA_QUOTA_NATIONS.join("·")} 국적, 25세 이상 선수만 나와요.</p>
       <p><b>재계약</b><br>시즌이 끝나면 보류 마감까지 협상해요. 합의하지 못하면 팀을 떠나 자유계약선수가 돼요.</p>`],
@@ -5042,6 +5043,7 @@ function calEvents(user, year) {
   add(getOpeningDate(year), "🎉", `${year} 시즌 개막`);
   add(gameDayToDate(year, SEASON_GAMES), "🏁", "정규시즌 마지막 경기일 (우천 순연 경기는 이후)");
   add(new Date(year, 6, 31), "⏰", "트레이드·울산 영입 마감");
+  add(new Date(year, FOREIGN_SWAP_DEADLINE.m - 1, FOREIGN_SWAP_DEADLINE.d), "🌏", "외국인 선수 교체 마감");
   add(firstWeekday(year, 5, 0), "🎖️", "상무 전역 (6월 기수)");
   // 오프시즌 (지난 12월 ~ 1월): 드래프트 · 연봉 일정
   const off = day => new Date(year - 1, 11, 1 + day);
@@ -8211,7 +8213,8 @@ function openForeignReleaseModal(p) {
   const roomAfter = getBudgetRoomWon(team) + (p.salaryWon || 0) - pay.total;
   const midSeason = (state.gamesPlayed || 0) > 0 && !isRegularSeasonOver();
   const swapsLeft = p.asiaQuota ? (team.asiaSwapsLeft ?? FOREIGN_RULES.asiaSwaps) : (team.foreignSwapsLeft ?? FOREIGN_RULES.regularSwaps);
-  pendingForeignRelease = { playerId: p.id, roomAfter, candidates: null, canReplace: !midSeason || swapsLeft > 0 };
+  const swapClosed = foreignSwapClosed();
+  pendingForeignRelease = { playerId: p.id, roomAfter, candidates: null, canReplace: !swapClosed && (!midSeason || swapsLeft > 0) };
   setText("actionModalTitle", `${p.asiaQuota ? "아시아쿼터" : "외국인"} 선수 방출`);
   setHtml("actionModalBody", `
     <div class="mb-8" style="font-size:1.05em">정말 <b>${esc(p.name)}</b> (${p.pos} · ${p.age}세 · 종합 ${getPlayerOvrMetrics(p).current2080}) 선수를 방출하시겠습니까?</div>
@@ -8221,7 +8224,7 @@ function openForeignReleaseModal(p) {
       <button class="btn-main" ${pendingForeignRelease.canReplace ? "" : "disabled"} onclick="foreignReleaseChoose(true)">대체 선수 영입</button>
       <button class="btn-sub" onclick="foreignReleaseChoose(false)">대체 선수 영입 포기</button>
     </div>
-    ${pendingForeignRelease.canReplace ? "" : `<div class="sub-info mt-6 res-loss">교체 횟수를 모두 써서 대체 선수를 영입할 수 없습니다.</div>`}
+    ${pendingForeignRelease.canReplace ? "" : `<div class="sub-info mt-6 res-loss">${swapClosed ? `외국인 교체 마감(${FOREIGN_SWAP_DEADLINE.m}/${FOREIGN_SWAP_DEADLINE.d})이 지나 대체 선수를 영입할 수 없습니다.` : "교체 횟수를 모두 써서 대체 선수를 영입할 수 없습니다."}</div>`}
   `);
   byId("actionModalBackdrop").style.display = "flex";
 }
@@ -8339,6 +8342,13 @@ function negSetCtype(t) {
   negCtx.ctype = t;
   renderNegotiation();
 }
+// 외국인·아시아쿼터 시즌 중 교체(영입) 마감: 8월 15일 (이후 영입 선수는 포스트시즌 출전 불가 → 게임에선 영입 자체를 막음)
+const FOREIGN_SWAP_DEADLINE = { m: 8, d: 15 };
+function foreignSwapClosed() {
+  if ((state.gamesPlayed || 0) <= 0 || isRegularSeasonOver() || isOffseason()) return false;
+  const t = getCurrentSeasonDate();
+  return t.getMonth() + 1 > FOREIGN_SWAP_DEADLINE.m || (t.getMonth() + 1 === FOREIGN_SWAP_DEADLINE.m && t.getDate() > FOREIGN_SWAP_DEADLINE.d);
+}
 function canSignPlayer(team, p, { viaWaiver = false } = {}) {
   { const rb = reserveRightsBlock(team, p); if (rb) return { ok: false, reason: rb }; }
   const reserve = reserveCount(team);
@@ -8346,6 +8356,7 @@ function canSignPlayer(team, p, { viaWaiver = false } = {}) {
   const q = validateForeignQuota(team, p, "2군");
   if (!q.ok) return q;
   const midSeason = (state.gamesPlayed || 0) > 0 && !isRegularSeasonOver();
+  if ((p.asiaQuota || isRegularForeign(p)) && foreignSwapClosed()) return { ok: false, reason: `외국인 선수 교체 마감(${FOREIGN_SWAP_DEADLINE.m}월 ${FOREIGN_SWAP_DEADLINE.d}일)이 지났습니다. 시즌이 끝난 뒤 다시 영입할 수 있습니다.` };
   if (midSeason && p.asiaQuota && (team.asiaSwapsLeft ?? FOREIGN_RULES.asiaSwaps) <= 0) return { ok: false, reason: "이번 시즌 아시아쿼터 교체 횟수(1회)를 모두 썼습니다." };
   if (midSeason && isRegularForeign(p) && (team.foreignSwapsLeft ?? FOREIGN_RULES.regularSwaps) <= 0) return { ok: false, reason: "이번 시즌 외국인 선수 교체 횟수(2회)를 모두 썼습니다." };
   void viaWaiver;
@@ -10563,6 +10574,7 @@ function buildSeriesPlan() {
     if (is2) lens.push(2, 2, 2); else lens.push(3, 3);
   }
   if (!Number.isInteger(weeks2) || !Number.isInteger(weeks3)) return null;
+  if (state.seriesPlanV === 2) { const tl = tuesdayWeekLens(perRound, n3, n2, n - 1); if (tl) { lens.length = 0; lens.push(...tl); } }
   for (let attempt = 0; attempt < 300; attempt++) {
     const pool = { 3: [...blocks[3]], 2: [...blocks[2]] };
     const seq = [];
@@ -10581,8 +10593,44 @@ function buildSeriesPlan() {
   }
   return null;
 }
-function seriesPlanKey() { return `${state.seasonYear}|${state.teams.map(t => `${t.id}:${stadiumKeyOf(t) || ""}`).join(",")}`; }
+// 화~일 한 주 단위 시리즈 길이: 꽉 찬 주는 3+3 또는 2+2+2, 개막 주·마지막 주는 남은 날에 맞춤
+// (예: 수요일 개막 → 수·목 2연전 + 금~일 3연전). 하루만 남는 주는 옆 주와 합쳐 2연전으로
+function tuesdayWeekLens(perRound, n3, n2, rounds) {
+  const total3 = n3 * rounds, total2 = n2 * rounds;
+  const segs = [];
+  let cur = null, curKey = "";
+  for (let d = 0; d < SEASON_GAMES; d++) {
+    const dt = gameDayToDate(state.seasonYear, d + 1);
+    const tue = new Date(dt); tue.setDate(tue.getDate() - ((dt.getDay() + 5) % 7)); // 그 주의 화요일
+    const k = formatYmd(tue);
+    if (k !== curKey) { cur = { n: 0 }; segs.push(cur); curKey = k; }
+    cur.n++;
+  }
+  if (segs.length > 1 && segs[0].n === 1) { segs[1].n += 1; segs[1].first = true; segs.shift(); }
+  if (segs.length > 1 && segs[segs.length - 1].n === 1) { segs[segs.length - 2].n += 1; segs[segs.length - 2].last = true; segs.pop(); }
+  const firstIdx = 0, lastIdx = segs.length - 1;
+  let fixed2 = 0, fixed3 = 0;
+  const full = [];
+  segs.forEach((g, i) => {
+    let L = null;
+    if (g.n === 7) L = g.first ? [2, 2, 3] : [3, 2, 2];
+    else if (g.n === 5) L = i === firstIdx ? [2, 3] : [3, 2];
+    else if (g.n === 4) L = [2, 2];
+    else if (g.n === 3) L = [3];
+    else if (g.n === 2) L = [2];
+    else if (g.n !== 6) return;
+    if (L) { g.L = L; L.forEach(x => x === 2 ? fixed2++ : fixed3++); } else full.push(g);
+  });
+  if (segs.some(g => g.n !== 6 && !g.L)) return null;
+  const x = (total2 - fixed2) / 3; // 2+2+2 주 수
+  if (!Number.isInteger(x) || x < 0 || x > full.length || (full.length - x) * 2 + fixed3 !== total3) return null;
+  full.forEach((g, w) => { g.L = Math.floor((w + 1) * x / full.length) > Math.floor(w * x / full.length) ? [2, 2, 2] : [3, 3]; });
+  return segs.flatMap(g => g.L);
+}
+function seriesPlanKey() { return `${state.seriesPlanV === 2 ? "v2|" : ""}${state.seasonYear}|${state.teams.map(t => `${t.id}:${stadiumKeyOf(t) || ""}`).join(",")}`; }
 function seriesPlan() {
+  // 화요일 시작 일정은 새 시즌부터 (이미 진행 중인 시즌은 상대별 경기 수가 어긋나지 않게 기존 일정 유지)
+  if (state.seriesPlanV !== 2 && (state.gamesPlayed || 0) <= 0 && !isOffseason()) state.seriesPlanV = 2;
   const key = seriesPlanKey();
   if (!seriesPlanCache || seriesPlanCache.key !== key) seriesPlanCache = buildSeriesPlan() || { key, none: true };
   return seriesPlanCache.none ? null : seriesPlanCache;
