@@ -1641,3 +1641,5 @@ td.role-cell { word-break: keep-all; min-width: 4.5em; }
 .cal-detail-h { font-weight: 800; margin-bottom: 2px; }
 .cal-ups { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .cal-up { font-size: 0.74rem; padding: 2px 8px; border-radius: 999px; background: rgba(148, 163, 184, 0.1); color: var(--text-soft); }
+.lv-pick-head { font-size: .85em; margin: 8px 2px 4px; color: #cbd5e1; }
+.lv-pick-head:first-child { margin-top: 0; }
