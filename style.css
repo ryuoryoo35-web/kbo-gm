@@ -1683,3 +1683,6 @@ td.role-cell { word-break: keep-all; min-width: 4.5em; }
   .roster-table col.rc-stars  { width: 50px; }
   .roster-table col.rc-manage { width: 90px; }
 }
+/* 달력: 시범경기 */
+.cal-g.is-ex { color: #5eead4; }
+.cal-g.is-ex::before { content: "시범"; display: block; font-size: 0.72em; opacity: 0.85; }

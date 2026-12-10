@@ -749,9 +749,11 @@ function onHexColorInput(i, pre = "tBasicColor") {
   if (sw) sw.style.background = hex || "transparent";
   if (inp) inp.classList.toggle("is-bad", !hex);
 }
-// 등번호 입력에 #을 붙이면(예: #15) 같은 팀 안에서 중복 등록 허용
-const jerseyAllowsDup = val => String(val ?? "").includes("#");
-const jerseyInputVal = o => `${o.numberDup ? "#" : ""}${o.number ?? ""}`;
+// 등번호 "#": 번호 대신 # 표시. 여러 명이 같이 써도 됨(중복 허용). 숫자 번호는 계속 중복 불가
+const JERSEY_HASH = "#";
+const isHashJersey = v => String(v ?? "").trim() === JERSEY_HASH;
+const numText = o => (o && isHashJersey(o.number) ? JERSEY_HASH : `#${o ? o.number : ""}`);
+const jerseyInputVal = o => String(o.number ?? "");
 function clampJerseyNumber(val, fallback = 1) {
   val = String(val ?? "").replace(/#/g, "").trim();
   const n = parseInt(val, 10);
@@ -1417,7 +1419,7 @@ function ensurePlayerShape(player, idx, team = null) {
     ? calcInitialSalaryWon(player, player.squad === "FIRST")
     : Math.max(MIN_SALARY_WON, parsedSal);
 
-  if (typeof player.number !== "number" || Number.isNaN(player.number) || player.number < 0 || player.number > 200) {
+  if (!isHashJersey(player.number) && (typeof player.number !== "number" || Number.isNaN(player.number) || player.number < 0 || player.number > 200)) {
     player.number = team ? pickAvailableNumberForStaffOrPlayer(team, idx + 1, player.id) : (idx + 1);
   }
   return player;
@@ -4000,16 +4002,21 @@ function preseasonGameScore(a, b) {
   const runs = (m, o) => { let r = 0; for (let i = 0; i < 9; i++) if (Math.random() < 0.33 + (m - o) * 0.006) r += Math.random() < 0.3 ? rand(2, 3) : 1; return r; };
   return [runs(ra, rb), runs(rb, ra)];
 }
+// 시범경기 대진: 연도·일차로 정해지는 시드라 미리 달력에 띄울 수 있음 (day: 1부터)
+function preseasonMatchups(day) {
+  const rng = seededRng(state.seasonYear * 131 + day * 17);
+  const teams = [...state.teams].sort((a, b) => a.id - b.id).sort(() => rng() - 0.5);
+  const out = [];
+  for (let i = 0; i + 1 < teams.length; i += 2) out.push({ home: teams[i], away: teams[i + 1] });
+  return out;
+}
 function preseasonDayStep() {
   const ps = preseasonState(), ds = preseasonDates(state.seasonYear);
   ps.day += 1;
   const date = ds[ps.day - 1], ymd = formatYmd(date);
   const label = `${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}(${WEEKDAY_KO[date.getDay()]})`;
-  const rng = seededRng(state.seasonYear * 131 + ps.day * 17);
-  const teams = [...state.teams].sort(() => rng() - 0.5);
   const items = [];
-  for (let i = 0; i + 1 < teams.length; i += 2) {
-    const home = teams[i], away = teams[i + 1];
+  for (const { home, away } of preseasonMatchups(ps.day)) {
     const [sh, sa] = preseasonGameScore(home, away);
     [[home, sh, sa], [away, sa, sh]].forEach(([t, my, op]) => { const r = ps.st[t.id] || (ps.st[t.id] = { w: 0, l: 0, d: 0 }); if (my > op) r.w++; else if (my < op) r.l++; else r.d++; });
     const user = home.isUser ? home : away.isUser ? away : null;
@@ -5082,7 +5089,7 @@ function renderFront() {
   } else if (activeFrontSubTab === "STAFF") {
     const ageOf = s => s.birthDate ? state.seasonYear - parseInt(s.birthDate.slice(0, 4), 10) : "-";
     const tbl = (title, list, is2nd) => `<div class="section-title">${title}</div><div class="table-wrap"><table class="staff-tbl staff-tbl-front"><thead><tr><th>보직</th><th>이름</th><th>등번호</th><th>나이</th><th>국적</th><th>역량</th><th>연봉</th><th>계약만료</th>${team.isUser ? "<th></th>" : ""}</tr></thead><tbody>${sortedStaffEntries(list).map(({ s, i }) => `
-      <tr><td class="role-cell">${roleCellHtml(s)}</td><td><span class="clickable-name" onclick="detailCtx.staffReturn='front';openStaffDetailPage(${team.id}, ${i}, ${is2nd})">${esc(s.name)}</span></td><td>${s.number != null && s.number !== "" ? `#${s.number}` : "-"}</td><td>${ageOf(s)}</td><td>${esc(s.nationality || "대한민국")}</td><td>${toScale20To80(s.skill)}</td><td>${formatWon(s.salaryWon)}</td><td>${s.contractYears ? state.seasonYear + s.contractYears - 1 : "-"}</td>${team.isUser ? `<td><button class="btn-xs btn-fire" onclick="fireStaffFromFront(${team.id}, ${i}, ${is2nd})">해고</button></td>` : ""}</tr>`).join("")}${is2nd ? Array.from({ length: Math.max(0, SECOND_SLOT_MAX - (list || []).length) }, () => `<tr class="slot-vacant"><td class="role-cell">[ 공석 ]</td>${"<td>-</td>".repeat(team.isUser ? 8 : 7)}</tr>`).join("") : ""}</tbody></table></div>`;
+      <tr><td class="role-cell">${roleCellHtml(s)}</td><td><span class="clickable-name" onclick="detailCtx.staffReturn='front';openStaffDetailPage(${team.id}, ${i}, ${is2nd})">${esc(s.name)}</span></td><td>${s.number != null && s.number !== "" ? `${numText(s)}` : "-"}</td><td>${ageOf(s)}</td><td>${esc(s.nationality || "대한민국")}</td><td>${toScale20To80(s.skill)}</td><td>${formatWon(s.salaryWon)}</td><td>${s.contractYears ? state.seasonYear + s.contractYears - 1 : "-"}</td>${team.isUser ? `<td><button class="btn-xs btn-fire" onclick="fireStaffFromFront(${team.id}, ${i}, ${is2nd})">해고</button></td>` : ""}</tr>`).join("")}${is2nd ? Array.from({ length: Math.max(0, SECOND_SLOT_MAX - (list || []).length) }, () => `<tr class="slot-vacant"><td class="role-cell">[ 공석 ]</td>${"<td>-</td>".repeat(team.isUser ? 8 : 7)}</tr>`).join("") : ""}</tbody></table></div>`;
     setHtml("frontStaffBox", tbl(`${esc(team.name)} (1군) <span class="sub-info">코치 ${firstCoachCount(team.staffList)}/${firstCoachCap(team.staffList)}명 · 감독·트레이너·재활코치 제외 · QC/전력분석코치가 있으면 10명</span>`, team.staffList || [], false) + `<div class="mt-10"></div>` + tbl(`${esc((st && st.name) || "2군")} <span class="sub-info">${((st && st.staffList) || []).length}/${SECOND_SLOT_MAX}자리 (감독 포함)</span>`, (st && st.staffList) || [], true)
       + frontEventsHistoryHtml("STAFF", "📒 연도별 인사 기록", "인사 기록이 없습니다. (코치 영입·해고·교체·재계약·계약 만료가 자동으로 쌓입니다)"));
   } else if (activeFrontSubTab === "TEAMINFO") {
@@ -5309,7 +5316,16 @@ function officeCalendarHtml(user) {
   const gameOn = key => {
     const r = log[key];
     if (r && r.c) { const o = getTeamById(r.o); return { txt: `${r.h ? "vs" : "@"}${o ? teamShort(o) : ""}`, res: "C", opp: o, home: r.h }; }
-    if (r) { const o = getTeamById(r.o); return { ex: !!r.x, txt: `${r.x ? "시범" : ""}${r.h ? "vs" : "@"}${o ? teamShort(o) : ""}`, res: r.s > r.a ? "W" : r.s < r.a ? "L" : "D", score: `${r.s}:${r.a}`, opp: o, home: r.h }; }
+    if (r) { const o = getTeamById(r.o); return { ex: !!r.x, txt: `${r.h ? "vs" : "@"}${o ? teamShort(o) : ""}`, res: r.s > r.a ? "W" : r.s < r.a ? "L" : "D", score: `${r.s}:${r.a}`, opp: o, home: r.h }; }
+    if (openingV2(year) && key.slice(0, 4) === String(year)) {
+      const pi = preseasonDates(year).findIndex(d => formatYmd(d) === key);
+      if (pi >= 0) {
+        const mm = preseasonMatchups(pi + 1).find(x => x.home.id === user.id || x.away.id === user.id);
+        if (!mm) return null;
+        const home = mm.home.id === user.id, o = home ? mm.away : mm.home;
+        return { ex: true, txt: `${home ? "vs" : "@"}${teamShort(o)}`, res: "", opp: o, home };
+      }
+    }
     if (!sched.has(key) || key.slice(0, 4) !== String(year)) return null;
     const dIdx = sched.get(key);
     const ms = seriesMatchupsForDay(dIdx);
@@ -5332,7 +5348,7 @@ function officeCalendarHtml(user) {
     const cls = ["cal-cell", key === todayKey ? "is-today" : "", key === calPicked ? "is-picked" : "", wd === 0 ? "is-sun" : wd === 6 ? "is-sat" : "", (wd === 1 || isAllStarBreakDay(new Date(y, m, d))) && sched.has(key) === false && y === year && key >= formatYmd(getOpeningDate(year)) && m <= 8 ? "is-rest" : ""].filter(Boolean).join(" ");
     cells.push(`<div class="${cls}" role="button" tabindex="0" onclick="calPick('${key}')">
       <div class="cal-d">${d}${e.length ? `<span class="cal-ev">${e.slice(0, 2).map(x => x[0]).join("")}</span>` : ""}</div>
-      ${g ? `<div class="cal-g ${g.res ? `res-${g.res}` : ""}">${esc(g.txt)}${g.res && g.res !== "C" ? `<b>${g.res === "W" ? "승" : g.res === "L" ? "패" : "무"}</b>` : g.res === "C" ? "<b>취소</b>" : ""}</div>` : ""}
+      ${g ? `<div class="cal-g ${g.res ? `res-${g.res}` : ""}${g.ex ? " is-ex" : ""}">${esc(g.txt)}${g.res && g.res !== "C" ? `<b>${g.res === "W" ? "승" : g.res === "L" ? "패" : "무"}</b>` : g.res === "C" ? "<b>취소</b>" : ""}</div>` : ""}
     </div>`);
   }
   // 선택한 날 상세
@@ -5548,7 +5564,7 @@ function renderRoster() {
 
     return `
       <tr>
-        <td>#${p.number}</td>
+        <td>${numText(p)}</td>
         <td>
           <span class="clickable-name${recallNameCls(p)}"${recallNameTitle(p)} onclick="openPlayerDetailPage(${team.id}, ${idx}, 'roster')">${esc(p.name)}</span>${franchiseMarkHtml(p, team)}
           <div class="sub-info">${p.age}세 · ${handText(p)}</div>
@@ -5615,7 +5631,7 @@ function togglePlayerSquad(teamId, playerId) {
   player.squad = nextLevel === "1군" ? "FIRST" : "SECOND";
   pushLeagueNews(nextLevel === "1군" ? "등록" : "말소", {
     팀: team.name,
-    선수: `#${player.number} ${player.name}(${player.pos})`,
+    선수: `${numText(player)} ${player.name}(${player.pos})`,
     금액: salaryText(player),
     출신지역: player.birthRegion || "",
     출신고: player.highSchool || "",
@@ -5901,7 +5917,7 @@ function renderLineup() {
 
   const pitchers = rosterSource.filter(p => isPitcherPos(p.pos));
   const batters = rosterSource.filter(p => !isPitcherPos(p.pos));
-  const pitcherLabel = p => `#${p.number} ${p.name} (${p.throws}투 · 구위 ${toScale20To80(p.stuff)})`;
+  const pitcherLabel = p => `${numText(p)} ${p.name} (${p.throws}투 · 구위 ${toScale20To80(p.stuff)})`;
   const pitcherItems = pitchers.map(p => [p.id, pitcherLabel(p)]);
 
   renderPitchingStaff(firstTeam, target, pitchers, rotSize);
@@ -5923,7 +5939,7 @@ function renderLineup() {
     }
   }
   const slots = target.lineups[activeBatterSplit];
-  const batterItems = batters.map(b => [b.id, `#${b.number} ${b.name}`]);
+  const batterItems = batters.map(b => [b.id, `${numText(b)} ${b.name}`]);
   const posItems = LINEUP_DEFENSE_SLOTS.map(pos => [pos, pos]);
   renderBatterLineupTables(firstTeam, batters, slots, batterItems, posItems);
 
@@ -5932,7 +5948,7 @@ function renderLineup() {
   if (restCard) restCard.style.display = level === "1군" ? "block" : "none";
   setText("restCardLimitText", `${FIRST_SQUAD_LIMIT}인 등록 → ${GAME_ENTRY_LIMIT}인 출장`);
   if (level === "1군") {
-    const firstItems = firstTeam.roster.filter(p => p.level === "1군").map(p => [p.id, `#${p.number} ${p.name} (${p.pos})`]);
+    const firstItems = firstTeam.roster.filter(p => p.level === "1군").map(p => [p.id, `${numText(p)} ${p.name} (${p.pos})`]);
     const [rest1, rest2] = firstTeam.restingTwo || [];
     setHtml("restPlayer1Select", optionsHtml(firstItems, rest1));
     setHtml("restPlayer2Select", optionsHtml(firstItems, rest2));
@@ -6891,7 +6907,7 @@ function renderTeamDetailPage() {
       <div class="tx-meta">역량 ${toScale20To80(team.scouter.skill)} · 연봉 ${formatWon(team.scouter.salaryWon)}</div>
     </div>` : "") + allStaff.map(({ s, i, is2nd }) => `
     <div class="tx-item is-clickable" role="button" tabindex="0" onclick="detailCtx.staffReturn=null;openStaffDetailPage(${team.id}, ${i}, ${is2nd})">
-      <div><strong>[${is2nd ? "2군" : "1군"} ${esc(s.role)}]</strong> #${s.number} ${esc(s.name)} <span class="sub-info">(${esc(s.birthRegion)}/${esc(s.highSchool)})</span></div>
+      <div><strong>[${is2nd ? "2군" : "1군"} ${esc(s.role)}]</strong> ${numText(s)} ${esc(s.name)} <span class="sub-info">(${esc(s.birthRegion)}/${esc(s.highSchool)})</span></div>
       <div class="tx-meta">역량 ${toScale20To80(s.skill)} · 연봉 ${formatWon(s.salaryWon)}</div>
     </div>
   `).join(""));
@@ -6955,6 +6971,7 @@ function fixTeamNumberConflicts(team) {
   let moved = 0;
   teamNumberHolders(team).filter(x => x.kind === "staff" && x.o.role !== GM_ROLE).forEach(({ o }) => {
     const n = parseInt(o.number, 10);
+    if (isHashJersey(o.number)) return;
     if (Number.isNaN(n) || used.has(n)) {
       let pick = null;
       for (let k = 70; k <= 99 && pick === null; k++) if (!used.has(k)) pick = k;
@@ -7112,7 +7129,7 @@ function renderPlayerProfileHtml(p, team) {
   const mood = p.unhappy ? `<span class="res-loss">😠 불만 (트레이드 요청)</span>` : loyalty >= 70 ? "😊 좋음" : loyalty >= 40 ? "🙂 보통" : "😐 서먹함";
   const header = `
     <div class="pd-hero">
-      <div class="pd-hero-name"><span class="pd-num">#${p.number}</span> ${esc(p.name)}${isHurt(p) ? `<span class="hurt-cross" title="부상">✚</span>` : ""}${team && team.id !== -1 ? franchiseMarkHtml(p, team) : ""}${p.nickname ? ` <span class="pd-nick">"${esc(p.nickname)}"</span>` : ""}</div>
+      <div class="pd-hero-name"><span class="pd-num">${numText(p)}</span> ${esc(p.name)}${isHurt(p) ? `<span class="hurt-cross" title="부상">✚</span>` : ""}${team && team.id !== -1 ? franchiseMarkHtml(p, team) : ""}${p.nickname ? ` <span class="pd-nick">"${esc(p.nickname)}"</span>` : ""}</div>
       <div class="pd-hero-sub">${posKorean(p)} | ${esc(team.name)} | ${handText(p)} | ${p.age}세 | ${p.heightCm || "-"}cm · ${p.weightKg || "-"}kg | 연봉 ${salaryText(p)}</div>
       ${isHurt(p) ? `<div class="pd-recall pd-hurt">✚ 부상: ${esc(injuryName(p.injury))} · 복귀까지 ${p.injury.daysLeft}일</div>` : ""}
       ${recallWaitDays(p) ? `<div class="pd-recall">⏳ 1군 재등록까지 ${recallWaitDays(p)}일 <span class="sub-info">(${esc(p.recallDate)}부터 등록 가능)</span></div>` : ""}
@@ -7530,15 +7547,15 @@ function savePlayerBasicEditor() {
   const p = team.roster[detailCtx.playerIdx];
   if (!p) return;
   const rawNum = getVal("pBasicNumber");
-  const reqNum = clampJerseyNumber(rawNum, p.number);
-  const allowDup = jerseyAllowsDup(rawNum);
-  if (reqNum !== parseInt(p.number, 10) || (p.numberDup && !allowDup)) {
+  const hash = isHashJersey(rawNum);
+  const reqNum = hash ? JERSEY_HASH : clampJerseyNumber(rawNum, isHashJersey(p.number) ? 1 : p.number);
+  if (!hash && String(reqNum) !== String(p.number)) {
     if (ensureTeamRetiredNumbers(team, team.id).includes(reqNum)) { notify(`#${reqNum}은(는) 영구결번입니다.`); return; }
-    const dupOwner = allowDup ? null : teamNumberOwner(team, reqNum, p);
-    if (dupOwner) { notify(`#${reqNum}은(는) 이미 ${numberOwnerText(team, dupOwner)}이(가) 사용 중입니다. 같은 번호를 쓰려면 #${reqNum}처럼 #을 붙여 입력하세요.`); return; }
+    const dupOwner = teamNumberOwner(team, reqNum, p);
+    if (dupOwner) { notify(`#${reqNum}은(는) 이미 ${numberOwnerText(team, dupOwner)}이(가) 사용 중입니다.`); return; }
   }
   p.number = reqNum;
-  if (allowDup) p.numberDup = true; else delete p.numberDup;
+  delete p.numberDup;
   const thr = getVal("pBasicThrows"), bat = getVal("pBasicBats");
   if (["L", "R", "LU", "RU"].includes(thr)) {
     if (thr[0] === "L" && RIGHT_THROW_ONLY_POS.includes(p.pos)) { notify(`${posKorean(p)}는 좌투로 설정할 수 없습니다.`); return; }
@@ -7757,7 +7774,7 @@ function renderStaffDetailPage() {
   applyPlayerPageTheme(parentTeam, "view-staff-detail");
   setHtml("staffDetailSummary", `
     <div class="pd-hero">
-      <div class="pd-hero-name">${isScouter ? "" : `<span class="pd-num">#${staff.number}</span> `}${esc(staff.name)}${staff.nickname ? ` <span class="pd-nick">"${esc(staff.nickname)}"</span>` : ""}</div>
+      <div class="pd-hero-name">${isScouter ? "" : `<span class="pd-num">${numText(staff)}</span> `}${esc(staff.name)}${staff.nickname ? ` <span class="pd-nick">"${esc(staff.nickname)}"</span>` : ""}</div>
       ${parentTeam.isUser ? `<button class="btn-danger hero-fire" onclick="releaseUserCoach()">${isScouter ? "해임" : "해고"}</button>` : ""}
       <div class="pd-hero-sub">${occ === staff.role ? esc(occ) : `${esc(occ)} · ${esc(staff.role)}`}${staff.interim ? " 대행" : ""}${staff.subRole ? ` · 겸 ${esc(staff.subRole)}` : ""} | ${esc(teamLabel)} | ${age}세 | 지도자 ${staff.coachYears || 0}년차 | 연봉 ${formatWon(staff.salaryWon)}</div>
     </div>
@@ -7874,15 +7891,15 @@ function saveStaffBasicEditor() {
   const { staff, parentTeam, isScouter } = getActiveStaffRecord();
   if (!staff) return;
   const rawNum = getVal("sBasicNumber");
-  const reqNum = isScouter ? null : clampJerseyNumber(rawNum, staff.number);
-  const allowDup = !isScouter && jerseyAllowsDup(rawNum);
-  if (!isScouter && (reqNum !== parseInt(staff.number, 10) || (staff.numberDup && !allowDup))) {
+  const hash = !isScouter && isHashJersey(rawNum);
+  const reqNum = isScouter ? null : hash ? JERSEY_HASH : clampJerseyNumber(rawNum, isHashJersey(staff.number) ? 80 : staff.number);
+  if (!isScouter && !hash && String(reqNum) !== String(staff.number)) {
     if (ensureTeamRetiredNumbers(parentTeam, parentTeam.id).includes(reqNum)) { notify(`#${reqNum}은(는) 영구결번입니다.`); return; }
-    const dup = allowDup ? null : teamNumberOwner(parentTeam, reqNum, staff);
-    if (dup) { notify(`#${reqNum}은(는) 이미 ${numberOwnerText(parentTeam, dup)}이(가) 사용 중입니다. 같은 번호를 쓰려면 #${reqNum}처럼 #을 붙여 입력하세요.`); return; }
+    const dup = teamNumberOwner(parentTeam, reqNum, staff);
+    if (dup) { notify(`#${reqNum}은(는) 이미 ${numberOwnerText(parentTeam, dup)}이(가) 사용 중입니다.`); return; }
   }
   staff.number = reqNum;
-  if (allowDup) staff.numberDup = true; else delete staff.numberDup;
+  delete staff.numberDup;
   const nameVal = getVal("sBasicName").trim();
   if (nameVal) staff.name = nameVal;
   staff.nickname = getVal("sBasicNickname").trim();
@@ -8729,7 +8746,7 @@ function addPlayerToTeam(team, p, salaryWon, via = null) {
   p.contract = { years: 1, salary: p.salaryWon, option: null };
   p.level = "2군";
   p.squad = "SECOND";
-  p.number = pickAvailableNumberForStaffOrPlayer(team, p.number || rand(1, 99), p.id);
+  if (!isHashJersey(p.number)) p.number = pickAvailableNumberForStaffOrPlayer(team, p.number || rand(1, 99), p.id);
   p.recentPitchLog3d = [];
   team.roster.push(p);
   addCareerEvent(p, via || (p.isForeign ? foreignSignText(p) : "자유계약"), team);
@@ -11380,7 +11397,7 @@ function openReserveTrim() {
   setText("actionModalTitle", `보류선수 정리 · ${over}명 초과`);
   setHtml("actionModalBody", `<div class="sub-info mb-8">신인 지명으로 보류선수가 <b>${RESERVE_LIST_LIMIT + over}/${RESERVE_LIST_LIMIT}명</b>입니다. <b>${over}명</b>을 방출해야 다음 날로 진행할 수 있습니다. (능력·잠재력이 낮은 순)</div>
     <div class="trim-list">${list.map(p => { const m = getPlayerOvrMetrics(p); const pay = calcReleasePayoutWon(p);
-      return `<div class="trim-row"><div><b>#${p.number} ${esc(p.name)}</b> <span class="sub-info">${p.pos} · ${p.age}세 · ${p.level}${p.startYear === state.seasonYear ? " · 신인" : ""}${p.isForeign ? " · 외국인" : ""}</span>
+      return `<div class="trim-row"><div><b>${numText(p)} ${esc(p.name)}</b> <span class="sub-info">${p.pos} · ${p.age}세 · ${p.level}${p.startYear === state.seasonYear ? " · 신인" : ""}${p.isForeign ? " · 외국인" : ""}</span>
         <div class="sub-info">현재 ${m.current2080} · 잠재 ${m.potential2080} · ${salaryText(p)} · 잔여 지급 ${formatWon(pay.total)}</div></div>
         <button class="btn-xs btn-danger-xs" onclick="trimReleasePlayer('${p.id}')">방출</button></div>`; }).join("")}</div>`);
   const bd = byId("actionModalBackdrop"); if (bd) bd.style.display = "flex";
@@ -11871,7 +11888,7 @@ function renderSecondDraftPanel() {
     <div class="dr-actions"><button class="btn-sub" onclick="sdAutoFill()">추천 35명으로 채우기</button><button class="btn-main" onclick="sdSubmitProtect()">보호명단 제출</button>${secondDraftOpenNow() ? `<button class="btn-main" onclick="openSecondDraftRoom()">드래프트장 입장</button>` : ""}</div>
     <div class="sub-info mb-8">대상 ${elig.length}명 중 ${SD_PROTECT}명을 고르세요. 고르지 않은 ${Math.max(0, elig.length - sdEditIds.size)}명은 다른 구단이 지명할 수 있습니다.</div>
     <div class="trim-list">${elig.map(p => { const m = getPlayerOvrMetrics(p); const on = sdEditIds.has(p.id);
-      return `<label class="trim-row sd-row ${on ? "is-on" : ""}"><div><b>#${p.number} ${esc(p.name)}</b> <span class="sub-info">${p.pos} · ${p.age}세 · ${p.level} · ${sdYearsIn(p)}년차</span>
+      return `<label class="trim-row sd-row ${on ? "is-on" : ""}"><div><b>${numText(p)} ${esc(p.name)}</b> <span class="sub-info">${p.pos} · ${p.age}세 · ${p.level} · ${sdYearsIn(p)}년차</span>
         <div class="sub-info">현재 ${m.current2080} · 잠재 ${m.potential2080} · ${salaryText(p)}</div></div>
         <input type="checkbox" ${on ? "checked" : ""} onchange="sdToggleProtect('${p.id}', this.checked)"></label>`; }).join("")}</div>
     <details class="mt-8"><summary class="sub-info">자동 제외 선수 ${excl.length}명 (보호 불필요)</summary>
@@ -12237,7 +12254,7 @@ function movePlayerByTrade(from, to, p) {
   p.loyalty = rand(30, 50);
   if (p.unhappy && p.unhappyWithTeamId !== to.id) p.grudgeTeamId = p.unhappyWithTeamId;
   p.unhappy = false; p.unhappyMeter = 0; p.unhappyWithTeamId = null;
-  p.number = pickAvailableNumberForStaffOrPlayer(to, p.number || rand(1, 99), p.id);
+  if (!isHashJersey(p.number)) p.number = pickAvailableNumberForStaffOrPlayer(to, p.number || rand(1, 99), p.id);
   const firstNow = to.roster.filter(x => x.level === "1군").length;
   if (p.level === "1군" && firstNow >= getActiveFirstSquadLimit()) { p.level = "2군"; p.squad = "SECOND"; }
   p.recentPitchLog3d = [];
@@ -15795,7 +15812,7 @@ function renderScoutPanel() {
     <div class="scout-pref" style="--n:5">${SCOUT_PREFS.map((x, i) => `<button class="${scoutPrefOf(team) === i ? "btn-main" : "btn-sub"} btn-xs" onclick="setScoutPref(${i})">${x.label.replace(/ (매우 )?선호$/, "<br>$1선호")}</button>`).join("")}</div>
     <div class="sub-info mt-6">현재 능력 ${Math.round(SCOUT_PREFS[scoutPrefOf(team)].w * 100)}% · 잠재력 ${Math.round((1 - SCOUT_PREFS[scoutPrefOf(team)].w) * 100)}% 반영${(() => { const n = scoutPosNeeds(team); const weak = Object.entries(n).filter(([, v]) => v >= 4).sort((a, b) => b[1] - a[1]).map(([k]) => posKoreanCode(k)); return weak.length ? ` · 보강 필요: <b>${weak.join(", ")}</b>` : " · 크게 부족한 포지션 없음"; })()}</div>
     <div class="section-title mt-10">우리 코치 중에서 임명 <span class="sub-info">(맡던 보직은 공석 · 등번호 반납)</span></div>
-    <div class="scout-cands">${staffCands.map(({ s, i, is2nd }) => scoutCandRow(s, `${is2nd ? "2군 " : ""}${esc(s.role)}${s.number != null && s.number !== "" ? ` · #${s.number}` : ""} · 연봉 ${formatWon(s.salaryWon)}`, `<button class="btn-xs" onclick="appointScouterFromStaff(${is2nd}, ${i})">임명</button>`)).join("") || `<div class="sub-info">임명할 코치가 없어요.</div>`}</div>
+    <div class="scout-cands">${staffCands.map(({ s, i, is2nd }) => scoutCandRow(s, `${is2nd ? "2군 " : ""}${esc(s.role)}${s.number != null && s.number !== "" ? ` · ${numText(s)}` : ""} · 연봉 ${formatWon(s.salaryWon)}`, `<button class="btn-xs" onclick="appointScouterFromStaff(${is2nd}, ${i})">임명</button>`)).join("") || `<div class="sub-info">임명할 코치가 없어요.</div>`}</div>
     <div class="section-title mt-10">코치 시장에서 영입 <span class="sub-info">(스카우트 능력 순 12명 · 2년 계약)</span></div>
     <div class="scout-cands">${market.map(({ x, i }) => scoutCandRow(x.staff, `${esc(x.staff.role)} · 전 ${esc(x.fromTeam || "무소속")} · 요구 ${formatWon(x.askWon)}`, `<button class="btn-xs" onclick="hireScouterFromMarket(${i})">영입</button>`)).join("") || `<div class="sub-info">시장에 후보가 없어요. (시즌이 끝나면 코치 시장이 열립니다)</div>`}</div>`;
 }
@@ -15822,7 +15839,7 @@ function appointScouterFromStaff(is2nd, idx) {
   const obj = is2nd ? getSecondTeamForFirstTeam(team) : team;
   const s = obj && (obj.staffList || [])[idx];
   if (!s || s.role === "감독" || s.role === GM_ROLE) return;
-  if (!confirm(`${s.name}(${is2nd ? "2군 " : ""}${s.role})을(를) 스카우터로 임명할까요?\n${s.role} 자리는 공석이 되고 등번호${s.number != null && s.number !== "" ? ` #${s.number}` : ""}는 반납합니다. 연봉·계약은 그대로예요.${replaceScouterText(team)}`)) return;
+  if (!confirm(`${s.name}(${is2nd ? "2군 " : ""}${s.role})을(를) 스카우터로 임명할까요?\n${s.role} 자리는 공석이 되고 등번호${s.number != null && s.number !== "" ? ` ${numText(s)}` : ""}는 반납합니다. 연봉·계약은 그대로예요.${replaceScouterText(team)}`)) return;
   releaseOldScouter(team);
   const oldRole = s.role;
   obj.staffList = obj.staffList.filter(x => x !== s);
