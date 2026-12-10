@@ -328,6 +328,7 @@ const NEWS_TEMPLATES = {
   "감독 경질/선임": ["{팀}, {선수} 감독 선임 발표 ({출신지역} 출신)"],
   "샐러리캡 제재": ["{팀}, 샐러리캡 초과 제재 적용 — 다음 시즌 예산 {금액} 차감"],
   올스타: ["{선수}"],
+  시범경기: ["{선수}"],
   "트레이드 요청": ["[언해피] {팀} 소속 {선수}, 구단에 트레이드 요청 ({출신고})"]
 };
 
@@ -902,7 +903,13 @@ function generateUniqueName(usedNames) {
 const SEASON_GAMES = 144;
 const seasonDateCache = new Map(); // year → [경기일 1의 날짜, 경기일 2의 날짜, ...]
 
+// 새 개막 규칙: 3월 마지막 토요일 개막 + 2주 전부터 시범경기 (진행 중이던 예전 세이브는 다음 시즌부터)
+function openingV2(year) { return !!(state && state.openingV2From && year >= state.openingV2From); }
+function ensureOpeningRule() {
+  if (state && !state.openingV2From && (state.gamesPlayed || 0) <= 0 && !(state.offseason && state.offseason.active)) state.openingV2From = state.seasonYear;
+}
 function getOpeningDate(year) {
+  if (openingV2(year)) { const d = new Date(year, 2, 31); while (d.getDay() !== 6) d.setDate(d.getDate() - 1); return d; }
   const d = new Date(year, 3, 1);
   if (d.getDay() === 1) d.setDate(d.getDate() + 1); // 개막일이 월요일이면 화요일로
   return d;
@@ -928,7 +935,7 @@ function isAllStarBreakDay(date) {
 function gameDayToDate(year, dayNo) {
   const y = parseInt(year || 2026, 10);
   const n = Math.max(1, parseInt(dayNo || 0, 10) || 1);
-  const ck = `${y}|${allStarBreakOn(y) ? 1 : 0}`;
+  const ck = `${y}|${allStarBreakOn(y) ? 1 : 0}|${openingV2(y) ? 1 : 0}`;
   let list = seasonDateCache.get(ck);
   if (!list) {
     list = [getOpeningDate(y)];
@@ -2965,6 +2972,7 @@ function advanceNextSeasonYear() {
   state.gamesPlayed = 0;
   state.seriesPlanV = 2;
   if (!state.allStarFrom) state.allStarFrom = state.seasonYear;
+  if (!state.openingV2From) state.openingV2From = state.seasonYear;
   state.postponedGames = []; // 지난 시즌 미편성 순연 경기 정리
   state.logs = [];
   state.userGameHistory = [];
@@ -3963,6 +3971,75 @@ function manAgeOn(p, date) {
   const bm = parseInt(m[2], 10), bd = parseInt(m[3], 10);
   return y - parseInt(m[1], 10) - ((mo < bm || (mo === bm && d < bd)) ? 1 : 0);
 }
+/* ---------- 시범경기 ----------
+   개막 14일 전(토)부터 개막 이틀 전(목)까지, 월요일은 휴식. 기록·순위에 반영되지 않고 시범경기 순위만 따로 */
+function preseasonDates(year) {
+  const o = getOpeningDate(year), out = [];
+  for (let k = 14; k >= 2; k--) { const d = new Date(o.getFullYear(), o.getMonth(), o.getDate() - k); if (d.getDay() !== 1) out.push(d); }
+  return out;
+}
+function preseasonState() {
+  if (!state.preseason || state.preseason.year !== state.seasonYear) state.preseason = { year: state.seasonYear, day: 0, done: false, st: {} };
+  return state.preseason;
+}
+function preseasonActive() {
+  if (isOffseason() || (state.gamesPlayed || 0) > 0 || !openingV2(state.seasonYear)) return false;
+  return !(state.preseason && state.preseason.year === state.seasonYear && state.preseason.done);
+}
+function preseasonToday() {
+  const ps = preseasonState(), ds = preseasonDates(state.seasonYear);
+  return ds[Math.max(0, Math.min(ds.length - 1, ps.day - 1))];
+}
+function preseasonRemaining() { return preseasonActive() ? Math.max(0, preseasonDates(state.seasonYear).length - preseasonState().day) : 0; }
+function preseasonGameScore(a, b) {
+  const ra = calcTeamRating(a) || 50, rb = calcTeamRating(b) || 50;
+  const runs = (m, o) => { let r = 0; for (let i = 0; i < 9; i++) if (Math.random() < 0.33 + (m - o) * 0.006) r += Math.random() < 0.3 ? rand(2, 3) : 1; return r; };
+  return [runs(ra, rb), runs(rb, ra)];
+}
+function preseasonDayStep() {
+  const ps = preseasonState(), ds = preseasonDates(state.seasonYear);
+  ps.day += 1;
+  const date = ds[ps.day - 1], ymd = formatYmd(date);
+  const label = `${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}(${WEEKDAY_KO[date.getDay()]})`;
+  const rng = seededRng(state.seasonYear * 131 + ps.day * 17);
+  const teams = [...state.teams].sort(() => rng() - 0.5);
+  const items = [];
+  for (let i = 0; i + 1 < teams.length; i += 2) {
+    const home = teams[i], away = teams[i + 1];
+    const [sh, sa] = preseasonGameScore(home, away);
+    [[home, sh, sa], [away, sa, sh]].forEach(([t, my, op]) => { const r = ps.st[t.id] || (ps.st[t.id] = { w: 0, l: 0, d: 0 }); if (my > op) r.w++; else if (my < op) r.l++; else r.d++; });
+    const user = home.isUser ? home : away.isUser ? away : null;
+    const line = `${esc(away.name)} ${sa} - ${sh} ${esc(home.name)}${sh === sa ? " (무승부)" : ""}`;
+    if (user) {
+      if (!user.calLog || typeof user.calLog !== "object") user.calLog = {};
+      const isHome = user === home;
+      user.calLog[ymd] = { o: (isHome ? away : home).id, h: isHome, s: isHome ? sh : sa, a: isHome ? sa : sh, x: 1 };
+      items.unshift(`<span class="highlight">[내 팀] ${line}</span>`);
+    } else items.push(line);
+  }
+  const done = ps.day >= ds.length;
+  if (done) {
+    ps.done = true;
+    const order = preseasonStandings();
+    const u = getUserTeam(), ui = order.findIndex(x => x.t === u), ur = ps.st[u.id] || { w: 0, l: 0, d: 0 };
+    items.push(`시범경기 종료 · 1위 ${esc(order[0].t.name)} · 우리 팀 ${ui + 1}위 (${ur.w}승 ${ur.l}패${ur.d ? ` ${ur.d}무` : ""})`);
+    pushLeagueNews("시범경기", { 선수: `${state.seasonYear} 시범경기 종료 · 1위 ${order[0].t.name} (${order[0].r.w}승 ${order[0].r.l}패) · ${u.name} ${ui + 1}위` }, label);
+  }
+  state.logs.unshift({ title: `${label} 시범경기 ${ps.day}/${ds.length}일차`, items });
+  if (state.logs.length > 7) state.logs.length = 7;
+}
+function preseasonStandings() {
+  const ps = preseasonState();
+  return state.teams.map(t => ({ t, r: ps.st[t.id] || { w: 0, l: 0, d: 0 } }))
+    .sort((a, b) => (b.r.w / Math.max(1, b.r.w + b.r.l)) - (a.r.w / Math.max(1, a.r.w + a.r.l)) || b.r.w - a.r.w);
+}
+function preseasonStandingsHtml() {
+  const ps = state.preseason;
+  if (!ps || ps.year !== state.seasonYear || !ps.day || (state.gamesPlayed || 0) > 0) return "";
+  const rows = preseasonStandings();
+  return `<div class="card mb-10"><div class="section-title">시범경기 순위 <span class="sub-info">(${ps.day}/${preseasonDates(state.seasonYear).length}일차${ps.done ? " · 종료" : ""} · 정규시즌 기록과 무관)</span></div>
+    <div class="table-wrap"><table><thead><tr><th>순위</th><th class="ta-left">팀</th><th>승</th><th>패</th><th>무</th><th>승률</th></tr></thead><tbody>${rows.map((x, i) => `<tr class="${x.t.isUser ? "is-user" : ""}"><td>${i + 1}</td><td class="ta-left">${esc(x.t.name)}${x.t.isUser ? " ★" : ""}</td><td>${x.r.w}</td><td>${x.r.l}</td><td>${x.r.d}</td><td>${x.r.w + x.r.l ? (x.r.w / (x.r.w + x.r.l)).toFixed(3).replace(/^0/, "") : "-"}</td></tr>`).join("")}</tbody></table></div></div>`;
+}
 /* ---------- 올스타전 ----------
    드림(베어스·위즈·랜더스·라이온즈·자이언츠) vs 나눔(히어로즈·트윈스·이글스·타이거즈·다이노스).
    전반기 성적 + 능력으로 포지션별 베스트 + 벤치 + 투수 선발. 퓨처스 올스타는 명단만 발표 */
@@ -4485,6 +4562,8 @@ function runSingleDayStep(options = {}) {
     offseasonDayStep();
     return null;
   }
+  ensureOpeningRule();
+  if (preseasonActive()) { state.calendarDay = calDay() + 1; preseasonDayStep(); return null; }
   state.gamesPlayed += 1;
   state.teams.forEach(t => t.roster.forEach(p => { if (p.secondDraftDuty && p.level === "1군") p.secondDraftDuty.days = (p.secondDraftDuty.days || 0) + 1; }));
   state.calendarDay = calDay() + 1;
@@ -4655,7 +4734,7 @@ function simDays(days, options = {}) {
     notify("정규시즌이 끝났습니다. [플레이 볼!]/[+7일]로 포스트시즌과 오프시즌을 진행하세요.");
     return;
   }
-  const remainingEstimate = () => Math.max(0, SEASON_GAMES - state.gamesPlayed) + getPendingMakeupGames().length;
+  const remainingEstimate = () => Math.max(0, SEASON_GAMES - state.gamesPlayed) + getPendingMakeupGames().length + preseasonRemaining();
   let totalDays = untilSeasonEnd ? Math.max(1, remainingEstimate()) : Math.max(1, parseInt(days, 10) || 1);
 
   // +1일 + 직접 지휘 켜짐: 다른 경기는 바로 처리하고 내 경기는 경기 화면으로
@@ -4774,6 +4853,7 @@ function renderAll() {
 function renderHeader() {
   const userTeam = getUserTeam();
   ensureTeamBoardAndBudget(userTeam);
+  ensureOpeningRule();
   setText("seasonBadge", `${state.seasonYear} 시즌`);
   const simTitle = getSimTitle(userTeam);
   setText("appTitle", `⚾ ${simTitle}`);
@@ -4789,6 +4869,8 @@ function renderHeader() {
     ? `포스트시즌 · ${postseasonStatusText()}`
     : isOffseason()
     ? `오프시즌 · ${offseasonDateLabel(state.offseason.day)} · 연봉 마감 D-${Math.max(0, SALARY_DEADLINE_DAY - state.offseason.day)}`
+    : preseasonActive()
+    ? (() => { const ps = preseasonState(), n = preseasonDates(state.seasonYear).length, d = ps.day ? preseasonToday() : null; return ps.day ? `시범경기 ${ps.day}/${n}일차 · ${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}(${WEEKDAY_KO[d.getDay()]})` : `시범경기 개막 전 · 개막 ${formatGameDateLabel(state.seasonYear, 1)}`; })()
     : `${gamesOf(userTeam)} / ${SEASON_GAMES}경기 · ${formatGameDateLabel(state.seasonYear, state.gamesPlayed)}${seasonTag}`);
 
   const pct = formatPct(userTeam.w, userTeam.l);
@@ -5161,6 +5243,7 @@ let calView = null; // { y, m } 보고 있는 달 (m: 0~11)
 let calPicked = null; // 선택한 날짜 YYYY-MM-DD
 function calTodayDate() {
   if (isOffseason()) return new Date(state.seasonYear - 1, 11, 1 + (state.offseason.day || 0));
+  if (preseasonActive()) { const ps = preseasonState(); return ps.day ? preseasonToday() : new Date(preseasonDates(state.seasonYear)[0].getTime() - 86400000); }
   return getCurrentSeasonDate();
 }
 function calScheduleMap(year) {
@@ -5174,6 +5257,7 @@ function calEvents(user, year) {
   const firstWeekday = (y, m, wd) => { const d = new Date(y, m, 1); while (d.getDay() !== wd) d.setDate(d.getDate() + 1); return d; };
   // 시즌
   add(getOpeningDate(year), "🎉", `${year} 시즌 개막`);
+  if (openingV2(year)) { const pd = preseasonDates(year); add(pd[0], "🧢", "시범경기 시작"); add(pd[pd.length - 1], "🧢", "시범경기 마지막 날"); }
   add(gameDayToDate(year, SEASON_GAMES), "🏁", "정규시즌 마지막 경기일 (우천 순연 경기는 이후)");
   add(new Date(year, 6, 31), "⏰", "트레이드·울산 영입 마감");
   add(new Date(year, FOREIGN_SWAP_DEADLINE.m - 1, FOREIGN_SWAP_DEADLINE.d), "🌏", "외국인 선수 교체 마감");
@@ -5221,7 +5305,7 @@ function officeCalendarHtml(user) {
   const gameOn = key => {
     const r = log[key];
     if (r && r.c) { const o = getTeamById(r.o); return { txt: `${r.h ? "vs" : "@"}${o ? teamShort(o) : ""}`, res: "C", opp: o, home: r.h }; }
-    if (r) { const o = getTeamById(r.o); return { txt: `${r.h ? "vs" : "@"}${o ? teamShort(o) : ""}`, res: r.s > r.a ? "W" : r.s < r.a ? "L" : "D", score: `${r.s}:${r.a}`, opp: o, home: r.h }; }
+    if (r) { const o = getTeamById(r.o); return { ex: !!r.x, txt: `${r.x ? "시범" : ""}${r.h ? "vs" : "@"}${o ? teamShort(o) : ""}`, res: r.s > r.a ? "W" : r.s < r.a ? "L" : "D", score: `${r.s}:${r.a}`, opp: o, home: r.h }; }
     if (!sched.has(key) || key.slice(0, 4) !== String(year)) return null;
     const dIdx = sched.get(key);
     const ms = seriesMatchupsForDay(dIdx);
@@ -5241,7 +5325,7 @@ function officeCalendarHtml(user) {
     const g = gameOn(key);
     const e = ev[key] || [];
     const wd = new Date(y, m, d).getDay();
-    const cls = ["cal-cell", key === todayKey ? "is-today" : "", key === calPicked ? "is-picked" : "", wd === 0 ? "is-sun" : wd === 6 ? "is-sat" : "", (wd === 1 || isAllStarBreakDay(new Date(y, m, d))) && sched.has(key) === false && y === year && m >= 3 && m <= 8 ? "is-rest" : ""].filter(Boolean).join(" ");
+    const cls = ["cal-cell", key === todayKey ? "is-today" : "", key === calPicked ? "is-picked" : "", wd === 0 ? "is-sun" : wd === 6 ? "is-sat" : "", (wd === 1 || isAllStarBreakDay(new Date(y, m, d))) && sched.has(key) === false && y === year && key >= formatYmd(getOpeningDate(year)) && m <= 8 ? "is-rest" : ""].filter(Boolean).join(" ");
     cells.push(`<div class="${cls}" role="button" tabindex="0" onclick="calPick('${key}')">
       <div class="cal-d">${d}${e.length ? `<span class="cal-ev">${e.slice(0, 2).map(x => x[0]).join("")}</span>` : ""}</div>
       ${g ? `<div class="cal-g ${g.res ? `res-${g.res}` : ""}">${esc(g.txt)}${g.res && g.res !== "C" ? `<b>${g.res === "W" ? "승" : g.res === "L" ? "패" : "무"}</b>` : g.res === "C" ? "<b>취소</b>" : ""}</div>` : ""}
@@ -5254,7 +5338,7 @@ function officeCalendarHtml(user) {
     const g = gameOn(pk), e = ev[pk] || [];
     const dt = new Date(pk + "T00:00:00");
     const lines = [];
-    if (g) lines.push(`⚾ ${g.home ? "홈" : "원정"} · ${esc(g.opp ? g.opp.name : "")}${g.score ? ` · <b class="${g.res === "W" ? "money-pos" : g.res === "L" ? "res-loss" : ""}">${g.res === "W" ? "승" : g.res === "L" ? "패" : "무"} ${g.score}</b>` : g.res === "C" ? " · 우천 취소 (잔여 일정으로 순연)" : g.past ? " · 결과 기록 없음" : pk > todayKey ? " · 예정" : ""}`);
+    if (g) lines.push(`⚾ ${g.ex ? "시범경기 · " : ""}${g.home ? "홈" : "원정"} · ${esc(g.opp ? g.opp.name : "")}${g.score ? ` · <b class="${g.res === "W" ? "money-pos" : g.res === "L" ? "res-loss" : ""}">${g.res === "W" ? "승" : g.res === "L" ? "패" : "무"} ${g.score}</b>` : g.res === "C" ? " · 우천 취소 (잔여 일정으로 순연)" : g.past ? " · 결과 기록 없음" : pk > todayKey ? " · 예정" : ""}`);
     e.forEach(([i, t]) => lines.push(`${i} ${esc(t)}`));
     if (!lines.length) lines.push(dt.getDay() === 1 && m >= 3 && m <= 8 ? "월요일 · 휴식일" : "일정 없음");
     detail = `<div class="cal-detail"><div class="cal-detail-h">${m + 1}월 ${dt.getDate()}일 (${WEEKDAY_KO[dt.getDay()]})${pk === todayKey ? " · 오늘" : ""}</div>${lines.map(x => `<div>${x}</div>`).join("")}</div>`;
@@ -5312,6 +5396,7 @@ function renderStandings() {
   if (teamBox) teamBox.style.display = activeStandingsSubTab === "TEAM" ? "" : "none";
   if (ldBox) { ldBox.style.display = activeStandingsSubTab === "TEAM" ? "none" : ""; if (activeStandingsSubTab !== "TEAM") ldBox.innerHTML = leadersHtml(activeStandingsSubTab); }
   renderPostseasonBracket();
+  setHtml("preseasonBox", preseasonStandingsHtml());
   const sorted = sortByWinPct(state.teams);
   const leader = sorted[0];
   setHtml("standingsBody", sorted.map((t, idx) => {
