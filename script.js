@@ -5836,7 +5836,7 @@ function renderPitchingStaff(firstTeam, target, pitchers, rotSize) {
     return [roleOf(p), p.number, nameLink(p), p.throws, s.g, s.gs || 0, s.w, s.l, s.sv, s.hld, ipText(o), s.ha || 0, s.hra || 0, s.er, s.bba || 0, s.k,
       per9(s.er, o), o ? ((s.ha + s.bba) * 3 / o).toFixed(2) : "-", per9(s.hra, o), per9(s.bba, o), per9(s.k, o), fip == null ? "-" : fip.toFixed(2), warText(calcWar(s, true, p.pos, lg)), lineupSquadBtn(firstTeam, p)];
   });
-  setHtml("pitcherStatsTable", `<div class="table-wrap stats-wide lu-stats"><table><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((c, i) => `<td${i === 2 ? ' class="ta-left"' : ""}>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);
+  setHtml("pitcherStatsTable", `<div class="table-wrap stats-wide lu-stats"><table><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);
 
   // 선발 로테이션
   const nextIdx = (target.rotationIdx || 0) % Math.max(1, rotSize);

@@ -1694,3 +1694,4 @@ td.role-cell { word-break: keep-all; min-width: 4.5em; }
 .stam-l em { font-style: normal; font-size: 0.78em; color: #cbd5e1; white-space: nowrap; }
 .stam-l .stam { margin-top: 0; }
 .lv-card-h .stam-l { margin-left: 6px; vertical-align: middle; }
+.lu-stats td .stam { margin-left: auto; margin-right: auto; }
