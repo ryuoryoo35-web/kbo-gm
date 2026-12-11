@@ -3454,6 +3454,8 @@ function staminaBarHtml(p, label = false) {
   const bar = `<span class="stam ${cls}" title="체력 ${v}"><i style="width:${v}%"></i></span>`;
   return label ? `<span class="stam-l"><em>체력 ${v}</em>${bar}</span>` : bar;
 }
+// 체력 70 미만부터 능력치 감소: 체력 50 → -3, 30 → -6, 10 → -9 (20-80 원점수 기준)
+function tiredPen(p, fatigue = p && p.fatigue) { return Math.max(0, (fatigue || 0) - 30) * 0.15; }
 function addGameFatigue(p, team) {
   const today = (p.recentPitchLog3d || [])[0];
   if (isPitcherPos(p.pos)) {
@@ -3506,17 +3508,17 @@ function pickTodayBatters(team, oppStarter) {
   const split = oppStarter && oppStarter.throws === "L" ? "LHP" : "RHP";
   const rest = new Set(team.restingTwo || []);
   const rosterById = new Map(team.roster.map(p => [p.id, p]));
-  const usable = p => p && p.level === "1군" && !isPitcherPos(p.pos) && !rest.has(p.id) && !isHurt(p);
+  // AI 구단은 체력 35 미만 주전을 하루 쉬게 함 (빈자리는 벤치에서)
+  let tiredOk = !!team.isUser;
+  const usable = p => p && p.level === "1군" && !isPitcherPos(p.pos) && !rest.has(p.id) && !isHurt(p) && (tiredOk || staminaOf(p) >= 35);
   const picked = [];
   const seen = new Set();
   const add = p => { if (usable(p) && !seen.has(p.id) && picked.length < 9) { seen.add(p.id); picked.push(p); } };
   ((team.lineups && team.lineups[split]) || []).forEach(s => add(rosterById.get(s.playerId)));
   (team.lineup || []).forEach(id => add(rosterById.get(id)));
-  if (picked.length < 9) {
-    team.roster.filter(p => usable(p) && !seen.has(p.id))
-      .sort((a, b) => batterOvr(b) - batterOvr(a))
-      .forEach(add);
-  }
+  const fill = () => team.roster.filter(p => usable(p) && !seen.has(p.id)).sort((a, b) => batterOvr(b) - batterOvr(a)).forEach(add);
+  if (picked.length < 9) fill();
+  if (picked.length < 9) { tiredOk = true; fill(); }
   return picked;
 }
 
@@ -3653,10 +3655,12 @@ function buildBatterLines(batters, oppSp, runs, parkHr = 1) {
     const dShare = Math.max(0.1, Math.min(0.35, 0.2 + ((p.gap || 50) - 55) * 0.003));
     const tShare = Math.max(0.003, Math.min(0.05, 0.02 + ((p.speed || 50) - 55) * 0.0008));
     const pm = oppSp ? platoonMods(p, oppSp) : { k: 1, hr: 1, bb: 1, babip: 0 };
-    const bbP = Math.max(0.03, Math.min(0.15, (0.08 + ((p.eye || 50) - 50) * 0.0018) * pm.bb));
-    const soP = Math.max(0.08, Math.min(0.32, (0.19 - ((p.contact || 50) - 50) * 0.0025 + ((p.power || 50) - 50) * 0.001) * pm.k));
-    const hitP = Math.max(0.22, Math.min(0.375, 0.315 + pm.babip + ((p.contact || 50) - 50) * 0.0024)); // 인플레이 타구 안타 확률
-    const hrP = Math.max(0.01, Math.min(0.3, (0.075 + ((p.power || 50) - 50) * 0.0038) * pm.hr * parkHr));  // 안타 중 홈런 비율
+    const tp = tiredPen(p); // 지친 타자는 컨택·파워·선구가 떨어짐
+    const eye = (p.eye || 50) - tp, con = (p.contact || 50) - tp, pow = (p.power || 50) - tp;
+    const bbP = Math.max(0.03, Math.min(0.15, (0.08 + (eye - 50) * 0.0018) * pm.bb));
+    const soP = Math.max(0.08, Math.min(0.32, (0.19 - (con - 50) * 0.0025 + (pow - 50) * 0.001) * pm.k));
+    const hitP = Math.max(0.22, Math.min(0.375, 0.315 + pm.babip + (con - 50) * 0.0024)); // 인플레이 타구 안타 확률
+    const hrP = Math.max(0.01, Math.min(0.3, (0.075 + (pow - 50) * 0.0038) * pm.hr * parkHr));  // 안타 중 홈런 비율
     for (let k = 0; k < pa; k++) {
       const r = Math.random();
       if (r < bbP) { L.bb += 1; continue; }
@@ -11099,7 +11103,9 @@ function psQuickScores(home, away, ctx) {
 function quickGameScores(home, away, ctx, { base = REG_RUNS_PER_TEAM, tieKeep = 0.08, useRecord = false, worn = false } = {}) {
   const sH = psTeamStrength(home, ctx.homeStarter, useRecord) - (worn ? psWornPenalty(home) : 0);
   const sA = psTeamStrength(away, ctx.awayStarter, useRecord) - (worn ? psWornPenalty(away) : 0);
-  const d = sH - sA;
+  // 체력: 오늘 선발 타자 평균 피로 + 선발 투수 피로만큼 전력 감소
+  const tiredTeam = (bats, sp) => { const b = (bats || []).slice(0, 9); return (b.length ? b.reduce((a, p) => a + tiredPen(p), 0) / b.length : 0) * 0.6 + (sp ? tiredPen(sp) : 0) * 0.5; };
+  const d = (sH - tiredTeam(ctx.homeBatters, ctx.homeStarter)) - (sA - tiredTeam(ctx.awayBatters, ctx.awayStarter));
   const pf = getParkFactor(home).r / 100; // 두 팀 모두 홈 구장에서 경기
   const muH = base * pf * Math.exp(0.04 * d + 0.03), muA = base * pf * Math.exp(-0.04 * d - 0.03);
   let sh = psRunsSample(muH), sa = psRunsSample(muA);
@@ -13478,12 +13484,15 @@ function platoonMods(b, p) {
 }
 // 타석 결과 확률
 let livePark = { r: 100, hr: 100 }; // 진행 중인 직접 지휘 경기의 홈 구장 파크팩터
-function liveOutcomeProbs(b, rec) {
+function liveOutcomeProbs(b0, rec) {
   const p = rec.p;
+  // 체력: 지친 타자는 컨택·파워·선구·삼진회피 감소, 지친 투수는 경기 시작부터 구위·제구 감소
+  const bt = tiredPen(b0);
+  const b = bt ? { ...b0, contact: (b0.contact || 55) - bt, power: (b0.power || 55) - bt, eye: (b0.eye || 55) - bt, avoidK: (b0.avoidK || 55) - bt, gap: (b0.gap || 55) - bt } : b0;
   const pkHr = livePark.hr / 100, pkHit = 1 + (livePark.r - 100) / 100 * 0.6;
   // 교체 권유를 무시하고 계속 던지면: 압도 중이면 아주 조금씩, 아니면 빠르게 무너짐
   const over = rec.overAt != null ? Math.max(0, rec.pitches - rec.overAt) * (rec.overDom ? 0.06 : 0.7) : 0;
-  const pen = Math.max(0, rec.pitches - livePitchLimit(rec)) * 0.6 + over;
+  const pen = Math.max(0, rec.pitches - livePitchLimit(rec)) * 0.6 + over + tiredPen(p, rec.startFatigue ?? p.fatigue);
   const st = p.stuff - pen, mv = p.movement - pen, ct = p.control - pen * 1.2;
   const pm = platoonMods(b, p);
   const bb = clampNum(0.079 * pm.bb * Math.exp((b.eye - 55) / 45 - (ct - 55) / 40), 0.03, 0.2);
