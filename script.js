@@ -3018,6 +3018,7 @@ function advanceNextSeasonYear() {
       }
       p.lastStats = { ...p.stats };
       p.recentPitchLog3d = []; // 새 시즌엔 경기일 번호가 0부터 다시 시작하므로 지난 시즌 투구 기록 정리
+      p.fatigue = 0;
       accumulateCareer(p, t);
       p.stats = createEmptyStats();
       p.stats2 = createEmptyStats();
@@ -3443,6 +3444,37 @@ function calcTeamRating(team) {
   return Math.max(20, Math.min(99, Math.round(avg)));
 }
 
+/* ---------- 체력 (p.fatigue: 0 = 쌩쌩, 100 = 탈진 · 화면엔 체력 = 100 - 피로) ----------
+   투수: 던진 공 수만큼(100구 ≈ 60), 스태미나가 높으면 덜 지침 · 하루 14 회복(회복력 반영)
+   야수: 선발 출장 시 포수 8 · 유격/2루/중견 7 · 그 외 6 · 지명 4, 교체 출장 3 (내구성 반영) · 하루 8 회복
+   체력이 낮으면 부상 위험이 오르고(50 미만 1.4배, 30 미만 2배), 선발 투수는 일찍 지침 */
+function staminaOf(p) { return Math.max(0, Math.min(100, Math.round(100 - (p.fatigue || 0)))); }
+function staminaBarHtml(p, label = false) {
+  const v = staminaOf(p), cls = v >= 70 ? "is-good" : v >= 40 ? "is-mid" : "is-low";
+  const bar = `<span class="stam ${cls}" title="체력 ${v}"><i style="width:${v}%"></i></span>`;
+  return label ? `<span class="stam-l"><em>체력 ${v}</em>${bar}</span>` : bar;
+}
+function addGameFatigue(p, team) {
+  const today = (p.recentPitchLog3d || [])[0];
+  if (isPitcherPos(p.pos)) {
+    if (!today || today.day !== state.gamesPlayed) return;
+    p.fatigue = Math.min(100, (p.fatigue || 0) + today.pitches * 0.6 * Math.max(0.7, 1 - ((p.stamina || 50) - 50) / 160));
+    return;
+  }
+  const last = (p.gameLog || [])[0] || {};
+  const starter = (last.ab || 0) + (last.bb || 0) >= 3;
+  const pos = (team && team.lineups && Object.values(team.lineups).flat().find(x => x && x.playerId === p.id)?.pos) || p.pos;
+  const base = !starter ? 3 : pos === "C" ? 8 : ["SS", "2B", "CF"].includes(pos) ? 7 : pos === "DH" ? 4 : 6;
+  p.fatigue = Math.min(100, (p.fatigue || 0) + base * Math.max(0.7, 1 - ((p.durability || 50) - 50) / 150));
+}
+function dailyFatigueRecovery(days) {
+  if (!(days > 0)) return;
+  state.teams.forEach(t => t.roster.forEach(p => {
+    if (!p.fatigue) return;
+    const rec = isPitcherPos(p.pos) ? 14 + ((p.recovery || 50) - 50) * 0.15 : 8 + ((p.durability || 50) - 50) * 0.08;
+    p.fatigue = Math.max(0, p.fatigue - Math.max(4, rec) * days);
+  }));
+}
 function logPitchOuting(p, pitches) {
   p.recentPitchLog3d = [{ day: state.gamesPlayed, pitches }, ...(p.recentPitchLog3d || [])].slice(0, 3);
 }
@@ -3790,8 +3822,9 @@ function applyGameResult(ctx, scoreHome, scoreAway, box = null) {
       p.serviceDays = (p.serviceDays || 0) + 1;
       p.recent1stGames7d = Math.min(7, (p.recent1stGames7d || 0) + 1);
 
+      try { addGameFatigue(p, t); } catch (_) {}
       // 부상 판정
-      const fatigueMult = (p.fatigue || 0) >= 70 ? 2.0 : 1.0;
+      const fatigueMult = (p.fatigue || 0) >= 70 ? 2.0 : (p.fatigue || 0) >= 50 ? 1.4 : 1.0;
       const durMult = Math.max(0.5, Math.min(1.7, 1.6 - ((p.durability || 55) - 30) / 50));
       const ageMult = (p.age || 25) >= 32 ? Math.pow(1.1, p.age - 31) : 1.0;
       if (Math.random() < 0.003 * fatigueMult * durMult * ageMult) {
@@ -3978,10 +4011,10 @@ function manAgeOn(p, date) {
   return y - parseInt(m[1], 10) - ((mo < bm || (mo === bm && d < bd)) ? 1 : 0);
 }
 /* ---------- 시범경기 ----------
-   개막 14일 전(토)부터 개막 이틀 전(목)까지, 월요일은 휴식. 기록·순위에 반영되지 않고 시범경기 순위만 따로 */
+   개막 14일 전(토)부터 개막 전 주 일요일까지, 월요일은 휴식. 기록·순위에 반영되지 않고 시범경기 순위만 따로 */
 function preseasonDates(year) {
   const o = getOpeningDate(year), out = [];
-  for (let k = 14; k >= 2; k--) { const d = new Date(o.getFullYear(), o.getMonth(), o.getDate() - k); if (d.getDay() !== 1) out.push(d); }
+  for (let k = 14; k >= 6; k--) { const d = new Date(o.getFullYear(), o.getMonth(), o.getDate() - k); if (d.getDay() !== 1) out.push(d); } // 개막 전 주 일요일까지
   return out;
 }
 function preseasonState() {
@@ -4580,6 +4613,7 @@ function runSingleDayStep(options = {}) {
   state.calendarDay = calDay() + 1;
 
   const today = getCurrentSeasonDate();
+  try { const prev = state.gamesPlayed > 1 ? gameDayToDate(state.seasonYear, state.gamesPlayed - 1) : null; dailyFatigueRecovery(prev ? Math.max(1, Math.round((today - prev) / 86400000)) : 3); } catch (e) { console.warn(e); }
   try { forcedEnlistCheck(today); } catch (e) { console.warn(e); } // 만 29세 생일이 된 미필 → 즉시 현역 입대
   try { allStarCheck(today); } catch (e) { console.warn(e); } // 올스타 휴식기를 지나면 퓨처스·올스타전 개최
   const isMakeupDay = state.gamesPlayed > SEASON_GAMES;
@@ -5567,7 +5601,7 @@ function renderRoster() {
         <td>${numText(p)}</td>
         <td>
           <span class="clickable-name${recallNameCls(p)}"${recallNameTitle(p)} onclick="openPlayerDetailPage(${team.id}, ${idx}, 'roster')">${esc(p.name)}</span>${franchiseMarkHtml(p, team)}
-          <div class="sub-info">${p.age}세 · ${handText(p)}</div>
+          <div class="sub-info">${p.age}세 · ${handText(p)}</div>${staminaBarHtml(p, true)}
         </td>
         <td><span class="${p.level === "1군" ? "tag-1st" : p.level === "IL" ? "tag-il" : "tag-2nd"}" ${p.injury ? `title="${esc(injuryStatusText(p.injury, p))}"` : ""}>${ilLabel(p)}</span>${p.isDevelopmental ? ` <span class="tag-dev">육성</span>` : ""}${p.injury ? `<div class="sub-info ${isHurt(p) && p.level !== "IL" ? "res-loss" : ""}">${isHurt(p) && p.level !== "IL" ? "🩹 출전 불가 · " : ""}${esc(injuryName(p.injury))}</div>` : ""}</td>
         <td>${p.pos}</td>
@@ -5740,7 +5774,7 @@ function lineupSquadBtn(team, p) {
 function renderBatterLineupTables(firstTeam, batters, slots, batterItems, posItems) {
   const lg = leagueConsts();
   const slotOf = new Map(slots.map((sl, i) => [sl.playerId, { i, pos: sl.pos }]));
-  const nameLink = p => `<span class="clickable-name${recallNameCls(p)}"${recallNameTitle(p)} onclick="openPlayerDetailPage(${firstTeam.id}, ${firstTeam.roster.indexOf(p)}, 'lineup')">${esc(p.name)}</span>${franchiseMarkHtml(p, firstTeam)}`;
+  const nameLink = p => `<span class="clickable-name${recallNameCls(p)}"${recallNameTitle(p)} onclick="openPlayerDetailPage(${firstTeam.id}, ${firstTeam.roster.indexOf(p)}, 'lineup')">${esc(p.name)}</span>${franchiseMarkHtml(p, firstTeam)}${staminaBarHtml(p)}`;
   const avg = s => s.ab ? rate3(s.h / s.ab) : "-";
   const obp = s => { const pa = s.ab + (s.bb || 0); return pa ? rate3((s.h + (s.bb || 0)) / pa) : "-"; };
   const sorted = [...batters].sort((a, b) => {
@@ -5789,7 +5823,7 @@ function renderPitchingStaff(firstTeam, target, pitchers, rotSize) {
   const rotIdx = id => target.rotation.indexOf(id);
   const sorted = [...pitchers].sort((a, b) => order[roleOf(a)] - order[roleOf(b)] || (roleOf(a) === "SP" ? rotIdx(a.id) - rotIdx(b.id) : (lvStats(b).ipOuts || 0) - (lvStats(a).ipOuts || 0)));
   const lg = leagueConsts();
-  const nameLink = p => `<span class="clickable-name${recallNameCls(p)}"${recallNameTitle(p)} onclick="openPlayerDetailPage(${firstTeam.id}, ${firstTeam.roster.indexOf(p)}, 'lineup')">${esc(p.name)}</span>${franchiseMarkHtml(p, firstTeam)}`;
+  const nameLink = p => `<span class="clickable-name${recallNameCls(p)}"${recallNameTitle(p)} onclick="openPlayerDetailPage(${firstTeam.id}, ${firstTeam.roster.indexOf(p)}, 'lineup')">${esc(p.name)}</span>${franchiseMarkHtml(p, firstTeam)}${staminaBarHtml(p)}`;
   const head = ["보직", "#", "이름", "투", "경기", "선발", "승", "패", "세", "홀", "이닝", "피안타", "피홈런", "자책", "볼넷", "삼진", "ERA", "WHIP", "HR/9", "BB/9", "K/9", "FIP", "WAR", "등록"];
   const rows = sorted.map(p => {
     const s = { ...createEmptyStats(), ...(lvStats(p) || {}) };
@@ -7153,7 +7187,7 @@ function renderPlayerProfileHtml(p, team) {
   const status = pdKv([
     ["건강", p.injury ? `<span class="res-loss">${esc(injuryStatusText(p.injury, p))}</span>${team.isUser && isHurt(p) && p.level !== "IL" ? ` <button class="btn-xs btn-danger-xs" onclick="openInjuryRegister(${team.id}, '${p.id}')">🩹 IL 등록</button>` : ""}${team.isUser && ilReady(p) ? ` <button class="btn-xs" onclick="activateFromIl(${team.id}, '${p.id}', '1군')">1군 등록</button> <button class="btn-xs" onclick="activateFromIl(${team.id}, '${p.id}', '2군')">2군</button>` : ""}` : `<span class="money-pos">정상</span>`],
     ["내구성", toScale20To80(p.durability || 50) >= 55 ? "튼튼함" : toScale20To80(p.durability || 50) >= 40 ? "보통" : "잔부상 잦음"],
-    ["피로도", `${Math.round(p.fatigue || 0)}%`],
+    ["체력", staminaBarHtml(p, true)],
     pitcher ? ["최근 투구", recent || "없음"] : null,
     ["수상", p.awards && p.awards.length ? esc(p.awards.join(", ")) : "없음"],
     ["올스타", (p.allStarYears || []).length || (p.futuresAllStarYears || []).length ? `${(p.allStarYears || []).length ? `${p.allStarYears.length}회 (${p.allStarYears.join(", ")})` : ""}${(p.futuresAllStarYears || []).length ? `${(p.allStarYears || []).length ? " · " : ""}퓨처스 ${p.futuresAllStarYears.length}회` : ""}` : "없음"]
@@ -13323,7 +13357,7 @@ function liveBatLine(side, p) {
 
 function liveNewPitcherRec(side, p, isStarter, g) {
   const lead = g ? liveLead(g, side) : 0;
-  const rec = { p, isStarter, outs: 0, pitches: 0, er: 0, k: 0, bb: 0, h: 0, hr: 0, enteredLead: lead, enteredInning: g ? g.inning : 1, declinedAt: -99 };
+  const rec = { p, isStarter, startFatigue: p.fatigue || 0, outs: 0, pitches: 0, er: 0, k: 0, bb: 0, h: 0, hr: 0, enteredLead: lead, enteredInning: g ? g.inning : 1, declinedAt: -99 };
   side.pitchers.push(rec);
   side.used.add(p.id);
   return rec;
@@ -13430,7 +13464,8 @@ function livePitchLimit(rec) {
   const p = rec.p;
   const recent = (p.recentPitchLog3d || []).filter(x => x.day >= state.gamesPlayed - 2).reduce((a, x) => a + x.pitches, 0);
   const base = rec.isStarter ? 58 + (p.stamina || 55) * 0.6 : 16 + (p.stamina || 55) * 0.32;
-  return Math.round(Math.max(rec.isStarter ? 60 : 12, base - recent * 0.35));
+  const tired = Math.max(0, (rec.startFatigue ?? (p.fatigue || 0)) - 20) * (rec.isStarter ? 0.5 : 0.2); // 경기 전 체력이 낮으면 일찍 지침
+  return Math.round(Math.max(rec.isStarter ? 50 : 10, base - recent * 0.35 - tired));
 }
 
 // 좌우 상성 + 투구폼: 언더핸드(우언/좌언)는 같은 손 타자에 강하고 반대 손 타자에 약함, 땅볼 유도로 피홈런 감소
@@ -14496,7 +14531,7 @@ function livePlayerCards(g) {
   const limit = livePitchLimit(rec);
   const sc = v => toScale20To80(v || 50);
   return `<div class="lv-card">
-      <div class="lv-card-h">투수 · ${liveThrow(rec.p)}투 <b>${esc(rec.p.name)}</b></div>
+      <div class="lv-card-h">투수 · ${liveThrow(rec.p)}투 <b>${esc(rec.p.name)}</b> ${staminaBarHtml({ fatigue: Math.min(100, (rec.startFatigue || 0) + rec.pitches * 0.6) }, true)}</div>
       <div class="lv-card-l">오늘 ${ipText(rec.outs)} 이닝 ${rec.h}피안타 ${rec.er}실점 ${rec.bb}볼넷 ${rec.k}삼진 · <span class="${rec.pitches >= limit ? "res-loss" : rec.pitches >= limit - 15 ? "warn-text" : ""}">투구 ${rec.pitches}/${limit}</span></div>
       <div>${liveRatingChip("구위", sc(rec.p.stuff))}${liveRatingChip("무브", sc(rec.p.movement))}${liveRatingChip("제구", sc(rec.p.control))}${liveRatingChip("체력", sc(rec.p.stamina))}<span class="lv-chip">${rec.p.velocity || "-"}km</span></div>
     </div>

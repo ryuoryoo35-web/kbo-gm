@@ -1686,3 +1686,11 @@ td.role-cell { word-break: keep-all; min-width: 4.5em; }
 /* 달력: 시범경기 */
 .cal-g.is-ex { color: #5eead4; }
 .cal-g.is-ex::before { content: "시범"; display: block; font-size: 0.72em; opacity: 0.85; }
+/* 체력 게이지 */
+.stam { display: block; position: relative; width: 64px; height: 5px; border-radius: 3px; background: rgba(148, 163, 184, 0.25); margin-top: 3px; overflow: hidden; }
+.stam i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; }
+.stam.is-good i { background: #4ade80; } .stam.is-mid i { background: #facc15; } .stam.is-low i { background: #f87171; }
+.stam-l { display: inline-flex; align-items: center; gap: 6px; margin-top: 2px; }
+.stam-l em { font-style: normal; font-size: 0.78em; color: #cbd5e1; white-space: nowrap; }
+.stam-l .stam { margin-top: 0; }
+.lv-card-h .stam-l { margin-left: 6px; vertical-align: middle; }
