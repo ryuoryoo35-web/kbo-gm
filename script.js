@@ -15605,6 +15605,19 @@ function selectPickTeam(id) {
   renderTeamPicker();
 }
 
+// 새 게임은 첫 시즌 1월 1일(오프시즌 32일째)에서 시작: 드래프트는 끝난 상태, 1월 31일 연봉 마감 뒤 시범경기 → 3월 개막
+const NEW_GAME_OFFSEASON_DAY = 31; // 12월 1일 = 0 → 1월 1일 = 31
+function startNewGameAtNewYear() {
+  if (!state || (state.gamesPlayed || 0) > 0 || isOffseason() || state.newGameStartDone) return;
+  state.newGameStartDone = true;
+  state.seriesPlanV = 2;
+  state.allStarFrom = state.allStarFrom || state.seasonYear;
+  state.openingV2From = state.openingV2From || state.seasonYear;
+  state.offseason = { active: true, day: NEW_GAME_OFFSEASON_DAY };
+  state.salaryTalks = state.salaryTalks || [];
+  state.foreignResignYear = state.seasonYear; // 새로 만든 외국인 계약은 이미 체결된 상태
+  state.calendarDay = NEW_GAME_OFFSEASON_DAY;
+}
 function confirmTeamPick() {
   if (!pickPreview || pickTeamId === null) return;
   pickPreview.teams.forEach(t => { t.isUser = (t.id === pickTeamId); syncGmSlot(t); });
@@ -15617,6 +15630,7 @@ function confirmTeamPick() {
   commitStartTargetSlot();
   state = pickPreview;
   pickPreview = null;
+  startNewGameAtNewYear();
   hasSaveData = true;
   saveNow();
   populateAllSelects();
