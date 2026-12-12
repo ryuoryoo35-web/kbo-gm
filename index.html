@@ -7,7 +7,7 @@
   <meta name="color-scheme" content="dark" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=6.18.2" />
+  <link rel="stylesheet" href="style.css?v=6.19.0" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -649,6 +649,15 @@
         <div id="farmLinksBox"></div>
       </div>
 
+      <!-- 자동 진행 중지 스위치 -->
+      <div class="card">
+        <div class="section-title">자동 진행 중 알림</div>
+        <div class="toggle-row">
+          <span class="sub-info">+7일·시즌 완주 중 우리 팀에 트레이드 제의·부상·재계약 요청·불만·관련 뉴스가 생기면 그날에서 멈춥니다.</span>
+          <button class="btn-sm" id="btnToggleAutoStop" onclick="toggleAutoStop()">자동 중지: ON</button>
+        </div>
+      </div>
+
       <!-- 심화 에디터 스위치 -->
       <div class="card">
         <div class="section-title">심화 에디터 모드 (구단 · 선수 · 코치 능력치)</div>
@@ -1280,6 +1289,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=6.18.2" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=6.19.0" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>

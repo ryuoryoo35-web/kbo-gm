@@ -4809,8 +4809,10 @@ function simDays(days, options = {}) {
   ["btnNextDay", "btnNextWeek", "btnSimSeason"].forEach(id => { const b = byId(id); if (b) b.disabled = true; });
 
   let step = 0;
+  let stopNote = "";
   function finish() {
     isSimulatingBatch = false;
+    if (stopNote) { const n = stopNote; stopNote = ""; setTimeout(() => notify(n), 0); }
     if (wrap) wrap.style.display = "none";
     ["btnNextDay", "btnNextWeek", "btnSimSeason"].forEach(id => { const b = byId(id); if (b) b.disabled = false; });
     saveNow();
@@ -4819,8 +4821,11 @@ function simDays(days, options = {}) {
   function frame() {
     const t0 = performance.now();
     do {
+      const watch = autoStopSnapshot();
       runSingleDayStep();
       step += 1;
+      // 내 팀 소식(트레이드 제의·부상·재계약 요청·불만 등)이 생기면 자동 진행 멈춤
+      { const why = autoStopReasons(watch); if (why.length && step < totalDays) { stopNote = `⏸️ 자동 진행 중지 (${step}일 진행): ${why.slice(0, 3).join(" · ")}${why.length > 3 ? ` 외 ${why.length - 3}건` : ""}`; finish(); return; } }
       // 경질 모달이 뜨면 남은 일정은 멈춤
       if (isFiredModalOpen()) { finish(); return; }
       if (!isOffseason() && rosterShortage(getUserTeam())) { finish(); blockIfRosterShort(); return; }
@@ -4842,6 +4847,27 @@ function simDays(days, options = {}) {
   requestAnimationFrame(frame);
 }
 
+/* ---------- 자동 진행 중지: 내 팀 뉴스거리 감지 ---------- */
+function autoStopSnapshot() {
+  const u = getUserTeam();
+  return {
+    offers: new Set((state.tradeOffers || []).map(o => o.id)),
+    ext: new Set((state.extensionRequests || []).map(e => (e.player && e.player.id) || "")),
+    hurt: new Set(u.roster.filter(p => isHurt(p)).map(p => p.id)),
+    unhappy: new Set(u.roster.filter(p => p.unhappy).map(p => p.id)),
+    news: new Set((state.news || []).slice(0, 40).map(n => n.id))
+  };
+}
+function autoStopReasons(w) {
+  if (state.autoStopOn === false) return [];
+  const u = getUserTeam(), out = [];
+  (state.tradeOffers || []).filter(o => !w.offers.has(o.id)).forEach(o => { const f = getTeamById(o.fromTeamId); out.push(`📨 ${f ? teamShort(f) : ""} 트레이드 제의`); });
+  (state.extensionRequests || []).filter(e => !w.ext.has((e.player && e.player.id) || "")).forEach(e => out.push(`✍️ ${e.player ? e.player.name : ""} ${e.foreign ? "외국인 재계약" : "재계약 요청"}`));
+  u.roster.filter(p => isHurt(p) && !w.hurt.has(p.id)).forEach(p => out.push(`🩹 ${p.name} 부상 (${injuryName(p.injury)} ${p.injury.daysLeft}일)`));
+  u.roster.filter(p => p.unhappy && !w.unhappy.has(p.id)).forEach(p => out.push(`😠 ${p.name} 불만`));
+  (state.news || []).slice(0, 40).filter(n => !w.news.has(n.id) && !["등록", "말소"].includes(n.category) && String(n.title || "").includes(u.name) && !/재계약 요청|트레이드 제의/.test(n.title)).forEach(n => out.push(`📰 ${String(n.title).slice(0, 40)}`));
+  return [...new Set(out)];
+}
 function simRestOfSeason() {
   simDays(0, { untilSeasonEnd: true });
 }
@@ -6658,6 +6684,7 @@ function renderSettings() {
   setText("secondLeagueCodeRange2", getSecondLeagueCodeRangeText());
 
   setText("btnToggleAdvEditor", state.advancedEditorEnabled ? "심화 에디터: ON" : "심화 에디터: OFF");
+  setText("btnToggleAutoStop", state.autoStopOn === false ? "자동 중지: OFF" : "자동 중지: ON");
   setText("advEditorDesc", state.advancedEditorEnabled
     ? "ON: 기본 정보 + 능력치·계약·재정까지 편집 가능"
     : "OFF: 이름·별명·생년월일·출신·체격 등 기본 정보만 편집 가능");
@@ -6701,6 +6728,11 @@ function updateTeamRivals() {
   saveToStorage();
 }
 
+function toggleAutoStop() {
+  state.autoStopOn = state.autoStopOn === false;
+  saveToStorage();
+  renderAll();
+}
 function toggleAdvancedEditor() {
   state.advancedEditorEnabled = !state.advancedEditorEnabled;
   saveToStorage();
