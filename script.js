@@ -9192,6 +9192,9 @@ function negLockText(entry) {
 // 선수가 원하는 가치 = (희망 계약금 + 희망 연봉 × 희망 연수) × 명성 보정 × 성격 × 기분
 //   희망보다 길게 주면 늘어난 1년당 연봉의 60%만 더 요구(안정성 선호), 짧게 주면 1년당 5%씩 더 요구
 const NEG_MAX_YEARS = 10;
+// 국내 선수 비FA 다년계약(재계약 요청·다년계약 탭)은 계약금 불가 · 외국인 재계약은 가능
+function negNoBonusEntry(source, entry) { return source === "EXT" && !(entry && entry.foreign); }
+const negNoBonus = () => !!negCtx && negNoBonusEntry(negCtx.source, negCtx.entry);
 function negOfferValue(bonusWon, salaryWon, years, o = {}, p = null) {
   // 옵션 가치: 성적 옵션은 '금액 × 달성 예상 확률', 연장 옵션(N+M)의 M년은 연봉의 45%로 쳐줌
   const inc = p ? incentiveValuePerYear(p, o.incentives) : 0;
@@ -9381,6 +9384,10 @@ function openNegotiation(source, idx) {
     }
   }
   if (!check.ok) { notify(check.reason); return; }
+  if (negNoBonusEntry(source, entry) && entry.askBonusWon) { // 예전 세이브: 요구 계약금을 연봉으로 환산
+    entry.askWon = Math.round((entry.askWon + entry.askBonusWon / Math.max(1, entry.askYears || 1)) / 1000000) * 1000000;
+    entry.askBonusWon = 0; entry.lastBonusWon = 0;
+  }
   negCtx = { ctype, source, idx, entry, offerWon: roundSalaryFor(entry.player, entry.lastCounterWon || entry.askWon), bonusWon: entry.lastBonusWon ?? (entry.askBonusWon || 0), years: entry.lastYears || entry.askYears, incentives: (entry.lastIncentives || []).map(x => ({ ...x })), optYears: entry.lastOptYears || 0, optOutAfter: entry.lastOptOut || 0 };
   renderNegotiation();
   byId("actionModalBackdrop").style.display = "flex";
@@ -9404,14 +9411,14 @@ function negSetExact(kind, raw) {
   if (!Number.isFinite(v) || v < 0) { renderNegotiation(); return; }
   const usd = isForeignPlayer(negCtx.entry.player);
   const won = Math.round(v * 10000 * (usd ? USD_KRW : 1));
-  if (kind === "BONUS") negCtx.bonusWon = Math.max(0, Math.round(won / 1000000) * 1000000);
+  if (kind === "BONUS") negCtx.bonusWon = negNoBonus() ? 0 : Math.max(0, Math.round(won / 1000000) * 1000000);
   else negCtx.offerWon = Math.max(MIN_SALARY_WON, roundSalaryFor(negCtx.entry.player, won));
   renderNegotiation();
 }
 // 계약금 ±1000만 (단위: 만원)
 function negSetBonus(deltaMan) {
   if (!negCtx) return;
-  negCtx.bonusWon = Math.max(0, negCtx.bonusWon + Math.round(deltaMan * 10000));
+  negCtx.bonusWon = negNoBonus() ? 0 : Math.max(0, negCtx.bonusWon + Math.round(deltaMan * 10000));
   renderNegotiation();
 }
 
@@ -9515,6 +9522,7 @@ function renderNegotiation() {
       ${negCtx.ctype ? negCtypeHtml(team, p, isExt, entry.foreign) : ""}
       <div class="neg-label">계약 기간</div>
       <div class="neg-years">${yearBtns}</div>
+      ${negNoBonus() ? `<div class="sub-info mt-8">비FA 다년계약은 계약금을 줄 수 없어요. 연봉으로만 조율합니다.</div>` : `<div class="neg-bonus-block">
       <div class="neg-label mt-8">계약금</div>
       <div class="neg-amount sm">${negMoney(negCtx.bonusWon)}</div>
       ${negManualInputHtml("BONUS", negCtx.bonusWon, usd)}
@@ -9527,7 +9535,7 @@ function renderNegotiation() {
         ${usd ? `<button class="btn-sub" onclick="negSetBonus(${USD_KRW})">+1만$</button>
         <button class="btn-sub" onclick="negSetBonus(${USD_KRW * 5})">+5만$</button>` : `<button class="btn-sub" onclick="negSetBonus(500)">+500만</button>
         <button class="btn-sub" onclick="negSetBonus(1000)">+1000만</button>`}
-      </div>
+      </div></div>`}
       <div class="neg-label mt-8">연봉 (1년)</div>
       <div class="neg-amount">${negMoney(negCtx.offerWon)}</div>
       ${negManualInputHtml("SALARY", negCtx.offerWon, usd)}
@@ -9553,7 +9561,7 @@ function renderNegotiation() {
         <div class="sub-info mt-6">선수는 성적 옵션을 '금액 × 달성 예상 확률', 연장 옵션 연봉을 45% 가치로 계산합니다.</div>
       </details>
       ${negCtx.ctype === "AQ" ? `<div class="sub-info">AQ 연간 총액(계약금+연봉+옵션 최대) <b class="${aqYearTotalWon(negCtx) > FOREIGN_RULES.asiaMaxSalaryWon ? "res-loss" : "money-pos"}">${negMoney(aqYearTotalWon(negCtx))}</b> / 상한 ${negMoney(FOREIGN_RULES.asiaMaxSalaryWon)}</div>` : ""}
-      <div class="neg-total mt-8">${negCtx.ctype ? `<span class="fa-tag ${negCtx.ctype === "AQ" ? "is-asia" : ""}">${negCtx.ctype}</span> ` : ""}보장 총액 <b>${negMoney(total)}</b>${optMax ? ` · 옵션 포함 최대 <b>${negMoney(total + optMax)}</b>` : ""} <span class="sub-info">(${negCtx.years}${negCtx.optYears ? `+${negCtx.optYears}` : ""}년 · 계약금 ${negMoney(negCtx.bonusWon)} + 연봉 ${negMoney(negCtx.offerWon)} × ${negCtx.years})</span></div>
+      <div class="neg-total mt-8">${negCtx.ctype ? `<span class="fa-tag ${negCtx.ctype === "AQ" ? "is-asia" : ""}">${negCtx.ctype}</span> ` : ""}보장 총액 <b>${negMoney(total)}</b>${optMax ? ` · 옵션 포함 최대 <b>${negMoney(total + optMax)}</b>` : ""} <span class="sub-info">(${negCtx.years}${negCtx.optYears ? `+${negCtx.optYears}` : ""}년 · ${negNoBonus() ? "" : `계약금 ${negMoney(negCtx.bonusWon)} + `}연봉 ${negMoney(negCtx.offerWon)} × ${negCtx.years})</span></div>
       <div class="sub-info">올해 지출 ${negMoney(thisYear)}${thisYear > room ? ` <span class="res-loss">(올해 예산 여유 초과)</span>` : ""}</div>
     </div>
     ${negLogHtml(entry.negLog)}
@@ -9610,7 +9618,7 @@ function negSubmit() {
   entry.lastOptYears = negCtx.optYears || 0;
   entry.lastOptOut = negCtx.optOutAfter || 0;
   const optTxt = contractOptionText(negCtx);
-  entry.negLog.push({ who: "me", text: `제안: ${negCtx.ctype ? `[${negCtx.ctype}] ` : ""}${negCtx.years}${negCtx.optYears ? `+${negCtx.optYears}` : ""}년 · 계약금 ${negMoney(negCtx.bonusWon)} + 연봉 ${negMoney(negCtx.offerWon)} (보장 ${negMoney(negCtx.bonusWon + negCtx.offerWon * negCtx.years)})${optTxt ? ` · ${optTxt}` : ""}` });
+  entry.negLog.push({ who: "me", text: `제안: ${negCtx.ctype ? `[${negCtx.ctype}] ` : ""}${negCtx.years}${negCtx.optYears ? `+${negCtx.optYears}` : ""}년 · ${negNoBonus() ? "" : `계약금 ${negMoney(negCtx.bonusWon)} + `}연봉 ${negMoney(negCtx.offerWon)} (보장 ${negMoney(negCtx.bonusWon + negCtx.offerWon * negCtx.years)})${optTxt ? ` · ${optTxt}` : ""}` });
   if (offer >= req) { finishNegotiationSign(negCtx.offerWon, negCtx.years, negCtx.bonusWon); return; }
   const ratio = offer / req;
   entry.lastRatio = ratio;
@@ -9674,7 +9682,7 @@ function finishNegotiationSign(salaryWon, years, bonusWon = 0) {
     const i = state.extensionRequests.indexOf(entry);
     if (i >= 0) state.extensionRequests.splice(i, 1);
     pushLeagueNews("계약", { 팀: team.name, 선수: `${p.name}(${p.pos}) ${entry.foreign ? "외국인 " : ""}${years}${negCtx.optYears ? `+${negCtx.optYears}` : ""}년 재계약`, 금액: `총액 ${negMoney(bonusWon + salaryWon * years)}`, 출신지역: "", 출신고: "", 출신대: "" });
-    entry.negLog.push({ who: "them", text: `감사합니다! ${team.name}에서 계속 뛰겠습니다. (${entry.foreign ? `${contractTypeLabel(p.contract.ctype)} · ` : ""}${years}년 · 계약금 ${negMoney(bonusWon)} + 연봉 ${negMoney(salaryWon)}, ${entry.foreign ? `${state.seasonYear} 시즌부터` : "다음 시즌부터"})` });
+    entry.negLog.push({ who: "them", text: `감사합니다! ${team.name}에서 계속 뛰겠습니다. (${entry.foreign ? `${contractTypeLabel(p.contract.ctype)} · ` : ""}${years}년 · ${bonusWon ? `계약금 ${negMoney(bonusWon)} + ` : ""}연봉 ${negMoney(salaryWon)}, ${entry.foreign ? `${state.seasonYear} 시즌부터` : "다음 시즌부터"})` });
     setHtml("actionModalBody", negLogHtml(entry.negLog));
     negCtx = null;
     saveNow();
@@ -9695,7 +9703,7 @@ function finishNegotiationSign(salaryWon, years, bonusWon = 0) {
   ensurePlayerShape(entry.player, team.roster.length - 1, team);
   ensureTeamLineup(team);
   pushLeagueNews("영입", { 팀: team.name, 선수: `${entry.player.name}(${entry.player.pos}) ${source === "FA" ? `FA ${years}년` : "자유계약"}`, 금액: `총액 ${negMoney(bonusWon + salaryWon * years)}`, 출신지역: "", 출신고: "", 출신대: "" });
-  entry.negLog.push({ who: "them", text: `좋습니다! ${team.name}과(와) 계약하겠습니다. (${negCtx.ctype ? `${contractTypeLabel(negCtx.ctype)} · ` : ""}${years}${negCtx.optYears ? `+${negCtx.optYears}` : ""}년 · 계약금 ${negMoney(bonusWon)} + 연봉 ${negMoney(salaryWon)}${contractOptionText(negCtx) ? ` · ${contractOptionText(negCtx)}` : ""})` });
+  entry.negLog.push({ who: "them", text: `좋습니다! ${team.name}과(와) 계약하겠습니다. (${negCtx.ctype ? `${contractTypeLabel(negCtx.ctype)} · ` : ""}${years}${negCtx.optYears ? `+${negCtx.optYears}` : ""}년 · ${bonusWon ? `계약금 ${negMoney(bonusWon)} + ` : ""}연봉 ${negMoney(salaryWon)}${contractOptionText(negCtx) ? ` · ${contractOptionText(negCtx)}` : ""})` });
   setHtml("actionModalBody", negLogHtml(entry.negLog) + `<div class="sub-info mt-6">${source === "FA" ? "1군" : "2군"}에 등록했습니다.</div>`);
   negCtx = null;
   saveNow();
@@ -9886,8 +9894,9 @@ function extAskFor(p, team) {
   const base = Math.max(p.salaryWon || MIN_SALARY_WON, calcInitialSalaryWon(p, true));
   const askWon = Math.round(base * (m.current2080 >= 60 ? 1.15 : 1.05) / 1000000) * 1000000;
   const askYears = p.age <= 29 ? 4 : p.age <= 32 ? 3 : 2;
-  const askBonusWon = Math.round(askWon * askYears * (m.current2080 >= 55 ? 0.2 : 0.1) / 10000000) * 10000000;
-  return { askWon, askYears, askBonusWon };
+  // 비FA 다년계약은 계약금을 줄 수 없음 → 예전에 계약금으로 받던 몫을 연봉에 나눠 반영
+  const bonusShare = m.current2080 >= 55 ? 0.2 : 0.1;
+  return { askWon: Math.round(askWon * (1 + bonusShare) / 1000000) * 1000000, askYears, askBonusWon: 0 };
 }
 
 // 매주: 재계약 요청 생성 · 만료 처리 · AI 구단 재계약
