@@ -14884,6 +14884,7 @@ function buildPlayerFromRosterRow(row, team, idx, usedNames, seasonYear) {
   if (name) p.name = name;
   const num = numOrNull(row["등번호"]);
   if (num !== null && num >= 0 && num <= 200) p.number = Math.round(num);
+  else if (isHashJersey(row["등번호"])) p.number = JERSEY_HASH;
 
   const bd = /^(\d{4})[-./]?(\d{1,2})?[-./]?(\d{1,2})?/.exec(String(row["생년월일"] || "").trim());
   if (bd) {
@@ -15084,6 +15085,94 @@ function downloadRosterTemplate() {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
+/* ---------- 현재 게임 로스터 → 엑셀 내보내기 (다시 불러오기 가능) ---------- */
+const ROSTER_EXPORT_RATING_KEYS = ["potential", "durability", "contact", "gap", "power", "eye", "avoidK", "speed", "steal", "baserun", "range", "glove", "arm", "catcherAbility", "stuff", "movement", "control", "velocity", "stamina", "recovery", "hold", "gbfb"];
+function rosterExportStats(p) {
+  const cur = p.stats && (p.stats.g || p.stats.ab || p.stats.ipOuts) ? p.stats : null;
+  if (cur) return cur;
+  const log = (p.seasonLog || []).filter(e => e && e.league === "1군" && e.stats);
+  return log.length ? log[log.length - 1].stats : null;
+}
+function rosterExportHands(p) {
+  const t = p.throws === "L" ? "좌" : "우", u = p.armSlot === "UNDER" ? "언" : "투";
+  const b = p.bats === "S" ? "양" : p.bats === "L" ? "좌" : "우";
+  return `${t}${u}${b}타`;
+}
+function rosterExportPlayerRow(p, grade) {
+  const o = {
+    "구분": grade, "이름": p.name, "등번호": isHashJersey(p.number) ? JERSEY_HASH : (p.number ?? ""), "포지션": p.pos,
+    "생년월일": p.birthDate || "", "투타": rosterExportHands(p), "국적": p.nationality || "대한민국",
+    "출신지역": p.birthRegion || "", "출신고교": p.highSchool || "", "출신대학": p.college || "", "입단연도": p.startYear || "",
+    "연봉(만원·외국인 달러)": p.isForeign ? Math.round((p.salaryWon || 0) / USD_KRW) : Math.round((p.salaryWon || 0) / 10000),
+    "계약기간": p.contract && p.contract.years ? p.contract.years : 1
+  };
+  const st = rosterExportStats(p);
+  if (st) {
+    if (isPitcherPos(p.pos)) {
+      const outs = st.ipOuts || 0;
+      if (outs > 0) Object.assign(o, {
+        "등판": st.g || 0, "선발": st.gs || 0, "이닝": `${Math.floor(outs / 3)}.${outs % 3}`, "승": st.w || 0, "패": st.l || 0,
+        "세이브": st.sv || 0, "홀드": st.hld || 0, "피안타": st.ha || 0, "피홈런": st.hra || 0, "볼넷허용": st.bba || 0,
+        "탈삼진": st.k || 0, "자책점": st.er || 0
+      });
+    } else if (st.ab > 0) Object.assign(o, {
+      "경기": st.g || 0, "타석": (st.ab || 0) + (st.bb || 0), "타수": st.ab || 0, "안타": st.h || 0, "2루타": st.d2 || 0, "3루타": st.d3 || 0,
+      "홈런": st.hr || 0, "타점": st.rbi || 0, "득점": st.r || 0, "볼넷": st.bb || 0, "삼진": st.so || 0, "도루": st.sb || 0,
+      "도루실패": st.cs || 0, "실책": st.fe || 0
+    });
+  }
+  if (isPitcherPos(p.pos) && p.velocity) o["구속"] = Math.round(p.velocity);
+  ROSTER_EXPORT_RATING_KEYS.forEach(k => { if (typeof p[k] === "number") o[k] = Math.round(p[k]); });
+  return o;
+}
+function rosterExportCoachRow(s, grade) {
+  return {
+    "구분": grade, "이름": s.name, "등번호": isHashJersey(s.number) ? JERSEY_HASH : (s.number ?? ""), "보직(코치)": s.role,
+    "생년월일": s.birthDate || "", "국적": s.nationality || "대한민국", "출신지역": s.birthRegion || "", "출신고교": s.highSchool || "",
+    "출신대학": s.college || "", "입단연도": s.startYear || "", "연봉(만원·외국인 달러)": Math.round((s.salaryWon || 0) / 10000),
+    "계약기간": s.contractYears || 1, "코치역량(20~80)": clampInt(Math.round(20 + ((s.skill || 55) - 20) * 60 / 79), 20, 80, 50)
+  };
+}
+function rosterPlayerGrade(p) {
+  if (p.level === "군보류") return "군보류";
+  if (p.isDevelopmental) return "육성선수";
+  return p.level === "1군" ? "1군" : "2군";
+}
+function exportRosterXlsx() {
+  if (!state || !Array.isArray(state.teams) || !state.teams.length) { notify("내보낼 로스터가 없습니다."); return; }
+  const head = [...ROSTER_XLSX_COLS.map(c => c[0]), ...ROSTER_EXPORT_RATING_KEYS];
+  const widths = [...ROSTER_XLSX_COLS.map(c => c[1]), ...ROSTER_EXPORT_RATING_KEYS.map(() => 8)];
+  const ci = name => head.indexOf(name);
+  const textCols = ["생년월일", "이름", "출신고교", "출신대학"].map(ci);
+  const toRow = o => head.map(h => o[h] ?? "");
+  const lvOrder = { "1군": 0, "2군": 1, "육성선수": 2, "군보류": 3 };
+  const sheets = [];
+  state.teams.forEach((team, i) => {
+    const rows = [head];
+    (team.roster || []).map(p => ({ p, g: rosterPlayerGrade(p) }))
+      .sort((a, b) => (lvOrder[a.g] - lvOrder[b.g]) || (isPitcherPos(b.p.pos) - isPitcherPos(a.p.pos)) || ROSTER_POS_LIST.indexOf(a.p.pos) - ROSTER_POS_LIST.indexOf(b.p.pos))
+      .forEach(({ p, g }) => rows.push(toRow(rosterExportPlayerRow(p, g))));
+    (team.staffList || []).forEach(s => rows.push(toRow(rosterExportCoachRow(s, "1군 코치"))));
+    const st2 = typeof getSecondTeamForFirstTeam === "function" ? getSecondTeamForFirstTeam(team) : null;
+    ((st2 && st2.staffList) || []).forEach(s => rows.push(toRow(rosterExportCoachRow(s, "2군 코치"))));
+    const name = i < DEFAULT_TEAM_PRESETS.length ? rosterSheetName(i) : String(team.name).slice(0, 31);
+    sheets.push({ name, xml: xlsxSheetXml(rows, { header: true, widths, textCols }) });
+  });
+  const fa = [head];
+  (state.freeAgentPool || []).forEach(e => { if (e && e.player) fa.push(toRow(rosterExportPlayerRow(e.player, "자유계약 선수"))); });
+  (state.coachFA || []).forEach(e => { if (e && e.staff) fa.push(toRow(rosterExportCoachRow(e.staff, "자유계약 코치"))); });
+  sheets.push({ name: "자유계약선수", xml: xlsxSheetXml(fa, { header: true, widths, textCols }) });
+  const blob = buildXlsx(sheets);
+  const d = typeof getCurrentSeasonDate === "function" ? getCurrentSeasonDate() : null;
+  const tag = d ? formatYmd(d).replace(/-/g, "") : String(state.seasonYear || "");
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = `kbo-gm_roster_${tag}.xlsx`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  notify("현재 로스터를 엑셀 파일로 내보냈습니다.\n같은 파일을 [로스터 파일로 새 게임]으로 다시 불러올 수 있습니다.\n실제 선수 이름이 들어간 파일은 공개 저장소에 올리지 마세요.", "로스터 내보내기");
+}
+
 /* ---------- .xlsx 읽기 (브라우저 내장 압축 해제) ---------- */
 async function unzipEntries(buf) {
   const u8 = new Uint8Array(buf), dv = new DataView(buf);
@@ -15232,6 +15321,7 @@ function buildCoachFromRosterRow(row, team, idx, usedNames, seasonYear) {
   if (name) s.name = name;
   const num = numOrNull(row["등번호"]);
   if (num !== null && num >= 0 && num <= 200) s.number = Math.round(num);
+  else if (isHashJersey(row["등번호"])) s.number = JERSEY_HASH;
   const bd = /^(\d{4})[-./]?(\d{1,2})?[-./]?(\d{1,2})?/.exec(String(row["생년월일"] || "").trim());
   if (bd) s.birthDate = `${bd[1]}-${String(bd[2] || 1).padStart(2, "0")}-${String(bd[3] || 1).padStart(2, "0")}`;
   const nat = String(row["국적"] || "").trim();
