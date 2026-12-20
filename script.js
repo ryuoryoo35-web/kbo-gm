@@ -2213,13 +2213,19 @@ function isCapExemptPlayer(p) {
 // 프랜차이즈 선수 예외 (2027시즌~): 같은 구단 7시즌 이상 국내 선수 1명, 연봉 50%만 반영
 const FRANCHISE_RULE_YEAR = 2027;
 const FRANCHISE_MIN_SEASONS = 7;
+const FRANCHISE_MOVE_IN_RE = /FA 계약|트레이드|이적|자유계약|2차 드래프트|보상선수|영입|웨이버 클레임|클레임/;
+const FRANCHISE_STAY_RE = /잔류|재계약|비FA|정식 선수 전환|입대|전역|방출|공시/;
 function franchiseSeasons(p, team) {
   const name = careerTeamName(team);
   const log = ensureCareerLog(p, team);
   let k = -1;
   log.forEach((e, i) => { if (e.team && e.team !== name) k = i; });
   const join = log.slice(k + 1).find(e => e.team === name);
-  const since = k < 0 ? Math.min(p.startYear || state.seasonYear, join ? join.y : 9999) : (join ? join.y : state.seasonYear);
+  let since = k < 0 ? Math.min(p.startYear || state.seasonYear, join ? join.y : 9999) : (join ? join.y : state.seasonYear);
+  // 이 팀으로 '옮겨 온' 기록(FA 이적·트레이드·자유계약·2차 드래프트·보상선수 등)이 있으면 그해부터만 셈
+  // (예전 팀 이름이 비어 있는 기록이어도 FA 이적 선수가 프랜차이즈가 되지 않게)
+  const moveIn = log.filter(e => e.team === name && FRANCHISE_MOVE_IN_RE.test(e.text || "") && !FRANCHISE_STAY_RE.test(e.text || ""));
+  if (moveIn.length) since = Math.max(since, Math.max(...moveIn.map(e => e.y || 0)));
   return Math.max(0, state.seasonYear - since + 1);
 }
 function franchiseEligible(p, team) {
