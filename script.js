@@ -14910,10 +14910,14 @@ function buildPlayerFromRosterRow(row, team, idx, usedNames, seasonYear) {
   }
 
   const grade = String(row["구분"] || "").trim();
+  const status = String(row["신분"] || "").trim();
+  if (status) p.isDevelopmental = /육성/.test(status);
   if (grade) {
-    p.isDevelopmental = /육성/.test(grade);
+    if (!status || /육성/.test(grade)) p.isDevelopmental = /육성/.test(grade) || /육성/.test(status);
     p.level = /군보류|군입대|상무/.test(grade) ? "군보류" : /1군/.test(grade) && !p.isDevelopmental ? "1군" : "2군";
     p.squad = p.level === "1군" ? "FIRST" : "SECOND";
+  } else if (p.isDevelopmental) {
+    p.level = "2군"; p.squad = "SECOND";
   } else {
     p._autoLevel = true;
   }
@@ -14973,13 +14977,14 @@ function buildPlayerFromRosterRow(row, team, idx, usedNames, seasonYear) {
 
 
 /* ==================== 로스터 엑셀(.xlsx) 양식: 팀별 탭 + 자유계약 탭, 선수·코치 함께 ==================== */
-const ROSTER_GRADE_TEAM = ["1군", "2군", "육성선수", "군보류", "1군 코치", "2군 코치"];
+const ROSTER_GRADE_TEAM = ["1군", "2군", "군보류", "1군 코치", "2군 코치"];
+const ROSTER_STATUS_LIST = ["정식선수", "육성선수"];
 const ROSTER_GRADE_FA = ["자유계약 선수", "자유계약 코치"];
 const ROSTER_POS_LIST = ["SP", "RP", "CP", "C", "1B", "2B", "3B", "SS", "LF", "CF", "RF", "DH"];
 const ROSTER_HAND_LIST = ["우투우타", "우투좌타", "우투양타", "좌투좌타", "좌투우타", "좌투양타", "우언우타", "우언좌타", "좌언좌타", "좌언우타"];
 // [제목, 너비, 메모]
 const ROSTER_XLSX_COLS = [
-  ["구분", 11], ["이름", 10], ["등번호", 7], ["포지션", 8], ["보직(코치)", 12], ["생년월일", 12], ["투타", 10], ["국적", 12],
+  ["구분", 11], ["이름", 10], ["신분", 9], ["등번호", 7], ["포지션", 8], ["보직(코치)", 12], ["생년월일", 12], ["투타", 10], ["국적", 12],
   ["출신지역", 9], ["출신고교", 12], ["출신대학", 12], ["입단연도", 9], ["연봉(만원·외국인 달러)", 14], ["계약기간", 8], ["코치역량(20~80)", 10],
   // 타격 (지난 시즌 1군)
   ["경기", 6], ["타석", 6], ["타수", 6], ["안타", 6], ["2루타", 6], ["3루타", 6], ["홈런", 6], ["타점", 6], ["득점", 6],
@@ -15049,12 +15054,13 @@ function downloadRosterTemplate() {
   const ci = name => head.indexOf(name);
   const textCols = ["생년월일", "이름", "출신고교", "출신대학"].map(ci);
   const regionList = ["-", ...REGIONS];
-  const listsFor = grades => [[ci("구분"), grades], [ci("포지션"), ROSTER_POS_LIST], [ci("보직(코치)"), [...ALL_STAFF_ROLES]], [ci("투타"), ROSTER_HAND_LIST], [ci("국적"), NATIONALITIES], [ci("출신지역"), regionList]];
+  const listsFor = grades => [[ci("구분"), grades], [ci("신분"), ROSTER_STATUS_LIST], [ci("포지션"), ROSTER_POS_LIST], [ci("보직(코치)"), [...ALL_STAFF_ROLES]], [ci("투타"), ROSTER_HAND_LIST], [ci("국적"), NATIONALITIES], [ci("출신지역"), regionList]];
   const guide = [
     ["KBO GM 로스터 양식 안내"],
     [""],
     ["1. 팀마다 탭이 하나씩 있습니다. 선수와 코치를 같은 탭에 적고, 맨 앞 '구분' 칸의 드롭다운에서 소속을 고릅니다."],
-    ["   선수: 1군 / 2군 / 육성선수 / 군보류   ·   코치: 1군 코치 / 2군 코치"],
+    ["   선수: 1군 / 2군 / 군보류   ·   코치: 1군 코치 / 2군 코치"],
+    ["   선수 신분은 '신분' 칸에서 고릅니다: 정식선수 / 육성선수 (비우면 정식선수, 육성선수는 1군에 둘 수 없어 2군으로 들어갑니다)"],
     ["2. '자유계약선수' 탭에는 소속 없는 선수·코치를 적습니다. 구분: 자유계약 선수 / 자유계약 코치"],
     ["3. 선수는 '포지션'(SP 선발 · RP 불펜 · CP 마무리 · C · 1B · 2B · 3B · SS · LF · CF · RF · DH), 코치는 '보직(코치)'을 고릅니다."],
     ["4. 생년월일은 2000-05-12 처럼 적습니다. 연봉은 국내 선수·코치는 만원(예: 15000 = 1.5억), 외국인 선수는 달러(예: 1000000)."],
@@ -15071,11 +15077,11 @@ function downloadRosterTemplate() {
   // 예시 줄은 열 위치를 맞춰 다시 구성
   const ex = (obj) => head.map(h => obj[h] ?? "");
   guide.push(
-    ex({ "구분": "1군", "이름": "홍길동", "등번호": 15, "포지션": "SS", "생년월일": "2000-05-12", "투타": "우투좌타", "국적": "대한민국", "출신지역": "서울", "출신고교": "서울고", "입단연도": 2019, "연봉(만원·외국인 달러)": 15000, "계약기간": 1, "경기": 130, "타석": 520, "타수": 455, "안타": 132, "2루타": 24, "3루타": 3, "홈런": 8, "타점": 55, "득점": 70, "볼넷": 50, "몸에맞는공": 5, "삼진": 80, "도루": 15, "도루실패": 5, "병살타": 9, "희생플라이": 4, "실책": 12 }),
-    ex({ "구분": "1군", "이름": "김투수", "등번호": 11, "포지션": "SP", "생년월일": "1996-03-02", "투타": "우투우타", "국적": "대한민국", "출신지역": "부산", "출신고교": "부산고", "입단연도": 2015, "연봉(만원·외국인 달러)": 30000, "계약기간": 1, "등판": 28, "선발": 28, "이닝": "160.1", "승": 11, "패": 8, "상대타자": 680, "피안타": 150, "피홈런": 12, "볼넷허용": 45, "사구허용": 6, "탈삼진": 150, "실점": 70, "자책점": 62, "땅볼": 210, "뜬공": 160, "구속": 148 }),
+    ex({ "구분": "1군", "이름": "홍길동", "신분": "정식선수", "등번호": 15, "포지션": "SS", "생년월일": "2000-05-12", "투타": "우투좌타", "국적": "대한민국", "출신지역": "서울", "출신고교": "서울고", "입단연도": 2019, "연봉(만원·외국인 달러)": 15000, "계약기간": 1, "경기": 130, "타석": 520, "타수": 455, "안타": 132, "2루타": 24, "3루타": 3, "홈런": 8, "타점": 55, "득점": 70, "볼넷": 50, "몸에맞는공": 5, "삼진": 80, "도루": 15, "도루실패": 5, "병살타": 9, "희생플라이": 4, "실책": 12 }),
+    ex({ "구분": "1군", "이름": "김투수", "신분": "정식선수", "등번호": 11, "포지션": "SP", "생년월일": "1996-03-02", "투타": "우투우타", "국적": "대한민국", "출신지역": "부산", "출신고교": "부산고", "입단연도": 2015, "연봉(만원·외국인 달러)": 30000, "계약기간": 1, "등판": 28, "선발": 28, "이닝": "160.1", "승": 11, "패": 8, "상대타자": 680, "피안타": 150, "피홈런": 12, "볼넷허용": 45, "사구허용": 6, "탈삼진": 150, "실점": 70, "자책점": 62, "땅볼": 210, "뜬공": 160, "구속": 148 }),
     ex({ "구분": "1군 코치", "이름": "이코치", "등번호": 77, "보직(코치)": "타격코치", "생년월일": "1975-07-01", "국적": "대한민국", "출신지역": "대구", "출신고교": "대구고", "입단연도": 1998, "연봉(만원·외국인 달러)": 12000, "계약기간": 2, "코치역량(20~80)": 60 })
   );
-  const sheets = [{ name: "안내", xml: xlsxSheetXml(guide, { widths: [14, 10, 7, 8, 12, 12, 10, 12, 9, 12, 12, 9, 14] }) }];
+  const sheets = [{ name: "안내", xml: xlsxSheetXml(guide, { widths: [14, 10, 9, 7, 8, 12, 12, 10, 12, 9, 12, 12, 9, 14] }) }];
   DEFAULT_TEAM_PRESETS.forEach((_, i) => sheets.push({ name: rosterSheetName(i), xml: xlsxSheetXml([head], { header: true, widths, textCols, lists: listsFor(ROSTER_GRADE_TEAM) }) }));
   sheets.push({ name: "자유계약선수", xml: xlsxSheetXml([head], { header: true, widths, textCols, lists: listsFor(ROSTER_GRADE_FA) }) });
   const blob = buildXlsx(sheets);
@@ -15101,7 +15107,7 @@ function rosterExportHands(p) {
 }
 function rosterExportPlayerRow(p, grade) {
   const o = {
-    "구분": grade, "이름": p.name, "등번호": isHashJersey(p.number) ? JERSEY_HASH : (p.number ?? ""), "포지션": p.pos,
+    "구분": grade, "이름": p.name, "신분": p.isDevelopmental ? "육성선수" : "정식선수", "등번호": isHashJersey(p.number) ? JERSEY_HASH : (p.number ?? ""), "포지션": p.pos,
     "생년월일": p.birthDate || "", "투타": rosterExportHands(p), "국적": p.nationality || "대한민국",
     "출신지역": p.birthRegion || "", "출신고교": p.highSchool || "", "출신대학": p.college || "", "입단연도": p.startYear || "",
     "연봉(만원·외국인 달러)": p.isForeign ? Math.round((p.salaryWon || 0) / USD_KRW) : Math.round((p.salaryWon || 0) / 10000),
@@ -15136,8 +15142,7 @@ function rosterExportCoachRow(s, grade) {
 }
 function rosterPlayerGrade(p) {
   if (p.level === "군보류") return "군보류";
-  if (p.isDevelopmental) return "육성선수";
-  return p.level === "1군" ? "1군" : "2군";
+  return p.level === "1군" && !p.isDevelopmental ? "1군" : "2군";
 }
 function exportRosterXlsx() {
   if (!state || !Array.isArray(state.teams) || !state.teams.length) { notify("내보낼 로스터가 없습니다."); return; }
@@ -15146,12 +15151,12 @@ function exportRosterXlsx() {
   const ci = name => head.indexOf(name);
   const textCols = ["생년월일", "이름", "출신고교", "출신대학"].map(ci);
   const toRow = o => head.map(h => o[h] ?? "");
-  const lvOrder = { "1군": 0, "2군": 1, "육성선수": 2, "군보류": 3 };
+  const lvOrder = { "1군": 0, "2군": 1, "군보류": 3 };
   const sheets = [];
   state.teams.forEach((team, i) => {
     const rows = [head];
     (team.roster || []).map(p => ({ p, g: rosterPlayerGrade(p) }))
-      .sort((a, b) => (lvOrder[a.g] - lvOrder[b.g]) || (isPitcherPos(b.p.pos) - isPitcherPos(a.p.pos)) || ROSTER_POS_LIST.indexOf(a.p.pos) - ROSTER_POS_LIST.indexOf(b.p.pos))
+      .sort((a, b) => (lvOrder[a.g] - lvOrder[b.g]) || (!!a.p.isDevelopmental - !!b.p.isDevelopmental) || (isPitcherPos(b.p.pos) - isPitcherPos(a.p.pos)) || ROSTER_POS_LIST.indexOf(a.p.pos) - ROSTER_POS_LIST.indexOf(b.p.pos))
       .forEach(({ p, g }) => rows.push(toRow(rosterExportPlayerRow(p, g))));
     (team.staffList || []).forEach(s => rows.push(toRow(rosterExportCoachRow(s, "1군 코치"))));
     const st2 = typeof getSecondTeamForFirstTeam === "function" ? getSecondTeamForFirstTeam(team) : null;
@@ -15547,7 +15552,9 @@ function overwritePlayerFromRow(p, row, team) {
   if (has("출신고교")) p.highSchool = q.highSchool;
   if (row["출신대학"] !== undefined) p.college = q.college || null;
   if (has("입단연도")) p.startYear = q.startYear;
-  if (has("구분")) { p.level = q.level; p.squad = q.squad; p.isDevelopmental = q.isDevelopmental; }
+  if (has("구분")) { p.level = q.level; p.squad = q.squad; }
+  if (has("구분") || has("신분")) p.isDevelopmental = q.isDevelopmental;
+  if (p.isDevelopmental && p.level === "1군") { p.level = "2군"; p.squad = "SECOND"; }
   if (has("연봉")) { p.salaryWon = q.salaryWon; p.contract = { ...(p.contract || {}), salary: q.salaryWon }; }
   if (has("계약기간")) p.contract = { ...(p.contract || { salary: p.salaryWon, option: null }), years: q.contract.years };
   // 능력치: 영문 능력치 칸 → 그 값, 없으면 성적 칸이 있을 때만 성적으로 다시 계산
