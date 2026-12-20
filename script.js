@@ -44,7 +44,7 @@ const SECOND_REQUIRED_COACH_ROLES = ["감독", "투수코치", "타격코치"];
 // 병역 상태 (면제는 사유별로 나눔)
 const MILITARY_VALUES = ["미필", "복무중", "군필", "면제(질병)", "면제(국제대회)", "해당 없음"];
 const ALL_STAFF_ROLES = [
-  "감독", "수석코치", "전력분석코치", "QC코치", "투수코치", "투수 보조 코치", "불펜코치",
+  "감독", "수석코치", "전력분석코치", "QC코치", "투수 총괄 코치", "투수코치", "투수 보조 코치", "불펜코치",
   "야수 총괄 코치", "타격코치", "타격 보조 코치", "작전코치", "수비코치", "외야 수비코치",
   "1루 주루코치", "3루 주루코치", "배터리코치", "멘탈코치", "재활코치", "트레이너"
 ];
@@ -65,9 +65,9 @@ function migrateStaffRoleNames(st) {
   const fix = s => {
     if (!s) return;
     if (STAFF_ROLE_RENAMES[s.role]) s.role = STAFF_ROLE_RENAMES[s.role];
-    if (STAFF_ROLE_RENAMES[s.subRole]) s.subRole = STAFF_ROLE_RENAMES[s.subRole];
+    setSubs(s, subsOf(s).map(r => STAFF_ROLE_RENAMES[r] || r));
     if (STAFF_ROLE_RENAMES[s.specialtyRole]) s.specialtyRole = STAFF_ROLE_RENAMES[s.specialtyRole];
-    if (s.role === "감독" || s.role === "단장" || s.subRole === "감독" || s.subRole === "단장") s.subRole = ""; // 감독·단장은 겸임 불가 (겸임으로 맡을 수도 없음)
+    if (s.role === "감독" || s.role === "단장") setSubs(s, []); // 감독·단장은 겸임 불가 (겸임으로 맡을 수도 없음)
   };
   const fixVac = o => { if (o && Array.isArray(o.vacantRoles)) o.vacantRoles = o.vacantRoles.map(r => STAFF_ROLE_RENAMES[r] || r); };
   (st.teams || []).forEach(t => { (t.staffList || []).forEach(fix); fixVac(t); });
@@ -76,6 +76,19 @@ function migrateStaffRoleNames(st) {
 }
 // 겸임(겸업): 코치 한 명이 부보직을 하나 더 맡음. 부보직 효과는 60% (감독·단장은 부보직 불가)
 const SUB_ROLE_EFF = 0.6;
+const SUB_ROLE_MAX = 3; // 겸임은 최대 3개
+function subsOf(s) {
+  if (!s) return [];
+  if (Array.isArray(s.subRoles)) return s.subRoles.filter(Boolean);
+  return s.subRole ? [s.subRole] : [];
+}
+function setSubs(s, arr) {
+  if (!s) return;
+  const list = [...new Set((arr || []).filter(r => r && r !== s.role && r !== "감독" && r !== "단장"))].slice(0, SUB_ROLE_MAX);
+  s.subRoles = list;
+  s.subRole = list[0] || "";
+}
+const hasRoleOrSub = (s, role) => !!s && (s.role === role || subsOf(s).includes(role));
 const SUB_ROLE_OPTIONS = ALL_STAFF_ROLES.filter(r => r !== "감독" && r !== "단장");
 // 해당 보직을 맡은 사람과 효과 비율 (본보직 1.0 → 없으면 겸임자 중 가장 나은 사람 0.6)
 const PREF_ROLE_BONUS = 1.2;
@@ -83,20 +96,21 @@ function staffForRole(team, roles, key) {
   const list = (team && team.staffList) || [];
   const rs = Array.isArray(roles) ? roles : [roles];
   const main = list.filter(x => rs.includes(x.role));
-  const sub = list.filter(x => !rs.includes(x.role) && x.subRole && rs.includes(x.subRole));
+  const subHit = x => subsOf(x).find(r => rs.includes(r));
+  const sub = list.filter(x => !rs.includes(x.role) && subHit(x));
   const val = x => (key ? ensureCoachRatings(x)[key] : 50);
   // 선호 보직에서 일하면 효과 +20%
   const prefB = (x, r) => (x.prefTask && x.prefTask === r ? PREF_ROLE_BONUS : 1);
-  const cand = [...main.map(x => ({ s: x, eff: prefB(x, x.role) })), ...sub.map(x => ({ s: x, eff: SUB_ROLE_EFF * prefB(x, x.subRole) }))];
+  const cand = [...main.map(x => ({ s: x, eff: prefB(x, x.role) })), ...sub.map(x => ({ s: x, eff: SUB_ROLE_EFF * prefB(x, subHit(x)) }))];
   if (!cand.length) return null;
   // 실효 능력: 50 + (능력-50) × 효과
   return cand.sort((a, b) => (50 + (val(b.s) - 50) * b.eff) - (50 + (val(a.s) - 50) * a.eff))[0];
 }
 // 표에서 긴 보직 이름은 두 줄로
-const ROLE_CELL_BREAK = { "야수 총괄 코치": "야수<br>총괄 코치", "외야 수비코치": "외야<br>수비코치", "투수 보조 코치": "투수<br>보조코치", "타격 보조 코치": "타격<br>보조코치" };
+const ROLE_CELL_BREAK = { "야수 총괄 코치": "야수<br>총괄 코치", "투수 총괄 코치": "투수<br>총괄 코치", "외야 수비코치": "외야<br>수비코치", "투수 보조 코치": "투수<br>보조코치", "타격 보조 코치": "타격<br>보조코치" };
 function roleCellText(role) { return ROLE_CELL_BREAK[role] || esc(role); }
-function roleCellHtml(s) { return `${roleCellText(s.role)}${s.interim ? " 대행" : ""}${s.subRole ? `<br><span class="role-sub">겸 ${esc(s.subRole)}</span>` : ""}`; }
-function roleLabel(s) { return `${s.role}${s.interim ? " 대행" : ""}${s.subRole ? ` · 겸 ${s.subRole}` : ""}`; }
+function roleCellHtml(s) { return `${roleCellText(s.role)}${s.interim ? " 대행" : ""}${subsOf(s).length ? `<br><span class="role-sub">겸 ${esc(subsOf(s).join("·"))}</span>` : ""}`; }
+function roleLabel(s) { return `${s.role}${s.interim ? " 대행" : ""}${subsOf(s).length ? ` · 겸 ${subsOf(s).join("·")}` : ""}`; }
 // 단장은 AI 구단에만 (유저 구단의 단장은 유저 본인)
 const GM_ROLE = "단장";
 // 직종: 단장 / 감독 / 코치 / 스카우터 / 트레이너
@@ -1559,6 +1573,10 @@ function getPlayerGrowthMultiplier(player, team = null, out = null) {
     }
   }
 
+  // 1군 선수는 1군 코치, 그 밖(2군·육성·IL)은 2군 코치가 지도 (2군 코치가 없으면 1군 코치)
+  const firstTeamForCoach = team;
+  const st2c = team && player.level !== "1군" && typeof getSecondTeamForFirstTeam === "function" ? getSecondTeamForFirstTeam(team) : null;
+  if (st2c && Array.isArray(st2c.staffList) && st2c.staffList.length) team = st2c;
   if (team && Array.isArray(team.staffList)) {
     const sameSchoolCoach = team.staffList.some(s =>
       (player.highSchool && s.highSchool && player.highSchool === s.highSchool) ||
@@ -1579,6 +1597,11 @@ function getPlayerGrowthMultiplier(player, team = null, out = null) {
       const fc = staffForRole(team, "야수 총괄 코치", "hit");
       if (fc) { const rr = ensureCoachRatings(fc.s); add(`${fc.s.role} ${fc.s.name}`, ((rr.hit + rr.field) / 2 - 50) * 0.004 * 0.35 * fc.eff); }
     }
+    // 투수 총괄 코치: 투수 전체 (투수 지도, 35%)
+    if (isPitcherPos(player.pos)) {
+      const pc = staffForRole(team, "투수 총괄 코치", "pitch");
+      if (pc) add(`${pc.s.role} ${pc.s.name}`, (ensureCoachRatings(pc.s).pitch - 50) * 0.004 * 0.35 * pc.eff);
+    }
     // 수비코치(야수 수비 35%) · 배터리코치(포수·투수 25%)
     if (!isPitcherPos(player.pos)) {
       const dc = staffForRole(team, ["수비코치", "외야 수비코치"], "field");
@@ -1596,11 +1619,11 @@ function getPlayerGrowthMultiplier(player, team = null, out = null) {
       if (pen) add(`${pen.s.role} ${pen.s.name}`, (ensureCoachRatings(pen.s).pitch - 50) * 0.004 * 0.35 * pen.eff);
     }
     // 2군 인스트럭터: 25세 이하 2군 선수
-    const st2 = typeof getSecondTeamForFirstTeam === "function" ? getSecondTeamForFirstTeam(team) : null;
+    const st2 = typeof getSecondTeamForFirstTeam === "function" ? getSecondTeamForFirstTeam(firstTeamForCoach) : null;
     const ins = st2 && (st2.staffList || []).find(x => x.role === INSTRUCTOR_ROLE);
     if (ins && age <= 25 && player.level !== "1군") add(`2군 ${ins.role} ${ins.name}`, (Math.max(ensureCoachRatings(ins).rookies, ins.ratings[ck]) - 50) * 0.003);
     const mgr = team.staffList.find(s => s.role === "감독");
-    if (mgr && age <= 24) add(`감독 ${mgr.name} (신인 관리)`, (ensureCoachRatings(mgr).rookies - 50) * 0.002);
+    if (mgr && age <= 24) add(`${team === firstTeamForCoach ? "" : "2군 "}감독 ${mgr.name} (신인 관리)`, (ensureCoachRatings(mgr).rookies - 50) * 0.002);
   }
 
   return Math.round(mult * 100) / 100;
@@ -1935,7 +1958,7 @@ function refreshScoutRating(team) {
   return team.scoutRating;
 }
 function setupScouter(team, s) {
-  s.role = "스카우터"; s.subRole = ""; s.interim = false; s.number = null;
+  s.role = "스카우터"; setSubs(s, []); s.interim = false; s.number = null;
   ensureCoachRatings(s); ensureScoutStyle(s);
   if (!s.contractYears) s.contractYears = rand(1, 3);
   team.scouter = s;
@@ -1951,7 +1974,7 @@ function ensureTeamScouter(team) {
     if (!o || !Array.isArray(o.staffList)) return;
     o.staffList.filter(x => x.role === "스카우터").forEach(x => found.push(x));
     o.staffList = o.staffList.filter(x => x.role !== "스카우터");
-    o.staffList.forEach(x => { if (x.subRole === "스카우터") x.subRole = ""; });
+    o.staffList.forEach(x => { if (subsOf(x).includes("스카우터")) setSubs(x, subsOf(x).filter(r => r !== "스카우터")); });
     if (Array.isArray(o.vacantRoles)) o.vacantRoles = o.vacantRoles.filter(r => r !== "스카우터");
   });
   if (!team.scouter && found.length) setupScouter(team, found.slice().sort((a, b) => scoutAvg(b) - scoutAvg(a))[0]);
@@ -2075,7 +2098,7 @@ function ensureTeamStaff(team, usedNames = new Set()) {
   const vacant = new Set(team.vacantRoles || []);
   FIRST_CORE_ROLES.forEach((role, idx) => {
     if (vacant.has(role)) return; // 유저 구단 공석은 직접 영입할 때까지 비워 둠
-    if (!team.staffList.some(s => s.role === role || s.subRole === role)) {
+    if (!team.staffList.some(s => hasRoleOrSub(s, role))) {
       team.staffList.push(createCoachRecord(role, usedNames, team, idx));
     }
   });
@@ -2113,7 +2136,7 @@ function ensureSecondTeamStaff(secondTeam, parentTeam, usedNames = new Set()) {
   roles2.forEach((reqRole, idx) => {
     if (vacant2.has(reqRole)) return;
     if (secondTeam.staffList.length >= SECOND_SLOT_MAX) return;
-    const exists = secondTeam.staffList.some(s => s.role === reqRole || s.subRole === reqRole);
+    const exists = secondTeam.staffList.some(s => hasRoleOrSub(s, reqRole));
     if (!exists) {
       const dummyTeam = parentTeam || { id: 0, roster: [], staffList: secondTeam.staffList, retiredNumbers: [] };
       const rec = createCoachRecord(reqRole, usedNames, dummyTeam, 100 + idx);
@@ -4638,7 +4661,8 @@ function runSingleDayStep(options = {}) {
       t.roster.forEach(p => {
         p.recent1stGames7d = 0;
         if (p.injury && typeof p.injury.daysLeft === "number") {
-          const tr = staffForRole(t, ["트레이너", "재활코치"], "heal");
+          const st2t = p.level !== "1군" ? getSecondTeamForFirstTeam(t) : null;
+          const tr = (st2t && staffForRole(st2t, ["트레이너", "재활코치"], "heal")) || staffForRole(t, ["트레이너", "재활코치"], "heal");
           const trainer = tr ? 50 + (ensureCoachRatings(tr.s).heal - 50) * tr.eff : 50;
           p.injury.daysLeft = Math.max(0, p.injury.daysLeft - 7 - Math.round((trainer - 50) / 10)); // 트레이너 부상 회복 능력 ±3일
           injuryIl(p.injury, p);
@@ -6185,8 +6209,8 @@ function openCoachFaInfo(i) {
 function renderCoachMarket(team) {
   ensureCoachMarket();
   const st = getSecondTeamForFirstTeam(team);
-  const vac1 = FIRST_CORE_ROLES.filter(r => !(team.staffList || []).some(s => s.role === r || s.subRole === r));
-  const vac2 = st ? SECOND_REQUIRED_COACH_ROLES.filter(r => !(st.staffList || []).some(s => s.role === r)) : [];
+  const vac1 = FIRST_CORE_ROLES.filter(r => !(team.staffList || []).some(s => hasRoleOrSub(s, r)));
+  const vac2 = st ? SECOND_REQUIRED_COACH_ROLES.filter(r => !(st.staffList || []).some(s => hasRoleOrSub(s, r))) : [];
   const staffAll = [...(team.staffList || []), ...((st && st.staffList) || [])];
   const room = getBudgetRoomWon(team);
   const status = `<div class="fa-status">
@@ -7847,7 +7871,7 @@ function renderStaffDetailPage() {
     <div class="pd-hero">
       <div class="pd-hero-name">${isScouter ? "" : `<span class="pd-num">${numText(staff)}</span> `}${esc(staff.name)}${staff.nickname ? ` <span class="pd-nick">"${esc(staff.nickname)}"</span>` : ""}</div>
       ${parentTeam.isUser ? `<button class="btn-danger hero-fire" onclick="releaseUserCoach()">${isScouter ? "해임" : "해고"}</button>` : ""}
-      <div class="pd-hero-sub">${occ === staff.role ? esc(occ) : `${esc(occ)} · ${esc(staff.role)}`}${staff.interim ? " 대행" : ""}${staff.subRole ? ` · 겸 ${esc(staff.subRole)}` : ""} | ${esc(teamLabel)} | ${age}세 | 지도자 ${staff.coachYears || 0}년차 | 연봉 ${formatWon(staff.salaryWon)}</div>
+      <div class="pd-hero-sub">${occ === staff.role ? esc(occ) : `${esc(occ)} · ${esc(staff.role)}`}${staff.interim ? " 대행" : ""}${subsOf(staff).length ? ` · 겸 ${esc(subsOf(staff).join("·"))}` : ""} | ${esc(teamLabel)} | ${age}세 | 지도자 ${staff.coachYears || 0}년차 | 연봉 ${formatWon(staff.salaryWon)}</div>
     </div>
     <div class="pd-tabs">${(isScouter ? [["PROFILE", "프로필"], ["SCOUT", "스카우팅"], ["HISTORY", "경력"], ["CONTRACT", "계약"], ["EDITOR", "에디터"]] : [["PROFILE", "프로필"], ["STRATEGY", "전략 성향"], ["HISTORY", "경력"], ["CONTRACT", "계약"], ["EDITOR", "에디터"]]).map(([k, l]) => `<button class="${staffTab === k ? "is-on" : ""}" onclick="setStaffTab('${k}')">${l}</button>`).join("")}</div>`);
   const wrap = byId("staffEditorWrap");
@@ -7876,7 +7900,7 @@ function renderStaffDetailPage() {
     const personal = pdKv([
       ["직종", `${esc(occ)} <span class="sub-info">(적성: ${esc(bestOcc)})</span>`],
       ["보직", esc(staff.role)],
-      ...(staff.subRole ? [["겸임", `${esc(staff.subRole)} (효과 ${Math.round(SUB_ROLE_EFF * 100)}%)`]] : []),
+      ...(subsOf(staff).length ? [["겸임", `${esc(subsOf(staff).join(", "))} (효과 ${Math.round(SUB_ROLE_EFF * 100)}%)`]] : []),
       ["소속", esc(teamLabel)],
       ["나이", `${age}세${staff.birthDate ? ` (${esc(staff.birthDate)})` : ""}`],
       ["출신", `${esc(staff.birthRegion || "-")} · ${esc(staff.highSchool || "-")}${staff.college ? ` · ${esc(staff.college)}` : ""}`],
@@ -7937,7 +7961,8 @@ function renderStaffDetailPage() {
   if (advBox) advBox.style.display = state.advancedEditorEnabled ? "block" : "none";
   if (state.advancedEditorEnabled) {
     setVal("sAdvRole", staff.role);
-    setVal("sAdvSubRole", staff.subRole || "");
+    const subsNow = subsOf(staff);
+    ["sAdvSubRole", "sAdvSubRole2", "sAdvSubRole3"].forEach((id, k) => setVal(id, subsNow[k] || ""));
     syncAdvSubRoleLock();
     advSalarySet("s", staff.salaryWon, !!(staff.nationality && staff.nationality !== "대한민국"));
     setVal("sAdvYears", String(staff.contractYears || 1));
@@ -8014,12 +8039,12 @@ function saveStaffAdvancedEditor() {
     ownerObj.staffList.forEach(s => { if (s !== staff && s.role === "감독") s.role = "수석코치"; });
   }
   staff.role = nextRole;
-  const sub = getVal("sAdvSubRole", staff.subRole || "");
-  const prevSub = staff.subRole || "";
-  staff.subRole = nextRole === "감독" || nextRole === GM_ROLE || sub === nextRole || !SUB_ROLE_OPTIONS.includes(sub) ? "" : sub;
+  const prevSubs = subsOf(staff);
+  const pickedSubs = ["sAdvSubRole", "sAdvSubRole2", "sAdvSubRole3"].map(id => getVal(id, "")).filter(r => SUB_ROLE_OPTIONS.includes(r));
+  setSubs(staff, nextRole === "감독" || nextRole === GM_ROLE ? [] : pickedSubs);
   if (ownerObj) {
     dismissCoachesCoveredBySub(ownerObj, parentTeam, staff, ownerObj !== parentTeam);
-    if (prevSub && prevSub !== staff.subRole) markRoleVacantIfUncovered(ownerObj, parentTeam, prevSub);
+    prevSubs.filter(r => !subsOf(staff).includes(r)).forEach(r => markRoleVacantIfUncovered(ownerObj, parentTeam, r));
   }
   staff.salaryWon = Math.round(advSalaryWon("s") / 1000000) * 1000000;
   staff.contractYears = clampInt(getVal("sAdvYears"), 1, 5, 1);
@@ -8046,8 +8071,9 @@ const COACH_HISTORY_MAX = 30;
 function coachAskWon(s) { if (isSalaryRuleStaff(s)) return coachSalaryWon(s); return Math.max(40000000, Math.round(s.salaryWon * (1 + ((s.skill || 55) - 55) * 0.006) * (0.95 + Math.random() * 0.15) / 1000000) * 1000000); }
 // 겸임 보직과 같은 보직의 전담 코치가 남아 있으면 해고 (남은 계약 연봉 지급)
 function subRoleConflicts(ownerObj, staff) {
-  if (!staff || !staff.subRole) return [];
-  return (ownerObj.staffList || []).filter(x => x !== staff && x.role === staff.subRole && x.role !== "감독" && x.role !== GM_ROLE);
+  const subs = subsOf(staff);
+  if (!subs.length) return [];
+  return (ownerObj.staffList || []).filter(x => x !== staff && subs.includes(x.role) && x.role !== "감독" && x.role !== GM_ROLE);
 }
 function dismissCoachesCoveredBySub(ownerObj, parentTeam, staff, is2nd) {
   const victims = subRoleConflicts(ownerObj, staff);
@@ -8060,17 +8086,17 @@ function dismissCoachesCoveredBySub(ownerObj, parentTeam, staff, is2nd) {
     releaseCoachToMarket(ownerObj, v, label, "해고");
     if (parentTeam) pushLeagueNews("코치", { 팀: label, 선수: `${role} ${v.name} 해고 (${staff.role} ${staff.name} 겸임)`, 금액: formatWon(pay) });
   });
-  ownerObj.vacantRoles = (ownerObj.vacantRoles || []).filter(r => r !== staff.subRole);
+  ownerObj.vacantRoles = (ownerObj.vacantRoles || []).filter(r => !subsOf(staff).includes(r));
   if (parentTeam && typeof ensureTeamBoardAndBudget === "function") ensureTeamBoardAndBudget(parentTeam);
   return victims;
 }
 function resolveSubRoleConflicts(ownerObj, parentTeam, is2nd) {
-  [...(ownerObj.staffList || [])].forEach(s => { if (s.subRole && ownerObj.staffList.includes(s)) dismissCoachesCoveredBySub(ownerObj, parentTeam, s, is2nd); });
+  [...(ownerObj.staffList || [])].forEach(s => { if (subsOf(s).length && ownerObj.staffList.includes(s)) dismissCoachesCoveredBySub(ownerObj, parentTeam, s, is2nd); });
 }
 // 겸임이 풀린 보직은 유저 구단이면 공석으로 (AI는 자동 충원)
 function markRoleVacantIfUncovered(ownerObj, parentTeam, role) {
   if (!role || !parentTeam || !parentTeam.isUser) return;
-  if ((ownerObj.staffList || []).some(x => x.role === role || x.subRole === role)) return;
+  if ((ownerObj.staffList || []).some(x => hasRoleOrSub(x, role))) return;
   ownerObj.vacantRoles = [...new Set([...(ownerObj.vacantRoles || []), role])];
 }
 function releaseCoachToMarket(ownerObj, s, fromName, reason = "계약 만료") {
@@ -8080,7 +8106,7 @@ function releaseCoachToMarket(ownerObj, s, fromName, reason = "계약 만료") {
   s.interim = false;
   s.role = chooseCareerRole(s);
   if (!Array.isArray(state.coachFA)) state.coachFA = [];
-  s.subRole = "";
+  setSubs(s, []);
   state.coachFA.push({ staff: s, askWon: coachAskWon(s), fromTeam: fromName, since: state.seasonYear, reason });
 }
 function handleStaffSeasonEnd(ownerObj, parentTeam, is2nd) {
@@ -8123,7 +8149,7 @@ function processCoachMarketFill() {
   const sign = (ownerObj, parentTeam, role, x, label) => {
     const s = x.staff;
     s.role = role; s.salaryWon = x.askWon; s.contractYears = rand(1, 3); s.autoExtend = true;
-    ownerObj.staffList.forEach(o => { if (o.subRole === role) o.subRole = ""; });
+    ownerObj.staffList.forEach(o => { if (subsOf(o).includes(role)) setSubs(o, subsOf(o).filter(r => r !== role)); });
     ownerObj.staffList.push(s);
     s.number = pickStaffNumber(parentTeam, s.number || 80, s.id);
     pushLeagueNews("코치", { 팀: label, 선수: `${role} ${s.name} 영입 (전 ${x.fromTeam || "무소속"})`, 금액: formatWon(s.salaryWon) });
@@ -8188,7 +8214,7 @@ function hireCoachFromMarket(faIdx) {
   state.coachFA = state.coachFA.filter(y => y !== x);
   const s = x.staff;
   s.role = role; s.salaryWon = x.askWon; s.contractYears = Math.max(1, Math.min(3, yrs)); s.autoExtend = true;
-  obj.staffList.forEach(o => { if (o.subRole === role) o.subRole = ""; });
+  obj.staffList.forEach(o => { if (subsOf(o).includes(role)) setSubs(o, subsOf(o).filter(r => r !== role)); });
   obj.staffList.push(s);
   s.number = pickStaffNumber(team, s.number || 80, s.id);
   obj.vacantRoles = (obj.vacantRoles || []).filter(r => r !== role);
@@ -8209,13 +8235,13 @@ function releaseUserCoach(stayOnPage = false) {
   if (!confirm(`${role} ${staff.name}을(를) 해고할까요?\n남은 계약 ${staff.contractYears || 1}년치 연봉 ${formatWon(pay)}을 지급합니다.${role === "감독" ? (deputy ? `\n수석코치 ${deputy.name}이(가) 감독 대행을 맡고, 수석코치 자리는 공석이 됩니다.` : "\n감독 자리는 공석이 됩니다.") : "\n이 보직은 공석이 됩니다."}`)) return;
   parentTeam.releasePaidWon = (parentTeam.releasePaidWon || 0) + pay;
   const is2nd = ownerObj !== parentTeam;
-  const firedSub = staff.subRole || "";
+  const firedSubs = subsOf(staff);
   releaseCoachToMarket(ownerObj, staff, is2nd ? `${parentTeam.name} 2군` : parentTeam.name, "해고");
-  markRoleVacantIfUncovered(ownerObj, parentTeam, firedSub);
+  firedSubs.forEach(r => markRoleVacantIfUncovered(ownerObj, parentTeam, r));
   if (deputy) {
-    const depSub = deputy.subRole || "";
-    deputy.role = "감독"; deputy.interim = true; deputy.subRole = ""; // 감독은 겸임 불가
-    if (depSub) markRoleVacantIfUncovered(ownerObj, parentTeam, depSub);
+    const depSubs = subsOf(deputy);
+    deputy.role = "감독"; deputy.interim = true; setSubs(deputy, []); // 감독은 겸임 불가
+    depSubs.forEach(r => markRoleVacantIfUncovered(ownerObj, parentTeam, r));
     ownerObj.vacantRoles = [...new Set([...(ownerObj.vacantRoles || []), "수석코치"])];
   } else {
     ownerObj.vacantRoles = [...new Set([...(ownerObj.vacantRoles || []), role])];
@@ -8246,26 +8272,31 @@ function extendUserCoach(years) {
 }
 // 심화 에디터: 보직이 감독·단장이면 겸임 칸을 잠금
 function syncAdvSubRoleLock() {
-  const r = getVal("sAdvRole"), el = byId("sAdvSubRole");
-  if (!el) return;
+  const r = getVal("sAdvRole");
   const lock = r === "감독" || r === "단장";
-  el.disabled = lock;
-  if (lock) el.value = "";
-  el.title = lock ? "감독·단장은 겸임할 수 없어요" : "";
+  ["sAdvSubRole", "sAdvSubRole2", "sAdvSubRole3"].forEach(id => {
+    const el = byId(id);
+    if (!el) return;
+    el.disabled = lock;
+    if (lock) el.value = "";
+    el.title = lock ? "감독·단장은 겸임할 수 없어요" : "";
+  });
 }
 function subRoleSelectHtml(staff) {
   if (staff.role === "감독" || staff.role === GM_ROLE) return `<div class="sub-info mt-10">감독·단장은 겸임할 수 없어요.</div>`;
   const opts = SUB_ROLE_OPTIONS.filter(r => r !== staff.role);
-  return `<div class="field mt-10"><label for="coachSubRoleSel">겸임 보직 <span class="sub-info">(효과 ${Math.round(SUB_ROLE_EFF * 100)}% · 연봉 변동 없음)</span></label>
-    <select id="coachSubRoleSel" onchange="setCoachSubRole(this.value)"><option value="">없음</option>${opts.map(r => `<option value="${r}" ${staff.subRole === r ? "selected" : ""}>${r}</option>`).join("")}</select></div>`;
+  const subs = subsOf(staff);
+  const sel = k => `<select id="${k ? `coachSubRoleSel${k + 1}` : "coachSubRoleSel"}" aria-label="겸임 보직 ${k + 1}" onchange="setCoachSubRole(this.value, ${k})"><option value="">없음</option>${opts.filter(r => r === subs[k] || !subs.includes(r)).map(r => `<option value="${r}" ${subs[k] === r ? "selected" : ""}>${r}</option>`).join("")}</select>`;
+  return `<div class="field mt-10"><label for="coachSubRoleSel">겸임 보직 <span class="sub-info">(최대 ${SUB_ROLE_MAX}개 · 효과 ${Math.round(SUB_ROLE_EFF * 100)}% · 연봉 변동 없음)</span></label>
+    <div class="sub-role-sels">${Array.from({ length: Math.min(SUB_ROLE_MAX, subs.length + 1) }, (_, k) => sel(k)).join("")}</div></div>`;
 }
-function setCoachSubRole(role) {
+function setCoachSubRole(role, slot = 0) {
   const { staff, parentTeam } = getActiveStaffRecord();
   if (!staff || !parentTeam.isUser) return;
   if (staff.role === "감독" || staff.role === GM_ROLE) return;
   const { ownerObj } = getActiveStaffRecord();
   const is2nd = ownerObj !== parentTeam;
-  const prevSub = staff.subRole || "";
+  const prevSubs = subsOf(staff);
   const next = role && role !== staff.role && SUB_ROLE_OPTIONS.includes(role) ? role : "";
   if (next) {
     const victims = (ownerObj.staffList || []).filter(x => x !== staff && x.role === next && x.role !== "감독");
@@ -8274,12 +8305,15 @@ function setCoachSubRole(role) {
       if (!confirm(`${staff.name}이(가) ${next}을(를) 겸임하면 기존 ${next} ${victims.map(v => v.name).join(", ")}은(는) 해고됩니다.\n남은 계약 연봉 ${formatWon(pay)}을 지급합니다. 진행할까요?`)) { renderStaffDetailPage(); return; }
     }
   }
-  staff.subRole = next;
+  const nextSubs = [...prevSubs];
+  if (next) nextSubs[slot] = next; else nextSubs.splice(slot, 1);
+  setSubs(staff, nextSubs);
   dismissCoachesCoveredBySub(ownerObj, parentTeam, staff, is2nd);
-  if (prevSub && prevSub !== next) markRoleVacantIfUncovered(ownerObj, parentTeam, prevSub);
+  prevSubs.filter(r => !subsOf(staff).includes(r)).forEach(r => markRoleVacantIfUncovered(ownerObj, parentTeam, r));
   saveToStorage();
   renderStaffDetailPage();
-  notify(staff.subRole ? `${staff.name}: ${staff.role} 겸 ${staff.subRole}로 지정했어요. (${staff.subRole} 효과 ${Math.round(SUB_ROLE_EFF * 100)}%)` : `${staff.name}의 겸임을 해제했어요.`);
+  const subs = subsOf(staff);
+  notify(subs.length ? `${staff.name}: ${staff.role} 겸 ${subs.join("·")}(으)로 지정했어요. (겸임 효과 ${Math.round(SUB_ROLE_EFF * 100)}%)` : `${staff.name}의 겸임을 해제했어요.`);
 }
 function toggleCoachAutoExtend() {
   const { staff, parentTeam } = getActiveStaffRecord();
@@ -12190,7 +12224,7 @@ function tradeEvaluate(other, mine, theirs) {
 // 트레이드 조언: 스카우트(프로 스카우팅 최고) → 없으면 수석코치가 우리 입장에서 한마디. 능력치 낮으면 판단이 빗나갈 수 있음
 function tradeAdvisor(user) {
   if (user.scouter) return user.scouter;
-  const staff = (user.staffList || []).filter(s => ["스카우터", "수석코치", "전력분석코치"].includes(s.role) || ["스카우터", "전력분석코치"].includes(s.subRole));
+  const staff = (user.staffList || []).filter(s => ["스카우터", "수석코치", "전력분석코치"].includes(s.role) || subsOf(s).some(r => ["스카우터", "전력분석코치"].includes(r)));
   if (!staff.length) return null;
   staff.forEach(ensureCoachRatings);
   const best = staff.slice().sort((a, b) => (b.role === "스카우터") - (a.role === "스카우터") || b.ratings.scoutPro - a.ratings.scoutPro)[0];
@@ -12230,7 +12264,8 @@ function tradeAdviceHtml(user, other, mine, theirs) {
   if (dir === "REBUILD" && mine.length && avgAge(mine) <= 24) notes.push("리빌딩 중에 젊은 선수를 내주는 건 아깝습니다");
   if (dir === "RETOOL" && theirs.length && avgAge(theirs) >= 26 && avgAge(theirs) <= 29) notes.push("리툴링에 딱 맞는 나이대입니다");
   const sure = sk >= 65 ? "" : sk >= 45 ? " (제 판단이 틀릴 수도 있습니다)" : " (솔직히 확신은 없습니다)";
-  const label = adv.role === "스카우터" || !["스카우터", "전력분석코치"].includes(adv.subRole) ? adv.role : `${adv.role} 겸 ${adv.subRole}`;
+  const advSub = subsOf(adv).find(r => ["스카우터", "전력분석코치"].includes(r));
+  const label = adv.role === "스카우터" || !advSub ? adv.role : `${adv.role} 겸 ${advSub}`;
   return `<div class="trade-advice"><span class="sub-info">💬 ${esc(label)} ${esc(adv.name)} <span class="sub-info">(팀 방향 ${TEAM_DIRECTIONS[dir].label} · 프로 스카우팅 ${sk}${adv === user.scouter ? ` · ${esc(adv.scoutStyle)}` : ""})</span></span>
     <div><b class="${verdict[1]}">"${verdict[0]}"</b>${notes.length ? ` ${esc(notes.join(" · "))}.` : ""}${sure}</div></div>`;
 }
