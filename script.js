@@ -15512,6 +15512,237 @@ function onRosterFileSelected(input) {
   reader.readAsArrayBuffer(file);
 }
 
+/* ---------- 로스터 파일로 진행 중인 게임 덮어쓰기 (기록·커리어 유지) ---------- */
+function groupRosterRows(sheets) {
+  const byTeam = new Map(), faRows = [], skipped = [];
+  const put = (ti, r) => { if (!byTeam.has(ti)) byTeam.set(ti, []); byTeam.get(ti).push(r); };
+  sheets.forEach(sh => {
+    if (!sh.rows.length || /안내/.test(sh.name)) return;
+    const objs = rowsToObjects(sh.rows);
+    if (!objs.length) return;
+    if (isFaSheetName(sh.name)) { faRows.push(...objs); return; }
+    const ti = rosterTeamIndex(sh.name);
+    if (ti >= 0) { objs.forEach(r => put(ti, r)); return; }
+    objs.forEach(r => {
+      if (isFaSheetName(r["구단"])) { faRows.push(r); return; }
+      const t2 = rosterTeamIndex(r["구단"]);
+      if (t2 < 0) { skipped.push(`${sh.name}: ${r["이름"]}`); return; }
+      put(t2, r);
+    });
+  });
+  return { byTeam, faRows, skipped };
+}
+const ROSTER_STAT_RATING_KEYS = ["contact", "power", "gap", "avoidK", "eye", "speed", "steal", "baserun", "glove", "stuff", "movement", "control", "stamina", "recovery", "hold", "gbfb", "durability"];
+function rosterPersonKey(name, birth) { return `${String(name || "").trim()}|${String(birth || "").trim().slice(0, 10)}`; }
+// 행 → 기존 선수 갱신 (적힌 칸만 바꿈)
+function overwritePlayerFromRow(p, row, team) {
+  const q = buildPlayerFromRosterRow(row, team, 0, new Set(), state.seasonYear);
+  const has = k => String(row[k] ?? "").trim() !== "";
+  if (has("등번호")) p.number = q.number;
+  if (has("포지션")) { p.pos = q.pos; p.role = q.role; }
+  if (has("생년월일")) { p.birthDate = q.birthDate; p.age = q.age; }
+  if (has("투타")) { p.throws = q.throws; p.bats = q.bats; p.armSlot = q.armSlot; }
+  if (has("국적")) { p.nationality = q.nationality; p.isForeign = q.isForeign; }
+  if (has("출신지역")) p.birthRegion = q.birthRegion;
+  if (has("출신고교")) p.highSchool = q.highSchool;
+  if (row["출신대학"] !== undefined) p.college = q.college || null;
+  if (has("입단연도")) p.startYear = q.startYear;
+  if (has("구분")) { p.level = q.level; p.squad = q.squad; p.isDevelopmental = q.isDevelopmental; }
+  if (has("연봉")) { p.salaryWon = q.salaryWon; p.contract = { ...(p.contract || {}), salary: q.salaryWon }; }
+  if (has("계약기간")) p.contract = { ...(p.contract || { salary: p.salaryWon, option: null }), years: q.contract.years };
+  // 능력치: 영문 능력치 칸 → 그 값, 없으면 성적 칸이 있을 때만 성적으로 다시 계산
+  const pitcher = isPitcherPos(p.pos);
+  const ratingCols = ROSTER_EXPORT_RATING_KEYS.filter(k => numOrNull(row[k]) !== null);
+  const statKeys = pitcher ? ["이닝"] : ["타석", "타수"];
+  if (ratingCols.length) ratingCols.forEach(k => { p[k] = q[k]; });
+  else if (statKeys.some(has)) {
+    const c = JSON.parse(JSON.stringify(p));
+    if (pitcher ? applyPitchingStats(c, row, p.pos) : applyBattingStats(c, row, p.pos)) {
+      ROSTER_STAT_RATING_KEYS.forEach(k => { if (typeof c[k] === "number") p[k] = c[k]; });
+      if (!pitcher && c.posRatings) p.posRatings = c.posRatings;
+    }
+  }
+  if (pitcher && has("구속") && !ratingCols.includes("velocity")) p.velocity = q.velocity;
+  p.eyeSpeed = Math.round((p.eye + p.speed) / 2);
+  p.pitching = Math.round((p.stuff + p.movement + p.control) / 3);
+  if (pitcher) p.pitches = normalizePitches(p.pitches, p.stuff, true);
+  enforceThrowRule(p);
+}
+function overwriteCoachFromRow(s, row, team) {
+  const q = buildCoachFromRosterRow(row, team, 0, new Set(), state.seasonYear);
+  const has = k => String(row[k] ?? "").trim() !== "";
+  if (has("보직") || has("포지션")) s.role = q.role;
+  if (has("등번호")) s.number = q.number;
+  if (has("생년월일")) s.birthDate = q.birthDate;
+  if (has("국적")) s.nationality = q.nationality;
+  if (has("출신지역")) s.birthRegion = q.birthRegion;
+  if (has("출신고교")) s.highSchool = q.highSchool;
+  if (row["출신대학"] !== undefined) s.college = q.college;
+  if (has("입단연도")) { s.startYear = q.startYear; s.coachYears = q.coachYears; }
+  if (has("연봉")) s.salaryWon = q.salaryWon;
+  if (has("계약기간")) s.contractYears = q.contractYears;
+  if (has("코치역량")) { s.skill = q.skill; s.ratings = null; ensureCoachRatings(s); }
+}
+function overwriteGameWithRoster(groups) {
+  const { byTeam, faRows } = groups;
+  const rep = { upd: 0, add: 0, moved: 0, out: 0, cUpd: 0, cAdd: 0, cOut: 0, fa: 0 };
+  if (!Array.isArray(state.freeAgentPool)) state.freeAgentPool = [];
+  if (!Array.isArray(state.coachFA)) state.coachFA = [];
+  // 지금 게임의 모든 선수: 이름+생년월일 → {p, team}
+  const pool = new Map(), byName = new Map();
+  const reg = (p, team, fa) => { const v = { p, team, fa }; pool.set(rosterPersonKey(p.name, p.birthDate), v); if (!byName.has(p.name)) byName.set(p.name, []); byName.get(p.name).push(v); };
+  state.teams.forEach(t => (t.roster || []).forEach(p => reg(p, t, null)));
+  state.freeAgentPool.forEach(e => e && e.player && reg(e.player, null, e));
+  const claimed = new Set();
+  const findPlayer = row => {
+    const name = String(row["이름"] || "").trim();
+    const bdm = /^(\d{4})[-./]?(\d{1,2})?[-./]?(\d{1,2})?/.exec(String(row["생년월일"] || "").trim());
+    const bd = bdm ? `${bdm[1]}-${String(bdm[2] || 1).padStart(2, "0")}-${String(bdm[3] || 1).padStart(2, "0")}` : "";
+    let v = bd ? pool.get(rosterPersonKey(name, bd)) : null;
+    if (!v && !bd) { const list = (byName.get(name) || []).filter(x => !claimed.has(x.p)); if (list.length === 1) v = list[0]; }
+    return v && !claimed.has(v.p) ? v : null;
+  };
+  const detach = v => {
+    if (v.team) v.team.roster = v.team.roster.filter(x => x !== v.p);
+    else if (v.fa) state.freeAgentPool = state.freeAgentPool.filter(e => e !== v.fa);
+  };
+  const touched = new Set();
+  // 1단계: 모든 팀 탭의 선수 줄을 기존 선수와 먼저 짝지음 (팀 이동이 자유계약으로 새지 않게)
+  const plan = new Map();
+  byTeam.forEach((rows, ti) => {
+    if (!state.teams[ti]) return;
+    plan.set(ti, rows.filter(r => !isCoachGrade(r["구분"])).map(row => { const v = findPlayer(row); if (v) claimed.add(v.p); return { row, v }; }));
+  });
+  const faPlan = faRows.filter(r => !isCoachGrade(r["구분"])).map(row => { const v = findPlayer(row); if (v) claimed.add(v.p); return { row, v }; });
+  byTeam.forEach((rows, ti) => {
+    const team = state.teams[ti];
+    if (!team) return;
+    const playerPlan = plan.get(ti) || [];
+    const coachRows = rows.filter(r => isCoachGrade(r["구분"]));
+    if (playerPlan.length) {
+      touched.add(team);
+      const order = new Map(team.roster.map((p, i) => [p, i]));
+      const keep = [];
+      playerPlan.forEach(({ row, v }) => {
+        if (v) {
+          if (v.team !== team) { detach(v); if (v.team) touched.add(v.team); v.team = team; v.fa = null; rep.moved++; }
+          const wasIL = v.p.level === "IL";
+          overwritePlayerFromRow(v.p, row, team);
+          if (wasIL && v.p.level === "2군" && v.p.injury) { v.p.level = "IL"; v.p.squad = "SECOND"; }
+          keep.push(v.p); rep.upd++;
+        } else {
+          const p = buildPlayerFromRosterRow(row, team, team.roster.length + keep.length, new Set(state.teams.flatMap(t => t.roster.map(x => x.name))), state.seasonYear);
+          if (p._autoLevel) { p.level = "2군"; p.squad = "SECOND"; delete p._autoLevel; }
+          if (!Array.isArray(p.careerLog)) p.careerLog = [];
+          keep.push(p); rep.add++;
+        }
+      });
+      // 파일 어디에도 없는 기존 선수 → 자유계약 (다른 팀 탭으로 옮겨진 선수는 제외)
+      team.roster.filter(p => !keep.includes(p) && !claimed.has(p)).forEach(p => { toFreeAgent(p, p.salaryWon || MIN_SALARY_WON); rep.out++; });
+      // 기존 선수는 원래 순서 유지, 새 선수는 뒤에
+      team.roster = keep.sort((x, y) => (order.has(x) ? order.get(x) : 1e6) - (order.has(y) ? order.get(y) : 1e6));
+    }
+    if (coachRows.length) {
+      const st = getSecondTeamForFirstTeam(team);
+      const owners = [team, st].filter(Boolean);
+      const oldAll = owners.flatMap(o => (o.staffList || []).map(s => ({ s, o })));
+      const used = new Set();
+      const place = (rowsX, owner) => {
+        if (!owner || !rowsX.length) return;
+        owner.staffList = rowsX.map((row, i) => {
+          const name = String(row["이름"] || "").trim();
+          const m = oldAll.find(x => !used.has(x.s) && x.s.name === name);
+          if (m) { used.add(m.s); overwriteCoachFromRow(m.s, row, team); rep.cUpd++; return m.s; }
+          rep.cAdd++;
+          return buildCoachFromRosterRow(row, team, i, new Set(), state.seasonYear);
+        });
+        owner.staffList.forEach(s => { if (STAFF_ROLE_RENAMES[s.role]) s.role = STAFF_ROLE_RENAMES[s.role]; });
+        let mgr = false;
+        owner.staffList.forEach(s => { if (s.role === "감독") { if (mgr) s.role = "수석코치"; mgr = true; } });
+        owner.vacantRoles = [];
+      };
+      const c1 = coachRows.filter(r => !/2군/.test(r["구분"])), c2 = coachRows.filter(r => /2군/.test(r["구분"]));
+      place(c1, team); place(c2, st);
+      oldAll.filter(x => !used.has(x.s) && x.s.role !== GM_ROLE && ((x.o === team && c1.length) || (x.o === st && c2.length))).forEach(x => {
+        state.coachFA.push({ staff: x.s, askWon: x.s.salaryWon, fromTeam: team.name, since: state.seasonYear, reason: "로스터 파일" }); rep.cOut++;
+      });
+      // 단장은 파일에 없어도 유지
+      oldAll.filter(x => !used.has(x.s) && x.s.role === GM_ROLE).forEach(x => { if (!x.o.staffList.includes(x.s)) x.o.staffList.unshift(x.s); });
+      ensureTeamStaff(team, new Set());
+      if (st) ensureSecondTeamStaff(st, team, new Set());
+    }
+  });
+  // 자유계약 탭
+  faPlan.forEach(({ row, v }, i) => {
+    if (v) {
+      overwritePlayerFromRow(v.p, row, null);
+      if (v.team) { touched.add(v.team); detach(v); toFreeAgent(v.p, v.p.salaryWon || MIN_SALARY_WON); rep.moved++; }
+      rep.upd++;
+    } else {
+      const p = buildPlayerFromRosterRow(row, null, i, new Set(), state.seasonYear);
+      delete p._autoLevel; p.level = "2군"; p.squad = "SECOND";
+      ensurePlayerShape(p, i, null);
+      state.freeAgentPool.unshift({ player: p, askWon: p.salaryWon, since: formatGameDateLabel(state.seasonYear, state.gamesPlayed) });
+      rep.fa++;
+    }
+  });
+  faRows.filter(r => isCoachGrade(r["구분"])).forEach((row, i) => {
+    const name = String(row["이름"] || "").trim();
+    const e = state.coachFA.find(x => x && x.staff && x.staff.name === name);
+    if (e) { overwriteCoachFromRow(e.staff, row, null); rep.cUpd++; }
+    else { const s = buildCoachFromRosterRow(row, { id: 99, roster: [], staffList: [], retiredNumbers: [] }, i, new Set(), state.seasonYear); state.coachFA.push({ staff: s, askWon: s.salaryWon, fromTeam: "무소속", since: state.seasonYear, reason: "자유계약" }); rep.fa++; }
+  });
+  // 바뀐 팀 정리: 라인업·로테이션에서 빠진 선수 제거, 번호 충돌 정리
+  touched.forEach(team => {
+    const ids = new Set(team.roster.map(p => p.id));
+    team.roster.forEach((p, i) => ensurePlayerShape(p, i, team));
+    const st = getSecondTeamForFirstTeam(team);
+    [team, st].filter(Boolean).forEach(o => {
+      ensureLineupSlots(o);
+      ["RHP", "LHP"].forEach(k => o.lineups[k].forEach(sl => { if (sl.playerId && !ids.has(sl.playerId)) sl.playerId = ""; }));
+      o.rotation = (o.rotation || []).map(id => (id && ids.has(id) ? id : null));
+      if (o.closerId && !ids.has(o.closerId)) o.closerId = "";
+      if (o.setupId && !ids.has(o.setupId)) o.setupId = "";
+    });
+    if (Array.isArray(team.lineup) && team.lineup.some(id => !ids.has(id))) team.lineup = [];
+    ensureTeamLineup(team);
+    fixTeamNumberConflicts(team);
+    team.rating = calcTeamRating(team);
+  });
+  return rep;
+}
+function pickRosterOverwriteFile() {
+  if (typeof live !== "undefined" && live && !live.over) { notify("경기 개입 중에는 덮어쓸 수 없습니다. 경기를 마친 뒤 다시 시도해 주세요."); return; }
+  if (!state || !Array.isArray(state.teams) || !state.teams.length) { notify("진행 중인 게임이 없습니다."); return; }
+  const input = byId("rosterOverwriteInput");
+  if (!input) return;
+  input.value = "";
+  input.click();
+}
+function onRosterOverwriteSelected(input) {
+  const file = input.files && input.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = async () => {
+    try {
+      const isXlsx = /\.xlsx$/i.test(file.name) || new Uint8Array(reader.result.slice(0, 2))[0] === 0x50;
+      const sheets = isXlsx ? await readXlsxSheets(reader.result) : [{ name: "csv", rows: parseCsv(decodeCsvBuffer(reader.result)) }];
+      const groups = groupRosterRows(sheets);
+      const nTeam = groups.byTeam.size, nRow = [...groups.byTeam.values()].reduce((a, r) => a + r.length, 0) + groups.faRows.length;
+      if (!nRow) { notify("파일에서 선수·코치를 찾지 못했습니다."); return; }
+      if (!confirm(`진행 중인 게임에 로스터 파일을 덮어쓸까요?\n\n팀 ${nTeam}곳 · ${nRow}줄\n\n· 이름과 생년월일이 같은 선수는 기록·커리어를 유지하고, 파일에 적힌 칸(능력치·등번호·연봉·1군/2군 등)만 바뀝니다.\n· 다른 팀 탭에 적힌 선수는 그 팀으로 옮겨집니다.\n· 파일에 있는 팀에서 파일에 없는 선수·코치는 자유계약으로 풀립니다.\n· 되돌릴 수 없으니, 필요하면 먼저 세이브 파일로 저장해 두세요.`)) return;
+      const r = overwriteGameWithRoster(groups);
+      saveNow();
+      renderAll();
+      notify(`로스터를 덮어썼습니다.\n\n선수 갱신 ${r.upd}명 (팀 이동 ${r.moved}명) · 새 선수 ${r.add}명 · 자유계약으로 ${r.out}명\n코치 갱신 ${r.cUpd}명 · 새 코치 ${r.cAdd}명 · 해제 ${r.cOut}명${r.fa ? `\n자유계약 탭 신규 ${r.fa}명` : ""}${groups.skipped.length ? `\n\n알 수 없어 건너뜀: ${groups.skipped.slice(0, 5).join(", ")}` : ""}`, "로스터 덮어쓰기");
+    } catch (e) {
+      notify("로스터 파일을 적용하지 못했습니다: " + e.message);
+    }
+  };
+  reader.onerror = () => notify("파일을 읽지 못했습니다.");
+  reader.readAsArrayBuffer(file);
+}
+
 function pickRosterFile() {
   const input = byId("rosterFileInput");
   if (!input) return;
