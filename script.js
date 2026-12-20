@@ -2335,6 +2335,18 @@ function migrateRetiredNumbers(raw) {
 
 function migrateSaveState(rawParsed) {
   migrateStaffRoleNames(rawParsed);
+  // 예전 입단 기록 "N라운드 (라운드 안 순번)순위" → 전체 순번 (한 번만)
+  if (!rawParsed.draftLogV2) {
+    const nT = (rawParsed.teams || []).length || 10;
+    const fixLog = pl => (pl && Array.isArray(pl.careerLog) ? pl.careerLog : []).forEach(e => {
+      const m = /^신인드래프트 (\d+)라운드 (\d+)순위$/.exec(e && e.text || "");
+      if (m && +m[2] <= nT) e.text = `신인드래프트 ${m[1]}라운드 ${(+m[1] - 1) * nT + +m[2]}순위`;
+    });
+    (rawParsed.teams || []).forEach(t => (t.roster || []).forEach(fixLog));
+    (rawParsed.freeAgentPool || []).forEach(x => fixLog(x && x.player));
+    (rawParsed.retiredPlayers || []).forEach(fixLog);
+    rawParsed.draftLogV2 = true;
+  }
   migrateRegionSplit(rawParsed);
   migrateRetiredNumbers(rawParsed);
   const rules = ensureRulesShape(rawParsed.rules);
@@ -8819,7 +8831,7 @@ function seedCareerLog(p, team) {
     const base = pot >= 75 ? 1 : pot >= 65 ? 2 : pot >= 55 ? 4 : 6;
     const round = Math.max(1, Math.min(DRAFT_ROUNDS || 11, base + (h % 4) - 1));
     const slot = 1 + (Math.floor(h / 7) % 10);
-    log.push({ y: y0, text: `신인드래프트 ${round}라운드 ${slot}순위`, team: careerTeamName(team) });
+    log.push({ y: y0, text: draftLogText(round, slot), team: careerTeamName(team) });
     const c = p.contract || {};
     if (team && c.isFA && c.signedYear && c.signedYear > y0) log.push({ y: c.signedYear, text: "FA 계약", team: careerTeamName(team) });
   }
@@ -11465,6 +11477,11 @@ function makeRookiePlayer(team, r) {
   };
 }
 
+// 입단 기록: "신인드래프트 2라운드 15순위" (순위 = 전체 순번)
+function draftLogText(round, slot) {
+  const n = (state && Array.isArray(state.teams) && state.teams.length) || 10;
+  return `신인드래프트 ${round}라운드 ${(round - 1) * n + slot}순위`;
+}
 function draftAssign(pk, r) {
   const team = getTeamById(pk.ownerId);
   const reserve = reserveCount(team);
@@ -11473,7 +11490,7 @@ function draftAssign(pk, r) {
   pk.rookieId = r.id;
   const p = makeRookiePlayer(team, r);
   p.handsRolled = true;
-  p.careerLog = [{ y: state.seasonYear, text: `신인드래프트 ${pk.round}라운드 ${pk.slot}순위`, team: team.name }];
+  p.careerLog = [{ y: state.seasonYear, text: draftLogText(pk.round, pk.slot), team: team.name }];
   team.roster.push(p);
   ensurePlayerShape(p, team.roster.length - 1, team);
   if (team.isUser || pk.round <= 1) pushLeagueNews("영입", { 팀: team.name, 선수: `${pk.round}R ${pk.slot}순위 ${p.name}(${p.pos}, ${p.highSchool}${p.college ? "·" + p.college : ""})`, 금액: "신인 지명", 출신지역: p.birthRegion, 출신고: p.highSchool, 출신대: p.college || "없음" });
@@ -14912,6 +14929,7 @@ function parseRosterPos(raw, row) {
 
 // 한 줄 → 선수 객체 (생성기로 기본 틀을 만든 뒤 파일 값으로 덮어씀)
 function buildPlayerFromRosterRow(row, team, idx, usedNames, seasonYear) {
+  normalizeRosterRatingCols(row);
   const pos = parseRosterPos(row["포지션"], row);
   const pitcher = isPitcherPos(pos);
   const p = generatePlayer(pos, usedNames, idx, team);
@@ -14949,7 +14967,7 @@ function buildPlayerFromRosterRow(row, team, idx, usedNames, seasonYear) {
   if (status) p.isDevelopmental = /육성/.test(status);
   if (grade) {
     if (!status || /육성/.test(grade)) p.isDevelopmental = /육성/.test(grade) || /육성/.test(status);
-    p.level = /군보류|군입대|상무/.test(grade) ? "군보류" : /1군/.test(grade) && !p.isDevelopmental ? "1군" : "2군";
+    p.level = /군보류|군입대|상무/.test(grade) ? "군보류" : /^IL|부상자/i.test(grade) ? "IL" : /1군/.test(grade) && !p.isDevelopmental ? "1군" : "2군";
     p.squad = p.level === "1군" ? "FIRST" : "SECOND";
   } else if (p.isDevelopmental) {
     p.level = "2군"; p.squad = "SECOND";
@@ -15006,13 +15024,14 @@ function buildPlayerFromRosterRow(row, team, idx, usedNames, seasonYear) {
   p.serviceDays = Math.max(0, seasonYear - p.startYear) * rand(60, 130);
   enforceThrowRule(p);
   p.contract = { years: cy ? clampInt(cy, 1, 6, 1) : 1, salary: p.salaryWon, option: null };
+  applyRosterExtraFields(p, row);
   return p;
 }
 
 
 
 /* ==================== 로스터 엑셀(.xlsx) 양식: 팀별 탭 + 자유계약 탭, 선수·코치 함께 ==================== */
-const ROSTER_GRADE_TEAM = ["1군", "2군", "군보류", "1군 코치", "2군 코치"];
+const ROSTER_GRADE_TEAM = ["1군", "2군", "IL", "군보류", "1군 코치", "2군 코치"];
 const ROSTER_STATUS_LIST = ["정식선수", "육성선수"];
 const ROSTER_GRADE_FA = ["자유계약 선수", "자유계약 코치"];
 const ROSTER_POS_LIST = ["SP", "RP", "CP", "C", "1B", "2B", "3B", "SS", "LF", "CF", "RF", "DH"];
@@ -15021,6 +15040,11 @@ const ROSTER_HAND_LIST = ["우투우타", "우투좌타", "우투양타", "좌�
 const ROSTER_XLSX_COLS = [
   ["구분", 11], ["이름", 10], ["신분", 9], ["등번호", 7], ["포지션", 8], ["보직(코치)", 12], ["생년월일", 12], ["투타", 10], ["국적", 12],
   ["출신지역", 9], ["출신고교", 12], ["출신대학", 12], ["입단연도", 9], ["연봉(만원·외국인 달러)", 14], ["계약기간", 8], ["코치역량(20~80)", 10],
+  // 에디터 항목
+  ["별명", 9], ["키(cm)", 7], ["몸무게(kg)", 8], ["선호 보직", 10], ["겸임 보직(코치·쉼표로 최대 3개)", 18], ["자동 연장(코치)", 9],
+  ["병역", 11], ["복무 형태", 9], ["전역 연도", 8], ["서비스 일수", 8],
+  ["계약 형태", 10], ["계약금(연봉과 같은 단위)", 12], ["인센티브(연봉과 같은 단위)", 12], ["연장 옵션(년)", 8], ["옵트아웃(년 후)", 8], ["계약 메모", 16],
+  ["부상명", 12], ["부상 잔여일", 8], ["IL 종류(10/60)", 8],
   // 타격 (지난 시즌 1군)
   ["경기", 6], ["타석", 6], ["타수", 6], ["안타", 6], ["2루타", 6], ["3루타", 6], ["홈런", 6], ["타점", 6], ["득점", 6],
   ["볼넷", 6], ["몸에맞는공", 8], ["삼진", 6], ["도루", 6], ["도루실패", 7], ["병살타", 7], ["희생플라이", 8], ["실책", 6],
@@ -15028,6 +15052,109 @@ const ROSTER_XLSX_COLS = [
   ["등판", 6], ["선발", 6], ["이닝", 7], ["승", 5], ["패", 5], ["세이브", 7], ["홀드", 6], ["상대타자", 8], ["피안타", 7], ["피홈런", 7],
   ["볼넷허용", 8], ["사구허용", 8], ["탈삼진", 7], ["실점", 6], ["자책점", 7], ["땅볼", 6], ["뜬공", 6], ["구속", 6]
 ];
+// 능력치 칸 [키, 제목] · 제목의 괄호 앞부분(한글)과 영문 키 둘 다 읽음
+const ROSTER_RATING_COLS = [
+  ["potential", "잠재력(potential)"], ["durability", "내구성(durability)"],
+  ["stuff", "구위(stuff)"], ["movement", "무브먼트(movement)"], ["control", "제구(control)"], ["stamina", "체력(stamina)"], ["recovery", "회복력(recovery)"], ["hold", "견제(hold)"], ["gbfb", "땅볼/뜬공 성향(gbfb -50~50)"],
+  ["contact", "컨택(contact)"], ["gap", "갭파워(gap)"], ["power", "파워(power)"], ["eye", "선구안(eye)"], ["avoidK", "삼진회피(avoidK)"], ["speed", "스피드(speed)"], ["steal", "도루능력(steal)"], ["baserun", "주루센스(baserun)"],
+  ["range", "수비범위(range)"], ["glove", "포구(glove)"], ["arm", "송구(arm)"], ["catcherAbility", "포수수비(catcherAbility)"]
+];
+const ROSTER_PITCH_COLS = PITCH_TYPES.map(k => [k, `구종_${k}`]);
+const ROSTER_POSR_COLS = FIELD_POS_LIST.map(k => [k, `수비_${k}`]);
+const ROSTER_EXTRA_TAIL = [...ROSTER_RATING_COLS.map(c => [c[1], 9]), ...ROSTER_PITCH_COLS.map(c => [c[1], 8]), ...ROSTER_POSR_COLS.map(c => [c[1], 7]), ["입단·이적 기록(줄마다 연도 | 내용 | 팀)", 40]];
+const ROSTER_ALL_COLS = [...ROSTER_XLSX_COLS, ...ROSTER_EXTRA_TAIL];
+const ROSTER_CT_KINDS = ["보류선수", "다년 계약", "FA 계약", "육성선수"];
+const ROSTER_MIL_BRANCHES = ["상무", "경찰", "현역", "사회복무"];
+// 한글 능력치 제목 → 영문 키로 옮겨 적기
+function normalizeRosterRatingCols(row) {
+  ROSTER_RATING_COLS.forEach(([k, label]) => {
+    const h = normHeader(label);
+    if (String(row[k] ?? "").trim() === "" && String(row[h] ?? "").trim() !== "") row[k] = row[h];
+  });
+  return row;
+}
+const rosterCell = (row, h) => { const v = row[normHeader(h)]; return v === undefined || v === null ? "" : String(v).trim(); };
+// 에디터 항목(별명·키·몸무게·선호 보직·병역·계약·부상·구종·수비·경력) → 선수 (적힌 칸만)
+function applyRosterExtraFields(p, row) {
+  const c = k => rosterCell(row, k), n = k => numOrNull(c(k));
+  if (c("별명")) p.nickname = c("별명").slice(0, 16);
+  if (n("키") !== null) p.heightCm = clampInt(n("키"), 155, 220, p.heightCm || 182);
+  if (n("몸무게") !== null) p.weightKg = clampInt(n("몸무게"), 55, 145, p.weightKg || 85);
+  if (isPitcherPos(p.pos) && PREF_TASKS.includes(c("선호 보직"))) p.prefTask = c("선호 보직");
+  if (n("서비스 일수") !== null) p.serviceDays = clampInt(n("서비스 일수"), 0, 5000, p.serviceDays || 0);
+  const mil = c("병역");
+  if (mil && MILITARY_VALUES.includes(mil)) {
+    p.military = p.isForeign ? "해당 없음" : mil;
+    if (p.military === "복무중") {
+      p.militaryBranch = ROSTER_MIL_BRANCHES.includes(c("복무 형태")) ? c("복무 형태") : (p.militaryBranch || "상무");
+      const ey = n("전역 연도");
+      p.militaryEndYear = ey ? Math.max(state ? state.seasonYear : GAME_START_YEAR, Math.round(ey)) : (p.militaryEndYear || (state ? state.seasonYear : GAME_START_YEAR) + 1);
+      p.level = "군보류"; p.squad = "MILITARY";
+    } else {
+      delete p.militaryEndYear;
+      if (p.level === "군보류" && !/군보류/.test(c("구분"))) { p.level = "2군"; p.squad = "SECOND"; }
+    }
+  }
+  // 계약
+  const ct = p.contract || (p.contract = { years: 1, salary: p.salaryWon, option: null });
+  const unit = p.isForeign ? USD_KRW : 10000;
+  const kind = c("계약 형태");
+  if (kind && !p.isForeign) {
+    ct.isFA = /FA/i.test(kind);
+    ct.multi = /다년/.test(kind);
+    if (/육성/.test(kind) && !c("신분")) p.isDevelopmental = true;
+    else if (!c("신분") && !/육성/.test(kind)) p.isDevelopmental = false;
+    if (/보류/.test(kind) || /육성/.test(kind)) ct.years = 1;
+  }
+  if (p.isDevelopmental && p.level === "1군") { p.level = "2군"; p.squad = "SECOND"; }
+  if (n("계약금") !== null) ct.bonus = Math.max(0, Math.round(n("계약금") * unit / 1000000) * 1000000);
+  if (n("인센티브") !== null) ct.incentiveWon = Math.max(0, Math.round(n("인센티브") * unit / 1000000) * 1000000);
+  if (n("연장 옵션") !== null) ct.optYears = clampInt(n("연장 옵션"), 0, 3, 0);
+  if (n("옵트아웃") !== null) { const oo = clampInt(n("옵트아웃"), 0, 9, 0); ct.optOutAfter = oo > 0 && oo < (ct.elapsed || 0) + (ct.years || 1) ? oo : 0; }
+  if (row[normHeader("계약 메모")] !== undefined) ct.memo = c("계약 메모").slice(0, 60) || null;
+  ct.salary = p.salaryWon;
+  if (!ct.signedYear && state) ct.signedYear = state.seasonYear;
+  p.underContract = (ct.years || 1) > 1;
+  // 부상 / IL
+  const injDays = n("부상 잔여일"), injName = c("부상명"), ilType = n("IL 종류") === 60 ? 60 : 10;
+  if (p.level === "IL" || (injDays !== null && injDays > 0)) {
+    const d = injDays !== null ? clampInt(injDays, 0, 400, 10) : (p.injury ? p.injury.daysLeft : 10);
+    if (!p.injury) p.injury = { name: injName || "부상", part: "", daysLeft: d, total: d, rec: d > 30 ? 60 : 10, il: 0, ilLeft: 0, severe: d > 30 };
+    const inj = p.injury;
+    if (injName) inj.name = injName.slice(0, 30);
+    inj.daysLeft = d; inj.total = Math.max(inj.total || 0, d); inj.rec = d > 30 ? 60 : 10; inj.severe = d > 30;
+    if (p.level === "IL") { const prevIl = inj.il; inj.il = ilType; if (prevIl !== ilType || !(inj.ilLeft >= 0)) inj.ilLeft = IL_MIN_DAYS[ilType]; if (!inj.ilFrom) inj.ilFrom = "2군"; }
+  } else if (injDays === 0 && p.injury && p.level !== "IL") p.injury = null;
+  // 구종
+  if (ROSTER_PITCH_COLS.some(([, h]) => c(h) !== "")) {
+    const pt = createEmptyPitches();
+    ROSTER_PITCH_COLS.forEach(([k, h]) => { const v = n(h); pt[k] = v === null || v <= 0 ? 0 : clampInt(v, 20, 99, 50); });
+    p.pitches = pt;
+  }
+  // 포지션별 수비
+  if (ROSTER_POSR_COLS.some(([, h]) => c(h) !== "")) {
+    p.posRatings = { ...(p.posRatings || {}) };
+    ROSTER_POSR_COLS.forEach(([k, h]) => { const v = n(h); if (v !== null) p.posRatings[k] = clampInt(v, 1, 99, 40); });
+  }
+  // 입단·이적 기록
+  const cl = c("입단·이적 기록");
+  if (cl) { const parsed = parseCareerLogText(cl.replace(/\s*;\s*/g, "\n")); if (parsed && parsed.length) p.careerLog = parsed; }
+}
+function applyCoachExtraFields(s, row) {
+  const c = k => rosterCell(row, k), n = k => numOrNull(c(k));
+  if (c("별명")) s.nickname = c("별명").slice(0, 16);
+  if (n("키") !== null) s.heightCm = clampInt(n("키"), 155, 220, s.heightCm || 180);
+  if (n("몸무게") !== null) s.weightKg = clampInt(n("몸무게"), 55, 150, s.weightKg || 80);
+  if (STAFF_PREF_TASKS.includes(c("선호 보직"))) s.prefTask = c("선호 보직");
+  const sub = c("겸임 보직");
+  if (row[normHeader("겸임 보직")] !== undefined && typeof setSubs === "function") {
+    const list = sub.split(/[,，·\/]+/).map(x => STAFF_ROLE_RENAMES[x.trim()] || x.trim()).filter(r => SUB_ROLE_OPTIONS.includes(r));
+    setSubs(s, s.role === "감독" || s.role === GM_ROLE ? [] : list);
+  }
+  const ae = c("자동 연장");
+  if (ae) s.autoExtend = !/아니|안\s*함|no|false|x/i.test(ae);
+}
+
 const xmlEsc = s => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 function xlsxColName(i) { let s = ""; i += 1; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; }
 const CRC_TABLE = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
@@ -15083,13 +15210,19 @@ function rosterSheetName(i) {
   const alias = ROSTER_TEAM_ALIASES[i] ? ROSTER_TEAM_ALIASES[i][1] : "";
   return `${DEFAULT_TEAM_PRESETS[i].name}${alias ? ` (${/^[a-z]+$/.test(alias) ? alias.toUpperCase() : alias})` : ""}`;
 }
-function downloadRosterTemplate() {
-  const head = ROSTER_XLSX_COLS.map(c => c[0]);
-  const widths = ROSTER_XLSX_COLS.map(c => c[1]);
+// 드롭다운 목록 (엑셀 목록은 255자 제한이 있어 짧은 목록만)
+function rosterXlsxLists(head) {
   const ci = name => head.indexOf(name);
-  const textCols = ["생년월일", "이름", "출신고교", "출신대학"].map(ci);
-  const regionList = ["-", ...REGIONS];
-  const listsFor = grades => [[ci("구분"), grades], [ci("신분"), ROSTER_STATUS_LIST], [ci("포지션"), ROSTER_POS_LIST], [ci("보직(코치)"), [...ALL_STAFF_ROLES]], [ci("투타"), ROSTER_HAND_LIST], [ci("국적"), NATIONALITIES], [ci("출신지역"), regionList]];
+  return grades => [[ci("구분"), grades], [ci("신분"), ROSTER_STATUS_LIST], [ci("포지션"), ROSTER_POS_LIST], [ci("보직(코치)"), [...ALL_STAFF_ROLES]], [ci("투타"), ROSTER_HAND_LIST], [ci("국적"), NATIONALITIES], [ci("출신지역"), ["-", ...REGIONS]],
+    [ci("선호 보직"), [...PREF_TASKS, ...STAFF_PREF_TASKS]], [ci("자동 연장(코치)"), ["예", "아니오"]], [ci("병역"), MILITARY_VALUES], [ci("복무 형태"), ROSTER_MIL_BRANCHES],
+    [ci("계약 형태"), ROSTER_CT_KINDS], [ci("IL 종류(10/60)"), ["10", "60"]]].filter(x => x[0] >= 0);
+}
+function downloadRosterTemplate() {
+  const head = ROSTER_ALL_COLS.map(c => c[0]);
+  const widths = ROSTER_ALL_COLS.map(c => c[1]);
+  const ci = name => head.indexOf(name);
+  const textCols = ["생년월일", "이름", "출신고교", "출신대학", "별명", "계약 메모"].map(ci);
+  const listsFor = rosterXlsxLists(head);
   const guide = [
     ["KBO GM 로스터 양식 안내"],
     [""],
@@ -15104,7 +15237,10 @@ function downloadRosterTemplate() {
     ["   투수: 등판·선발·이닝(160.1 = 160⅓)·승·패·세이브·홀드·상대타자·피안타·피홈런·볼넷허용·사구허용·탈삼진·실점·자책점·땅볼·뜬공·구속"],
     ["6. 코치는 이름·보직·생년월일·출신·연봉·계약기간과 '코치역량'(20~80, 비우면 자동)만 적으면 됩니다. 지도·운영 세부 능력은 역량과 보직에 맞춰 정해집니다."],
     ["7. 선수가 모자란 팀은 가상 선수로 채우고, 코치를 적지 않은 보직은 자동으로 채웁니다. 아무것도 적지 않은 탭은 기본 로스터를 씁니다."],
-    ["8. 실제 선수 이름이 들어간 파일은 공개 저장소(GitHub 등)에 올리지 마세요."],
+    ["8. 에디터에서 고칠 수 있는 항목도 모두 적을 수 있습니다 (비우면 자동). 별명·키·몸무게·선호 보직·병역(복무중이면 복무 형태·전역 연도)·서비스 일수,"],
+    ["   계약 형태·계약금·인센티브(연봉과 같은 단위)·연장 옵션·옵트아웃·계약 메모, 부상명·부상 잔여일·IL 종류(구분을 IL로), 능력치(20~99), 구종_(0=안 던짐), 수비_포지션별 숙련, 입단·이적 기록."],
+    ["   코치는 선호 보직, 겸임 보직(쉼표로 최대 3개), 자동 연장(예/아니오)도 적을 수 있습니다. [현재 로스터 내보내기]로 받은 파일을 고쳐서 올리면 가장 쉽습니다."],
+    ["9. 실제 선수 이름이 들어간 파일은 공개 저장소(GitHub 등)에 올리지 마세요."],
     [""],
     ["예시 (아래 줄은 불러오지 않습니다)"],
     head
@@ -15128,7 +15264,7 @@ function downloadRosterTemplate() {
 }
 
 /* ---------- 현재 게임 로스터 → 엑셀 내보내기 (다시 불러오기 가능) ---------- */
-const ROSTER_EXPORT_RATING_KEYS = ["potential", "durability", "contact", "gap", "power", "eye", "avoidK", "speed", "steal", "baserun", "range", "glove", "arm", "catcherAbility", "stuff", "movement", "control", "velocity", "stamina", "recovery", "hold", "gbfb"];
+const ROSTER_EXPORT_RATING_KEYS = ROSTER_RATING_COLS.map(c => c[0]);
 function rosterExportStats(p) {
   const cur = p.stats && (p.stats.g || p.stats.ab || p.stats.ipOuts) ? p.stats : null;
   if (cur) return cur;
@@ -15164,7 +15300,24 @@ function rosterExportPlayerRow(p, grade) {
     });
   }
   if (isPitcherPos(p.pos) && p.velocity) o["구속"] = Math.round(p.velocity);
-  ROSTER_EXPORT_RATING_KEYS.forEach(k => { if (typeof p[k] === "number") o[k] = Math.round(p[k]); });
+  ROSTER_RATING_COLS.forEach(([k, h]) => { if (typeof p[k] === "number") o[h] = Math.round(p[k]); });
+  // 에디터 항목
+  const ct = p.contract || {};
+  const unit = p.isForeign ? USD_KRW : 10000;
+  Object.assign(o, {
+    "별명": p.nickname || "", "키(cm)": p.heightCm || "", "몸무게(kg)": p.weightKg || "", "선호 보직": isPitcherPos(p.pos) ? normalizePrefTask(p) : "",
+    "병역": p.military || "", "복무 형태": p.military === "복무중" ? (p.militaryBranch || "상무") : "", "전역 연도": p.military === "복무중" ? (p.militaryEndYear || "") : "",
+    "서비스 일수": p.serviceDays || 0,
+    "계약 형태": p.isForeign ? "" : p.isDevelopmental ? "육성선수" : ct.isFA ? "FA 계약" : ((ct.years || 1) > 1 || ct.multi) ? "다년 계약" : "보류선수",
+    "계약금(연봉과 같은 단위)": ct.bonus ? Math.round(ct.bonus / unit) : "", "인센티브(연봉과 같은 단위)": ct.incentiveWon ? Math.round(ct.incentiveWon / unit) : "",
+    "연장 옵션(년)": ct.optYears || "", "옵트아웃(년 후)": ct.optOutAfter || "", "계약 메모": ct.memo || "",
+    "부상명": p.injury ? injuryName(p.injury) : "", "부상 잔여일": p.injury ? Math.max(0, p.injury.daysLeft || 0) : "", "IL 종류(10/60)": p.level === "IL" && p.injury ? injuryIl(p.injury, p) || 10 : "",
+    "입단·이적 기록(줄마다 연도 | 내용 | 팀)": careerLogToText(p.careerLog)
+  });
+  const pt = p.pitches || {};
+  if (isPitcherPos(p.pos)) ROSTER_PITCH_COLS.forEach(([k, h]) => { o[h] = pt[k] || 0; });
+  const pr = p.posRatings || {};
+  if (!isPitcherPos(p.pos)) ROSTER_POSR_COLS.forEach(([k, h]) => { if (typeof pr[k] === "number") o[h] = Math.round(pr[k]); });
   return o;
 }
 function rosterExportCoachRow(s, grade) {
@@ -15172,21 +15325,25 @@ function rosterExportCoachRow(s, grade) {
     "구분": grade, "이름": s.name, "등번호": isHashJersey(s.number) ? JERSEY_HASH : (s.number ?? ""), "보직(코치)": s.role,
     "생년월일": s.birthDate || "", "국적": s.nationality || "대한민국", "출신지역": s.birthRegion || "", "출신고교": s.highSchool || "",
     "출신대학": s.college || "", "입단연도": s.startYear || "", "연봉(만원·외국인 달러)": Math.round((s.salaryWon || 0) / 10000),
-    "계약기간": s.contractYears || 1, "코치역량(20~80)": clampInt(Math.round(20 + ((s.skill || 55) - 20) * 60 / 79), 20, 80, 50)
+    "계약기간": s.contractYears || 1, "코치역량(20~80)": clampInt(Math.round(20 + ((s.skill || 55) - 20) * 60 / 79), 20, 80, 50),
+    "별명": s.nickname || "", "키(cm)": s.heightCm || "", "몸무게(kg)": s.weightKg || "", "선호 보직": s.prefTask || "",
+    "겸임 보직(코치·쉼표로 최대 3개)": subsOf(s).join(", "), "자동 연장(코치)": s.autoExtend === false ? "아니오" : "예"
   };
 }
 function rosterPlayerGrade(p) {
   if (p.level === "군보류") return "군보류";
+  if (p.level === "IL") return "IL";
   return p.level === "1군" && !p.isDevelopmental ? "1군" : "2군";
 }
 function exportRosterXlsx() {
   if (!state || !Array.isArray(state.teams) || !state.teams.length) { notify("내보낼 로스터가 없습니다."); return; }
-  const head = [...ROSTER_XLSX_COLS.map(c => c[0]), ...ROSTER_EXPORT_RATING_KEYS];
-  const widths = [...ROSTER_XLSX_COLS.map(c => c[1]), ...ROSTER_EXPORT_RATING_KEYS.map(() => 8)];
+  const head = ROSTER_ALL_COLS.map(c => c[0]);
+  const widths = ROSTER_ALL_COLS.map(c => c[1]);
   const ci = name => head.indexOf(name);
-  const textCols = ["생년월일", "이름", "출신고교", "출신대학"].map(ci);
+  const textCols = ["생년월일", "이름", "출신고교", "출신대학", "별명", "계약 메모"].map(ci);
+  const lists = rosterXlsxLists(head);
   const toRow = o => head.map(h => o[h] ?? "");
-  const lvOrder = { "1군": 0, "2군": 1, "군보류": 3 };
+  const lvOrder = { "1군": 0, "2군": 1, "IL": 2, "군보류": 3 };
   const sheets = [];
   state.teams.forEach((team, i) => {
     const rows = [head];
@@ -15197,12 +15354,12 @@ function exportRosterXlsx() {
     const st2 = typeof getSecondTeamForFirstTeam === "function" ? getSecondTeamForFirstTeam(team) : null;
     ((st2 && st2.staffList) || []).forEach(s => rows.push(toRow(rosterExportCoachRow(s, "2군 코치"))));
     const name = i < DEFAULT_TEAM_PRESETS.length ? rosterSheetName(i) : String(team.name).slice(0, 31);
-    sheets.push({ name, xml: xlsxSheetXml(rows, { header: true, widths, textCols }) });
+    sheets.push({ name, xml: xlsxSheetXml(rows, { header: true, widths, textCols, lists: lists(ROSTER_GRADE_TEAM) }) });
   });
   const fa = [head];
   (state.freeAgentPool || []).forEach(e => { if (e && e.player) fa.push(toRow(rosterExportPlayerRow(e.player, "자유계약 선수"))); });
   (state.coachFA || []).forEach(e => { if (e && e.staff) fa.push(toRow(rosterExportCoachRow(e.staff, "자유계약 코치"))); });
-  sheets.push({ name: "자유계약선수", xml: xlsxSheetXml(fa, { header: true, widths, textCols }) });
+  sheets.push({ name: "자유계약선수", xml: xlsxSheetXml(fa, { header: true, widths, textCols, lists: lists(ROSTER_GRADE_FA) }) });
   const blob = buildXlsx(sheets);
   const d = typeof getCurrentSeasonDate === "function" ? getCurrentSeasonDate() : null;
   const tag = d ? formatYmd(d).replace(/-/g, "") : String(state.seasonYear || "");
@@ -15381,6 +15538,7 @@ function buildCoachFromRosterRow(row, team, idx, usedNames, seasonYear) {
   if (sk !== null) s.skill = clampInt(Math.round(20 + (clampInt(sk, 20, 80, 50) - 20) * 79 / 60), 20, 99, 60);
   s.ratings = null;
   ensureCoachRatings(s);
+  applyCoachExtraFields(s, row);
   return s;
 }
 const isCoachGrade = g => /코치|감독|스태프/.test(String(g || ""));
@@ -15609,6 +15767,7 @@ function overwritePlayerFromRow(p, row, team) {
   p.pitching = Math.round((p.stuff + p.movement + p.control) / 3);
   if (pitcher) p.pitches = normalizePitches(p.pitches, p.stuff, true);
   enforceThrowRule(p);
+  applyRosterExtraFields(p, row);
 }
 function overwriteCoachFromRow(s, row, team) {
   const q = buildCoachFromRosterRow(row, team, 0, new Set(), state.seasonYear);
@@ -15624,6 +15783,7 @@ function overwriteCoachFromRow(s, row, team) {
   if (has("연봉")) s.salaryWon = q.salaryWon;
   if (has("계약기간")) s.contractYears = q.contractYears;
   if (has("코치역량")) { s.skill = q.skill; s.ratings = null; ensureCoachRatings(s); }
+  applyCoachExtraFields(s, row);
 }
 function overwriteGameWithRoster(groups) {
   const { byTeam, faRows } = groups;
