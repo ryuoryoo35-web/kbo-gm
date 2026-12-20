@@ -768,8 +768,12 @@ const JERSEY_HASH = "#";
 const isHashJersey = v => String(v ?? "").trim() === JERSEY_HASH;
 const numText = o => (o && isHashJersey(o.number) ? JERSEY_HASH : `#${o ? o.number : ""}`);
 const jerseyInputVal = o => String(o.number ?? "");
+// 00 · 01 ~ 09: 앞자리 0을 살린 번호는 문자열로 보관 (0과 00, 1과 01은 서로 다른 번호)
+const isZeroJersey = v => typeof v === "string" && /^0\d$/.test(v.trim());
+const jerseyKey = v => { if (isHashJersey(v)) return JERSEY_HASH; if (isZeroJersey(v)) return String(v).trim(); const n = parseInt(v, 10); return Number.isNaN(n) ? "" : String(n); };
 function clampJerseyNumber(val, fallback = 1) {
   val = String(val ?? "").replace(/#/g, "").trim();
+  if (/^0\d$/.test(val)) return val;
   const n = parseInt(val, 10);
   if (Number.isNaN(n)) return fallback;
   return Math.max(0, Math.min(200, n));
@@ -1433,7 +1437,7 @@ function ensurePlayerShape(player, idx, team = null) {
     ? calcInitialSalaryWon(player, player.squad === "FIRST")
     : Math.max(MIN_SALARY_WON, parsedSal);
 
-  if (!isHashJersey(player.number) && (typeof player.number !== "number" || Number.isNaN(player.number) || player.number < 0 || player.number > 200)) {
+  if (!isHashJersey(player.number) && !isZeroJersey(player.number) && (typeof player.number !== "number" || Number.isNaN(player.number) || player.number < 0 || player.number > 200)) {
     player.number = team ? pickAvailableNumberForStaffOrPlayer(team, idx + 1, player.id) : (idx + 1);
   }
   return player;
@@ -6469,7 +6473,7 @@ function retireCeremonyWorthy(p, t) {
 function holdRetirementCeremony(p, t, year) {
   const nums = ensureTeamRetiredNumbers(t, t.id);
   const n = parseInt(p.number, 10);
-  const can = n >= 1 && n <= 99 && !nums.includes(n);
+  const can = typeof p.number === "number" && n >= 1 && n <= 99 && !nums.includes(n);
   if (can) { nums.push(n); nums.sort((a, b) => a - b); }
   if (!Array.isArray(t.retiredNumberInfo)) t.retiredNumberInfo = [];
   if (can) t.retiredNumberInfo.push({ num: n, name: p.name, pos: p.pos, year });
@@ -7038,7 +7042,7 @@ function teamNumberHolders(team) {
   ];
 }
 function teamNumberOwner(team, num, excludeObj = null) {
-  const h = teamNumberHolders(team).find(x => x.o !== excludeObj && x.o.role !== GM_ROLE && parseInt(x.o.number, 10) === num);
+  const h = teamNumberHolders(team).find(x => x.o !== excludeObj && x.o.role !== GM_ROLE && !isHashJersey(x.o.number) && jerseyKey(x.o.number) === jerseyKey(num));
   return h ? h.o : null;
 }
 function numberOwnerText(team, o) {
@@ -7046,10 +7050,12 @@ function numberOwnerText(team, o) {
   return isStaff ? `${o.role} ${o.name}` : `${posKorean(o)} ${o.name} 선수`;
 }
 function pickAvailableNumberForStaffOrPlayer(team, preferredNum, excludeId = null) {
-  const blocked = new Set(team.id !== undefined ? ensureTeamRetiredNumbers(team, team.id) : []);
-  teamNumberHolders(team).forEach(({ o }) => { if (o.id !== excludeId && o.role !== GM_ROLE) blocked.add(parseInt(o.number, 10)); });
+  const blockedK = new Set((team.id !== undefined ? ensureTeamRetiredNumbers(team, team.id) : []).map(String));
+  teamNumberHolders(team).forEach(({ o }) => { if (o.id !== excludeId && o.role !== GM_ROLE) blockedK.add(jerseyKey(o.number)); });
+  const blocked = { has: n => blockedK.has(jerseyKey(n)) };
   let candidate = clampJerseyNumber(preferredNum, 1);
   if (!blocked.has(candidate)) return candidate;
+  if (isZeroJersey(candidate)) candidate = parseInt(candidate, 10) || 1;
   // 이적·입단 때 원래 번호가 막혀 있으면: 그보다 큰 수 중 가장 가까운 빈 번호 (99까지) → 없으면 아래쪽 가장 가까운 번호 → 100번 이상
   for (let n = candidate + 1; n <= 99; n++) if (!blocked.has(n)) return n;
   for (let n = Math.min(candidate, 100) - 1; n >= 1; n--) if (!blocked.has(n)) return n;
@@ -7057,8 +7063,10 @@ function pickAvailableNumberForStaffOrPlayer(team, preferredNum, excludeId = nul
   return candidate;
 }
 function pickStaffNumber(team, preferredNum, excludeId = null) {
-  const blocked = new Set(ensureTeamRetiredNumbers(team, team.id));
-  teamNumberHolders(team).forEach(({ o }) => { if (o.id !== excludeId && o.role !== GM_ROLE) blocked.add(parseInt(o.number, 10)); });
+  const blockedK = new Set(ensureTeamRetiredNumbers(team, team.id).map(String));
+  teamNumberHolders(team).forEach(({ o }) => { if (o.id !== excludeId && o.role !== GM_ROLE) blockedK.add(jerseyKey(o.number)); });
+  const blocked = { has: n => blockedK.has(jerseyKey(n)) };
+  if (isZeroJersey(preferredNum) && !blocked.has(preferredNum)) return String(preferredNum).trim();
   const pref = parseInt(preferredNum, 10);
   if (pref >= 70 && pref <= 99) {
     // 선수와 같은 규칙: 원래 번호 → 그보다 큰 수 중 가장 가까운 빈 번호 → 아래쪽 가장 가까운 번호
@@ -7073,20 +7081,21 @@ function pickStaffNumber(team, preferredNum, excludeId = null) {
 // 겹치는 번호 정리: 선수 번호는 그대로 두고 코치가 비어 있는 번호로 옮김
 function fixTeamNumberConflicts(team) {
   if (!team || !Array.isArray(team.roster)) return 0;
-  const used = new Set(ensureTeamRetiredNumbers(team, team.id));
-  team.roster.forEach(p => used.add(parseInt(p.number, 10)));
+  const usedK = new Set(ensureTeamRetiredNumbers(team, team.id).map(String));
+  const used = { has: n => usedK.has(jerseyKey(n)), add: n => usedK.add(jerseyKey(n)) };
+  team.roster.forEach(p => { if (!isHashJersey(p.number)) used.add(p.number); });
   let moved = 0;
   teamNumberHolders(team).filter(x => x.kind === "staff" && x.o.role !== GM_ROLE).forEach(({ o }) => {
     const n = parseInt(o.number, 10);
     if (isHashJersey(o.number)) return;
-    if (Number.isNaN(n) || used.has(n)) {
+    if (Number.isNaN(n) || used.has(o.number)) {
       let pick = null;
       for (let k = 70; k <= 99 && pick === null; k++) if (!used.has(k)) pick = k;
       for (let k = 100; k <= 200 && pick === null; k++) if (!used.has(k)) pick = k;
       o.number = pick === null ? n : pick;
       moved++;
     }
-    used.add(parseInt(o.number, 10));
+    used.add(o.number);
   });
   return moved;
 }
@@ -14939,6 +14948,7 @@ function buildPlayerFromRosterRow(row, team, idx, usedNames, seasonYear) {
   const num = numOrNull(row["등번호"]);
   if (num !== null && num >= 0 && num <= 200) p.number = Math.round(num);
   else if (isHashJersey(row["등번호"])) p.number = JERSEY_HASH;
+  if (/^0\d$/.test(String(row["등번호"] ?? "").trim())) p.number = String(row["등번호"]).trim();
 
   const bd = /^(\d{4})[-./]?(\d{1,2})?[-./]?(\d{1,2})?/.exec(String(row["생년월일"] || "").trim());
   if (bd) {
@@ -15221,7 +15231,7 @@ function downloadRosterTemplate() {
   const head = ROSTER_ALL_COLS.map(c => c[0]);
   const widths = ROSTER_ALL_COLS.map(c => c[1]);
   const ci = name => head.indexOf(name);
-  const textCols = ["생년월일", "이름", "출신고교", "출신대학", "별명", "계약 메모"].map(ci);
+  const textCols = ["생년월일", "이름", "등번호", "출신고교", "출신대학", "별명", "계약 메모"].map(ci);
   const listsFor = rosterXlsxLists(head);
   const guide = [
     ["KBO GM 로스터 양식 안내"],
@@ -15340,7 +15350,7 @@ function exportRosterXlsx() {
   const head = ROSTER_ALL_COLS.map(c => c[0]);
   const widths = ROSTER_ALL_COLS.map(c => c[1]);
   const ci = name => head.indexOf(name);
-  const textCols = ["생년월일", "이름", "출신고교", "출신대학", "별명", "계약 메모"].map(ci);
+  const textCols = ["생년월일", "이름", "등번호", "출신고교", "출신대학", "별명", "계약 메모"].map(ci);
   const lists = rosterXlsxLists(head);
   const toRow = o => head.map(h => o[h] ?? "");
   const lvOrder = { "1군": 0, "2군": 1, "IL": 2, "군보류": 3 };
@@ -15520,6 +15530,7 @@ function buildCoachFromRosterRow(row, team, idx, usedNames, seasonYear) {
   const num = numOrNull(row["등번호"]);
   if (num !== null && num >= 0 && num <= 200) s.number = Math.round(num);
   else if (isHashJersey(row["등번호"])) s.number = JERSEY_HASH;
+  if (/^0\d$/.test(String(row["등번호"] ?? "").trim())) s.number = String(row["등번호"]).trim();
   const bd = /^(\d{4})[-./]?(\d{1,2})?[-./]?(\d{1,2})?/.exec(String(row["생년월일"] || "").trim());
   if (bd) s.birthDate = `${bd[1]}-${String(bd[2] || 1).padStart(2, "0")}-${String(bd[3] || 1).padStart(2, "0")}`;
   const nat = String(row["국적"] || "").trim();
