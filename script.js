@@ -2229,20 +2229,21 @@ function franchiseSeasons(p, team) {
   return Math.max(0, state.seasonYear - since + 1);
 }
 function franchiseEligible(p, team) {
+  if (p && p.franchiseBlock) return false;
   return !!p && !p.isForeign && !p.asiaQuota && !p.isDevelopmental && franchiseSeasons(p, team) >= FRANCHISE_MIN_SEASONS;
 }
 function franchisePlayerOf(team) {
   if (!team || (state.seasonYear || 0) < FRANCHISE_RULE_YEAR) return null;
   const roster = team.roster || [];
   const set = roster.find(p => String(p.id) === String(team.franchisePlayerId));
-  if (set && franchiseEligible(set, team) && !isCapExemptPlayer(set)) return set;
+  if (set && !set.franchiseBlock && (franchiseEligible(set, team) || set.franchiseForce) && !isCapExemptPlayer(set)) return set;
   if (team.isUser && team.franchisePlayerId === "NONE") return null;
   return roster.filter(p => !isCapExemptPlayer(p) && franchiseEligible(p, team))
     .sort((a, b) => capAmountWon(b) - capAmountWon(a))[0] || null; // 자동: 캡 반영 금액 최고 대상자
 }
 function franchiseIdCached(team) {
   if (!team || !team.roster || (state.seasonYear || 0) < FRANCHISE_RULE_YEAR) return null;
-  const k = `${state.seasonYear}|${calDay()}|${team.franchisePlayerId}|${team.roster.length}`;
+  const k = `fr3|${state.seasonYear}|${calDay()}|${team.franchisePlayerId}|${team.roster.length}`; // 판정 규칙이 바뀌면 접두어를 바꿔 저장된 캐시를 무효화
   if (team._frKey !== k) { const fr = franchisePlayerOf(team); team._frKey = k; team._frId = fr ? fr.id : null; }
   return team._frId;
 }
@@ -7644,6 +7645,11 @@ function renderPlayerDetailPage() {
     setVal("pAdvNumber", p.number);
     setVal("pAdvPos", normalizePos(p.pos));
     setVal("pAdvSquad", p.level === "1군" ? "1군" : p.level === "IL" ? "IL" : p.level === "군보류" ? "군보류" : "2군");
+    {
+      const frNow = franchisePlayerOf(team);
+      setVal("pAdvFranchise", p.franchiseBlock ? "BLOCK" : (String(team.franchisePlayerId) === String(p.id) && p.franchiseForce) || (frNow && frNow.id === p.id && String(team.franchisePlayerId) === String(p.id)) ? "SET" : "AUTO");
+      setText("pAdvFranchiseHint", `지금 ${team.name} 프랜차이즈: ${frNow ? `${frNow.name}${frNow.id === p.id ? " (이 선수)" : ""}` : "없음"} · 이 선수 같은 팀 ${franchiseSeasons(p, team)}시즌${p.isForeign || p.asiaQuota ? " · 외국인은 대상 아님" : ""}`);
+    }
     setVal("pAdvIlType", String(p.injury ? (injuryIl(p.injury, p) || injuryRec(p.injury)) : 10));
     setVal("pAdvInjDays", p.injury ? Math.max(0, p.injury.daysLeft || 0) : 10);
     setVal("pAdvInjName", p.injury ? injuryName(p.injury) : "");
@@ -7804,6 +7810,25 @@ function savePlayerAdvancedEditor() {
   if (["L", "R", "S"].includes(batsVal)) p.bats = batsVal;
 
   PLAYER_ADV_FIELDS.forEach(([id, key, min, max]) => { p[key] = clampInt(getVal(id), min, max, p[key]); });
+  // 프랜차이즈 선수: 자동 / 지정 / 제외
+  {
+    const fv = getVal("pAdvFranchise", "AUTO");
+    const isSet = String(team.franchisePlayerId) === String(p.id);
+    if (fv === "SET") {
+      if (p.isForeign || p.asiaQuota) notify("외국인·아시아쿼터 선수는 프랜차이즈 선수로 지정할 수 없어요.");
+      else {
+        team.roster.forEach(x => { if (x !== p) delete x.franchiseForce; });
+        p.franchiseForce = true; delete p.franchiseBlock; team.franchisePlayerId = p.id;
+      }
+    } else if (fv === "BLOCK") {
+      p.franchiseBlock = true; delete p.franchiseForce;
+      if (isSet) team.franchisePlayerId = team.isUser ? null : null;
+    } else {
+      delete p.franchiseBlock; delete p.franchiseForce;
+      if (isSet) team.franchisePlayerId = null;
+    }
+    team._frKey = null;
+  }
   { const parsed = parseCareerLogText(getVal("pAdvCareerLog")); if (parsed) p.careerLog = parsed; }
 
   const nextPitches = createEmptyPitches();

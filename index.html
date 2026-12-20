@@ -7,7 +7,7 @@
   <meta name="color-scheme" content="dark" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=6.24.2" />
+  <link rel="stylesheet" href="style.css?v=6.24.3" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -968,6 +968,15 @@
                 <option value="군보류" disabled>군보류 (병역 복무 · 병역 칸에서 지정)</option>
               </select>
             </div>
+            <div class="field">
+              <label for="pAdvFranchise">프랜차이즈 선수 (샐러리캡 50% 반영 · 팀당 1명)</label>
+              <select id="pAdvFranchise">
+                <option value="AUTO">자동 (같은 팀 7시즌 이상이면 대상)</option>
+                <option value="SET">프랜차이즈 선수로 지정</option>
+                <option value="BLOCK">대상에서 제외</option>
+              </select>
+              <div class="sub-info" id="pAdvFranchiseHint"></div>
+            </div>
             <div class="field" id="pAdvIlBox" style="display:none;">
               <label for="pAdvIlType">부상자 명단 종류 · 회복까지 남은 일수 · 부상명</label>
               <div class="hstack">
@@ -1295,6 +1304,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=6.24.2" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=6.24.3" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>
