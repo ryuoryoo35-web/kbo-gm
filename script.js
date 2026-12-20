@@ -5908,7 +5908,7 @@ function renderPitchingStaff(firstTeam, target, pitchers, rotSize) {
 function clearLineupSlots() {
   const { target } = getActiveLineupTargetTeam();
   ensureLineupSlots(target);
-  target.lineups[activeBatterSplit] = createEmptyLineupSlots();
+  target.lineups[activeBatterSplit] = createEmptyLineupSlots().map(sl => ({ ...sl, pos: "" })); // 수비 위치도 공란
   luClearedKey = activeBatterSplit; // 빈 타순을 기본 타순으로 다시 채우지 않음
   renderLineup();
 }
@@ -6063,6 +6063,7 @@ function updateBatterSlot(idx, nextPlayerId, nextPos) {
 
   slots[idx] = cur;
   saveToStorage();
+  renderLineup(); // 타(좌/우)·타율 등 칸도 바로 갱신
   refreshLineupSaveBar();
 }
 
