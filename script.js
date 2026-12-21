@@ -14608,6 +14608,28 @@ function livePick(id) {
   renderLiveGame();
 }
 
+// 대수비: 수비 중 야수를 벤치 야수로 바꿈 (타순·수비 위치를 그대로 이어받음)
+let liveDefTarget = null;
+function livePickDefense(id) {
+  const g = live; if (!g) return;
+  const user = liveUserSide(g);
+  if (liveBatSide(g) === user) return;
+  const old = user.order.find(p => String(p.id) === String(liveDefTarget));
+  const np = user.team.roster.find(p => String(p.id) === String(id));
+  if (!old || !np || user.used.has(np.id) || isPitcherPos(np.pos)) return;
+  const pos = liveDefPos(user, old);
+  const oi = user.order.indexOf(old);
+  user.order[oi] = np;
+  user.def.delete(old.id);
+  user.def.set(np.id, pos);
+  user.used.add(np.id);
+  liveBatLine(user, np);
+  livePush(g, `대수비: ${posKorean({ pos })} ${esc(old.name)} → ${esc(np.name)}`, "is-sub");
+  livePicker = null; liveDefTarget = null;
+  g.notice = "";
+  renderLiveGame();
+}
+
 // 대주자: 베이스의 주자를 벤치 야수로 바꾸고 타순·수비 위치도 이어받음 (실점 책임 투수는 그대로)
 function livePickRunner(baseIdx, id) {
   const g = live;
@@ -15054,6 +15076,7 @@ function liveControls(g) {
       btn("liveTactic('PICK')", b3 ? "견제 (3루)" : b2 ? "견제 (2루)" : b1 ? "견제 (1루)" : "견제", !!(b1 || b2 || b3)),
       btn("liveTactic('VISIT')", "마운드 방문", liveCanVisit(g)),
       btn("liveOpenPicker('PITCH')", "투수 교체", true, livePicker === "PITCH" ? "is-on" : ""),
+      btn("liveOpenPicker('DEF')", "대수비", true, livePicker === "DEF" ? "is-on" : ""),
       g.notice.startsWith("투수 교체") ? btn("liveTactic('KEEP')", "그대로 간다") : ""
     ];
   }
@@ -15084,6 +15107,19 @@ function livePickerHtml(g) {
     return bases.map(i => `<div class="lv-pick-head">${i + 1}루 주자 <b>${esc(g.bases[i].p.name)}</b> <span class="sub-info">주력 ${toScale20To80(g.bases[i].p.speed || 50)}</span> → 대주자</div>` + bench.map(p =>
       `<button class="lv-pick" onclick="livePickRunner(${i},'${p.id}')"><b>${esc(p.name)}</b> <span class="sub-info">${posKorean(p)} · 도루 ${(p.stats && p.stats.sb) || 0}</span>
        <span>${liveRatingChip("주력", toScale20To80(p.speed || 50))}${liveRatingChip("수비", toScale20To80(Math.round(((p.glove || 50) + (p.range || 50) + (p.arm || 50)) / 3)))}</span></button>`).join("")).join("");
+  }
+  if (livePicker === "DEF") {
+    if (liveBatSide(g) === user) return `<div class="sub-info">대수비는 수비할 때 쓸 수 있어요.</div>`;
+    const fielders = user.order.filter(p => liveDefPos(user, p) !== "DH");
+    if (!fielders.find(p => String(p.id) === String(liveDefTarget))) liveDefTarget = fielders[0] && fielders[0].id;
+    const tgt = fielders.find(p => String(p.id) === String(liveDefTarget));
+    const pos = tgt ? liveDefPos(user, tgt) : "";
+    const defOf = (p) => p.pos === pos ? 99 : ((p.posRatings || {})[pos] || 0);
+    const bench = user.team.roster.filter(p => p.level === "1군" && !isPitcherPos(p.pos) && !user.used.has(p.id)).sort((a, c) => defOf(c) - defOf(a));
+    const sel = `<div class="lv-pick-head">바꿀 야수 <select id="liveDefTargetSel" onchange="liveDefTarget=this.value;renderLiveGame()">${fielders.map(p => `<option value="${esc(String(p.id))}" ${p === tgt ? "selected" : ""}>${posKorean({ pos: liveDefPos(user, p) })} · ${esc(p.name)}</option>`).join("")}</select> → 대수비</div>`;
+    if (!bench.length) return sel + `<div class="sub-info">벤치에 남은 야수가 없습니다.</div>`;
+    return sel + bench.map(p => `<button class="lv-pick" onclick="livePickDefense('${p.id}')"><b>${esc(p.name)}</b> <span class="sub-info">${posKorean(p)} · ${liveHand(p)}타 · 타율 ${liveSeasonBat(p).avg}</span>
+       <span>${liveRatingChip(posKorean({ pos }) + " 수비", toScale20To80(Math.max(20, defOf(p))))}${liveRatingChip("포구", toScale20To80(p.glove || 50))}${liveRatingChip("어깨", toScale20To80(p.arm || 50))}</span></button>`).join("");
   }
   if (livePicker === "PITCH") {
     const pen = liveBullpen(g, user).sort((a, c) => (a.inRotation - c.inRotation) || pitcherOvr(c.p) - pitcherOvr(a.p));
