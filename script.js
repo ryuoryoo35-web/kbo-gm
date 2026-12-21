@@ -1184,9 +1184,61 @@ function pickHighSchoolForRegion(region) {
   const used = collectUsedSchools();
   const same = used.hs[r] || [];
   if (same.length) return same[rand(0, same.length - 1)];
-  if (used.all.length >= 5) return used.all[rand(0, used.all.length - 1)];
   const list = schools.highSchoolsByRegion[r];
   return list[rand(0, list.length - 1)];
+}
+
+/* ---------- 고교 지역 관리: 학교 → 지역 (연고 기준) · 출생지는 따로 ---------- */
+// 학교 이름으로 지역 찾기: ① 고교 목록(지역별) ② 리그에 입력된 선수·코치의 학교 지역
+function schoolRegionOf(name) {
+  const n = String(name || "").trim();
+  if (!n || n === "해외") return n === "해외" ? "-" : null;
+  const hs = ensureLeagueSchools().highSchoolsByRegion;
+  for (const r of REGIONS) if ((hs[r] || []).includes(n)) return r;
+  const used = collectUsedSchools().hs;
+  for (const r of REGIONS) if ((used[r] || []).includes(n)) return r;
+  return null;
+}
+// 고교 목록에 학교 추가 (다른 지역에 있으면 옮김)
+function registerSchool(name, region) {
+  const n = String(name || "").trim();
+  if (!n || n === "해외" || !REGIONS.includes(region) || AUTO_SCHOOL_RE.test(n)) return;
+  const hs = ensureLeagueSchools().highSchoolsByRegion;
+  REGIONS.forEach(r => { if (r !== region && Array.isArray(hs[r]) && hs[r].includes(n)) hs[r] = hs[r].filter(x => x !== n); });
+  if (!hs[region].includes(n)) hs[region] = [...hs[region].filter(x => !AUTO_SCHOOL_RE.test(x)), n];
+  usedSchoolCache = null;
+}
+// 학교 지역 맞추기: 목록에 있는 학교면 그 지역으로, 없으면 지금 지역으로 목록에 등록
+function syncSchoolRegion(x) {
+  if (!x || !x.highSchool) return;
+  if (x.highSchool === "해외") { x.birthRegion = "-"; return; }
+  const hs = ensureLeagueSchools().highSchoolsByRegion;
+  const listed = REGIONS.find(r => (hs[r] || []).includes(x.highSchool));
+  if (listed) x.birthRegion = listed;
+  else if (REGIONS.includes(x.birthRegion)) registerSchool(x.highSchool, x.birthRegion);
+}
+// 출생지: 비어 있으면 학교 지역과 같게 (새로 만든 국내 선수는 12%가 다른 지역 출생 · 야구 유학)
+function ensureBirthPlace(x, fresh = false) {
+  if (!x || (x.birthPlace && (REGIONS.includes(x.birthPlace) || x.birthPlace === "-"))) return;
+  if (x.isForeign || x.birthRegion === "-") { x.birthPlace = "-"; return; }
+  x.birthPlace = fresh && Math.random() < 0.12 ? REGIONS[rand(0, REGIONS.length - 1)] : (REGIONS.includes(x.birthRegion) ? x.birthRegion : "서울");
+}
+const birthPlaceText = x => {
+  if (!x) return "-";
+  const bp = x.birthPlace || (x.isForeign ? "-" : x.birthRegion);
+  return !bp || bp === "-" ? esc(x.isForeign ? (x.nationality || "해외") : "해외") : esc(bp);
+};
+// 예전 세이브: 고교 목록을 리그에 입력된 학교로 채우고(한 번), 출생지를 채움
+function migrateSchoolsV2() {
+  if (!state || state.schoolsV2) return;
+  const hs = ensureLeagueSchools().highSchoolsByRegion;
+  const used = collectUsedSchools().hs;
+  REGIONS.forEach(r => {
+    const real = [...new Set([...(hs[r] || []).filter(x => !AUTO_SCHOOL_RE.test(x)), ...(used[r] || [])])];
+    if (real.length) hs[r] = real;
+  });
+  state.schoolsV2 = true;
+  usedSchoolCache = null;
 }
 
 function pickCollegeRandomly(isCollegeGrad = false) {
@@ -1437,6 +1489,7 @@ function ensurePlayerShape(player, idx, team = null) {
     ? calcInitialSalaryWon(player, player.squad === "FIRST")
     : Math.max(MIN_SALARY_WON, parsedSal);
 
+  ensureBirthPlace(player, !player.birthPlace && (player.startYear || 0) >= (state ? state.seasonYear : 9999));
   if (!isHashJersey(player.number) && !isZeroJersey(player.number) && (typeof player.number !== "number" || Number.isNaN(player.number) || player.number < 0 || player.number > 200)) {
     player.number = team ? pickAvailableNumberForStaffOrPlayer(team, idx + 1, player.id) : (idx + 1);
   }
@@ -2109,6 +2162,7 @@ function ensureTeamStaff(team, usedNames = new Set()) {
   team.staffList.forEach((s, idx) => {
     if (!REGIONS.includes(s.birthRegion) && s.birthRegion !== "-") s.birthRegion = team.homeRegion || "서울";
     if (!s.highSchool) s.highSchool = pickHighSchoolForRegion(s.birthRegion);
+    ensureBirthPlace(s);
     if (s.college === undefined) s.college = pickCollegeRandomly(idx % 2 === 0);
     if (typeof s.coachYears !== "number") s.coachYears = rand(1, 6);
     if (typeof s.leadership !== "number") s.leadership = 60;
@@ -4962,7 +5016,53 @@ function renderActiveTab(tabName) {
 }
 
 // 헤더 + 지금 보이는 화면만 다시 그림 (상세 페이지가 열려 있으면 상세 페이지도 갱신)
+/* ---------- 설정: 고교 목록 관리 ---------- */
+let schoolMgrRegion = "서울";
+function allPeopleForSchools() {
+  const out = [];
+  (state.teams || []).forEach(t => { out.push(...(t.roster || []), ...(t.staffList || [])); });
+  (state.secondTeams || []).forEach(t => out.push(...(t.staffList || [])));
+  ["freeAgents", "freeAgentPool", "waivers", "coachFA"].forEach(k => (state[k] || []).forEach(e => e && (e.player || e.staff) && out.push(e.player || e.staff)));
+  (state.retiredPlayers || []).forEach(x => out.push(x));
+  return out;
+}
+function renderSchoolManager() {
+  if (!byId("schoolMgrBox") || !state) return;
+  const hs = ensureLeagueSchools().highSchoolsByRegion;
+  const cnt = {};
+  allPeopleForSchools().forEach(x => { if (x && x.highSchool) cnt[x.highSchool] = (cnt[x.highSchool] || 0) + 1; });
+  const list = (hs[schoolMgrRegion] || []).filter(x => !AUTO_SCHOOL_RE.test(x));
+  setHtml("schoolMgrBox", `<div class="school-mgr-top">
+      <select id="schoolMgrRegion" aria-label="지역" onchange="schoolMgrRegion=this.value;renderSchoolManager()">${optionsHtml(REGIONS.map(r => [r, `${r} (${(hs[r] || []).filter(x => !AUTO_SCHOOL_RE.test(x)).length})`]), schoolMgrRegion)}</select>
+      <input type="text" id="schoolAddInput" maxlength="24" placeholder="학교 이름 (예: 서울고)" onkeydown="if(event.key==='Enter')addSchoolToRegion()" />
+      <button class="btn-sm" onclick="addSchoolToRegion()">추가</button>
+    </div>
+    <div class="school-chips">${list.length ? list.map(n => `<span class="school-chip">${esc(n)} <span class="sub-info">${cnt[n] || 0}명</span><button class="chip-x" aria-label="${esc(n)} 삭제" onclick="removeSchoolFromRegion('${esc(n).replace(/'/g, "&#39;")}')">✕</button></span>`).join("") : `<span class="sub-info">등록된 학교가 없습니다. (선수를 새로 만들 때는 기본 이름을 씁니다)</span>`}</div>`);
+}
+function addSchoolToRegion() {
+  const name = String(getVal("schoolAddInput", "") || "").trim();
+  if (!name) return;
+  if (AUTO_SCHOOL_RE.test(name)) { notify("'○○고1'처럼 끝이 숫자인 이름은 자동 이름과 겹쳐서 쓸 수 없어요."); return; }
+  const prev = schoolRegionOf(name);
+  registerSchool(name, schoolMgrRegion);
+  // 이미 그 학교 출신인 선수·코치는 학교 지역(출신지역)을 새 지역으로
+  let moved = 0;
+  allPeopleForSchools().forEach(x => { if (x && x.highSchool === name && x.birthRegion !== schoolMgrRegion) { x.birthRegion = schoolMgrRegion; moved++; } });
+  saveNow();
+  renderSchoolManager();
+  notify(`${schoolMgrRegion}에 ${name}을(를) 등록했어요.${prev && prev !== schoolMgrRegion && prev !== "-" ? ` (${prev}에서 옮김)` : ""}${moved ? `\n이 학교 출신 ${moved}명의 출신지역을 ${schoolMgrRegion}(으)로 바꿨어요.` : ""}`);
+}
+function removeSchoolFromRegion(name) {
+  const hs = ensureLeagueSchools().highSchoolsByRegion;
+  hs[schoolMgrRegion] = (hs[schoolMgrRegion] || []).filter(x => x !== name);
+  if (!hs[schoolMgrRegion].length) hs[schoolMgrRegion] = [`${schoolMgrRegion}고1`, `${schoolMgrRegion}고2`, `${schoolMgrRegion}고3`];
+  usedSchoolCache = null;
+  saveNow();
+  renderSchoolManager();
+}
+
 function renderAll() {
+  migrateSchoolsV2();
   if (!state) return;
   try { ensureAllScouters(); ensureStaffRulesOnce(); ensureOpBudgetOnce(); ensureCapRuleOnce(); ensureSecondHomeOnce(); futuresExtraTeams(); } catch (e) { console.error(e); }
   applyThemeFromState();
@@ -6708,6 +6808,7 @@ function renderLogs() {
 }
 
 function renderSettings() {
+  renderSchoolManager();
   const rules = ensureRulesShape(state.rules);
   setVal("ruleCapUpperEok", Math.round(rules.capUpperWon / 100000000));
   setVal("ruleCapLowerEok", Math.round(rules.capLowerWon / 100000000));
@@ -6883,9 +6984,15 @@ function populateAllSelects() {
   setHtml("tOwnerGoal", optionsHtml(Object.entries(OWNER_GOALS).map(([k, g]) => [k, `${g.label} — ${g.desc}`])));
   setHtml("tOwnerSpend", optionsHtml(Object.entries(OWNER_SPEND).map(([k, g]) => [k, `${g.label} — ${g.desc}`])));
   setHtml("pBasicBirthRegion", `<option value="-">- (해외)</option>` + regionOpts);
+  ["pBasicBirthPlace", "sBasicBirthPlace"].forEach(id => setHtml(id, `<option value="-">해외</option>` + regionOpts));
   setHtml("sBasicBirthRegion", `<option value="-">- (해외)</option>` + regionOpts);
 }
 
+// 고교 칸에 목록에 있는 학교를 적으면 학교 지역을 자동으로 맞춤
+function onSchoolInput(regionSelectId, hsInputId) {
+  const r = schoolRegionOf(getVal(hsInputId, ""));
+  if (r && r !== getVal(regionSelectId)) setVal(regionSelectId, r);
+}
 function syncSchoolSelectsByRegion(regionSelectId, hsSelectId, selectedSchool = null) {
   const regEl = byId(regionSelectId);
   const hsEl = byId(hsSelectId);
@@ -7263,6 +7370,7 @@ function renderPlayerProfileHtml(p, team) {
   const personal = pdKv([
     ["나이", `${p.age}세${p.birthDate ? ` (${esc(p.birthDate)})` : ""}`],
     [foreign ? "국적" : "출신", foreign ? esc(p.nationality || "외국") : `${esc(p.birthRegion)} · ${esc(p.highSchool)}${p.college ? ` · ${esc(p.college)}` : " (고졸)"}`],
+    ...(foreign ? [] : [["출생지", birthPlaceText(p)]]),
     ["투타", handText(p)],
     ["소속", `${esc(team.name)} (${p.level})`],
     ["연봉", `${salaryText(p)}`],
@@ -7628,6 +7736,7 @@ function renderPlayerDetailPage() {
   setVal("pBasicThrows", (p.throws === "L" ? "L" : "R") + (p.armSlot === "UNDER" ? "U" : ""));
   setVal("pBasicBats", ["L", "R", "S"].includes(p.bats) ? p.bats : "R");
   setVal("pBasicBirthRegion", p.birthRegion || "서울");
+  ensureBirthPlace(p); setVal("pBasicBirthPlace", p.birthPlace || "-");
   syncSchoolSelectsByRegion("pBasicBirthRegion", "pBasicHighSchool", p.highSchool || "");
   setVal("pBasicCollege", p.college || "");
   setVal("pBasicOrigin", p.nationality || "대한민국");
@@ -7697,6 +7806,8 @@ function savePlayerBasicEditor() {
   const region = getVal("pBasicBirthRegion", p.birthRegion);
   if (REGIONS.includes(region) || region === "-") p.birthRegion = region;
   p.highSchool = getVal("pBasicHighSchool").trim() || p.highSchool;
+  { const bp = getVal("pBasicBirthPlace", p.birthPlace); if (REGIONS.includes(bp) || bp === "-") p.birthPlace = bp; }
+  syncSchoolRegion(p);
   p.college = getVal("pBasicCollege", p.college || "").trim() || null;
   p.nationality = getVal("pBasicOrigin", p.nationality) || p.nationality;
   p.isForeign = p.nationality !== "대한민국";
@@ -7956,6 +8067,7 @@ function renderStaffDetailPage() {
       ["소속", esc(teamLabel)],
       ["나이", `${age}세${staff.birthDate ? ` (${esc(staff.birthDate)})` : ""}`],
       ["출신", `${esc(staff.birthRegion || "-")} · ${esc(staff.highSchool || "-")}${staff.college ? ` · ${esc(staff.college)}` : ""}`],
+      ["출생지", birthPlaceText(staff)],
       ["국적", esc(staff.nationality || "대한민국")],
       ["선수 시절", fp ? `${esc(posKorean({ pos: fp.pos }))} · ${esc(fp.team)} · ${fp.seasons}시즌${fp.awards ? ` · 수상 ${fp.awards}회` : ""}` : "-"],
       ["선호 보직", esc(normalizeStaffPrefTask(staff))],
@@ -8000,6 +8112,7 @@ function renderStaffDetailPage() {
   setVal("sBasicNickname", staff.nickname || "");
   setVal("sBasicBirthDate", staff.birthDate || "1978-01-01");
   setVal("sBasicBirthRegion", staff.birthRegion || "서울");
+  ensureBirthPlace(staff); setVal("sBasicBirthPlace", staff.birthPlace || "-");
   syncSchoolSelectsByRegion("sBasicBirthRegion", "sBasicHighSchool", staff.highSchool);
   setVal("sBasicCollege", staff.college || "");
   setVal("sBasicOrigin", staff.nationality || "대한민국");
@@ -8055,6 +8168,8 @@ function saveStaffBasicEditor() {
   const region = getVal("sBasicBirthRegion", staff.birthRegion);
   if (REGIONS.includes(region) || region === "-") staff.birthRegion = region;
   staff.highSchool = getVal("sBasicHighSchool").trim() || staff.highSchool;
+  { const bp = getVal("sBasicBirthPlace", staff.birthPlace); if (REGIONS.includes(bp) || bp === "-") staff.birthPlace = bp; }
+  syncSchoolRegion(staff);
   staff.college = getVal("sBasicCollege", staff.college || "").trim() || null;
   staff.nationality = getVal("sBasicOrigin", staff.nationality) || staff.nationality;
   staff.heightCm = clampInt(getVal("sBasicHeight"), 155, 220, staff.heightCm);
@@ -15034,6 +15149,7 @@ function buildPlayerFromRosterRow(row, team, idx, usedNames, seasonYear) {
   const reg = normalizeRegionName(row["출신지역"], row["출신고"] || row["고교"] || row["이름"]);
   if (REGIONS.includes(reg) || reg === "-") p.birthRegion = reg;
   if (row["출신고교"]) p.highSchool = String(row["출신고교"]).trim();
+  rosterApplyBirthPlace(p, row);
   if (row["출신대학"] !== undefined && row["출신대학"] !== "") p.college = String(row["출신대학"]).trim();
   const cy = numOrNull(row["계약기간"]);
 
@@ -15080,7 +15196,7 @@ const ROSTER_HAND_LIST = ["우투우타", "우투좌타", "우투양타", "좌�
 // [제목, 너비, 메모]
 const ROSTER_XLSX_COLS = [
   ["구분", 11], ["이름", 10], ["신분", 9], ["등번호", 7], ["포지션", 8], ["보직(코치)", 12], ["생년월일", 12], ["투타", 10], ["국적", 12],
-  ["출신지역", 9], ["출신고교", 12], ["출신대학", 12], ["입단연도", 9], ["연봉(만원·외국인 달러)", 14], ["계약기간", 8], ["코치역량(20~80)", 10],
+  ["출신지역(학교 지역)", 11], ["출생지", 8], ["출신고교", 12], ["출신대학", 12], ["입단연도", 9], ["연봉(만원·외국인 달러)", 14], ["계약기간", 8], ["코치역량(20~80)", 10],
   // 에디터 항목
   ["별명", 9], ["키(cm)", 7], ["몸무게(kg)", 8], ["선호 보직", 10], ["겸임 보직(코치·쉼표로 최대 3개)", 18], ["자동 연장(코치)", 9],
   ["병역", 11], ["복무 형태", 9], ["전역 연도", 8], ["서비스 일수", 8],
@@ -15254,7 +15370,7 @@ function rosterSheetName(i) {
 // 드롭다운 목록 (엑셀 목록은 255자 제한이 있어 짧은 목록만)
 function rosterXlsxLists(head) {
   const ci = name => head.indexOf(name);
-  return grades => [[ci("구분"), grades], [ci("신분"), ROSTER_STATUS_LIST], [ci("포지션"), ROSTER_POS_LIST], [ci("보직(코치)"), [...ALL_STAFF_ROLES]], [ci("투타"), ROSTER_HAND_LIST], [ci("국적"), NATIONALITIES], [ci("출신지역"), ["-", ...REGIONS]],
+  return grades => [[ci("구분"), grades], [ci("신분"), ROSTER_STATUS_LIST], [ci("포지션"), ROSTER_POS_LIST], [ci("보직(코치)"), [...ALL_STAFF_ROLES]], [ci("투타"), ROSTER_HAND_LIST], [ci("국적"), NATIONALITIES], [ci("출신지역(학교 지역)"), ["-", ...REGIONS]], [ci("출생지"), ["해외", ...REGIONS]],
     [ci("선호 보직"), [...PREF_TASKS, ...STAFF_PREF_TASKS]], [ci("자동 연장(코치)"), ["예", "아니오"]], [ci("병역"), MILITARY_VALUES], [ci("복무 형태"), ROSTER_MIL_BRANCHES],
     [ci("계약 형태"), ROSTER_CT_KINDS], [ci("IL 종류(10/60)"), ["10", "60"]]].filter(x => x[0] >= 0);
 }
@@ -15281,7 +15397,8 @@ function downloadRosterTemplate() {
     ["8. 에디터에서 고칠 수 있는 항목도 모두 적을 수 있습니다 (비우면 자동). 별명·키·몸무게·선호 보직·병역(복무중이면 복무 형태·전역 연도)·서비스 일수,"],
     ["   계약 형태·계약금·인센티브(연봉과 같은 단위)·연장 옵션·옵트아웃·계약 메모, 부상명·부상 잔여일·IL 종류(구분을 IL로), 능력치(20~99), 구종_(0=안 던짐), 수비_포지션별 숙련, 입단·이적 기록."],
     ["   코치는 선호 보직, 겸임 보직(쉼표로 최대 3개), 자동 연장(예/아니오)도 적을 수 있습니다. [현재 로스터 내보내기]로 받은 파일을 고쳐서 올리면 가장 쉽습니다."],
-    ["9. 실제 선수 이름이 들어간 파일은 공개 저장소(GitHub 등)에 올리지 마세요."],
+    ["9. '출신지역'은 출신 고교가 있는 지역(연고 기준)이고, '출생지'는 실제 태어난 곳입니다. '고교 목록' 탭에 지역별 학교를 적으면, 선수의 출신지역은 학교 지역으로 자동으로 맞춰집니다."],
+    ["10. 실제 선수 이름이 들어간 파일은 공개 저장소(GitHub 등)에 올리지 마세요."],
     [""],
     ["예시 (아래 줄은 불러오지 않습니다)"],
     head
@@ -15296,6 +15413,7 @@ function downloadRosterTemplate() {
   const sheets = [{ name: "안내", xml: xlsxSheetXml(guide, { widths: [14, 10, 9, 7, 8, 12, 12, 10, 12, 9, 12, 12, 9, 14] }) }];
   DEFAULT_TEAM_PRESETS.forEach((_, i) => sheets.push({ name: rosterSheetName(i), xml: xlsxSheetXml([head], { header: true, widths, textCols, lists: listsFor(ROSTER_GRADE_TEAM) }) }));
   sheets.push({ name: "자유계약선수", xml: xlsxSheetXml([head], { header: true, widths, textCols, lists: listsFor(ROSTER_GRADE_FA) }) });
+  sheets.push({ name: "고교 목록", xml: xlsxSheetXml(state && state.teams ? schoolSheetRows() : [["지역", "학교명"]], { header: true, widths: [10, 18], lists: [[0, REGIONS]] }) });
   const blob = buildXlsx(sheets);
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -15321,7 +15439,7 @@ function rosterExportPlayerRow(p, grade) {
   const o = {
     "구분": grade, "이름": p.name, "신분": p.isDevelopmental ? "육성선수" : "정식선수", "등번호": isHashJersey(p.number) ? JERSEY_HASH : (p.number ?? ""), "포지션": p.pos,
     "생년월일": p.birthDate || "", "투타": rosterExportHands(p), "국적": p.nationality || "대한민국",
-    "출신지역": p.birthRegion || "", "출신고교": p.highSchool || "", "출신대학": p.college || "", "입단연도": p.startYear || "",
+    "출신지역(학교 지역)": p.birthRegion || "", "출생지": p.birthPlace === "-" ? "해외" : (p.birthPlace || ""), "출신고교": p.highSchool || "", "출신대학": p.college || "", "입단연도": p.startYear || "",
     "연봉(만원·외국인 달러)": p.isForeign ? Math.round((p.salaryWon || 0) / USD_KRW) : Math.round((p.salaryWon || 0) / 10000),
     "계약기간": p.contract && p.contract.years ? p.contract.years : 1
   };
@@ -15364,7 +15482,7 @@ function rosterExportPlayerRow(p, grade) {
 function rosterExportCoachRow(s, grade) {
   return {
     "구분": grade, "이름": s.name, "등번호": isHashJersey(s.number) ? JERSEY_HASH : (s.number ?? ""), "보직(코치)": s.role,
-    "생년월일": s.birthDate || "", "국적": s.nationality || "대한민국", "출신지역": s.birthRegion || "", "출신고교": s.highSchool || "",
+    "생년월일": s.birthDate || "", "국적": s.nationality || "대한민국", "출신지역(학교 지역)": s.birthRegion || "", "출생지": s.birthPlace === "-" ? "해외" : (s.birthPlace || ""), "출신고교": s.highSchool || "",
     "출신대학": s.college || "", "입단연도": s.startYear || "", "연봉(만원·외국인 달러)": Math.round((s.salaryWon || 0) / 10000),
     "계약기간": s.contractYears || 1, "코치역량(20~80)": clampInt(Math.round(20 + ((s.skill || 55) - 20) * 60 / 79), 20, 80, 50),
     "별명": s.nickname || "", "키(cm)": s.heightCm || "", "몸무게(kg)": s.weightKg || "", "선호 보직": s.prefTask || "",
@@ -15401,6 +15519,7 @@ function exportRosterXlsx() {
   (state.freeAgentPool || []).forEach(e => { if (e && e.player) fa.push(toRow(rosterExportPlayerRow(e.player, "자유계약 선수"))); });
   (state.coachFA || []).forEach(e => { if (e && e.staff) fa.push(toRow(rosterExportCoachRow(e.staff, "자유계약 코치"))); });
   sheets.push({ name: "자유계약선수", xml: xlsxSheetXml(fa, { header: true, widths, textCols, lists: lists(ROSTER_GRADE_FA) }) });
+  sheets.push({ name: "고교 목록", xml: xlsxSheetXml(schoolSheetRows(), { header: true, widths: [10, 18], lists: [[0, REGIONS]] }) });
   const blob = buildXlsx(sheets);
   const d = typeof getCurrentSeasonDate === "function" ? getCurrentSeasonDate() : null;
   const tag = d ? formatYmd(d).replace(/-/g, "") : String(state.seasonYear || "");
@@ -15569,6 +15688,7 @@ function buildCoachFromRosterRow(row, team, idx, usedNames, seasonYear) {
   const reg = normalizeRegionName(row["출신지역"], row["출신고"] || row["고교"] || row["이름"]);
   if (REGIONS.includes(reg) || reg === "-") s.birthRegion = reg;
   if (row["출신고교"]) s.highSchool = String(row["출신고교"]).trim();
+  rosterApplyBirthPlace(s, row);
   if (row["출신대학"] !== undefined) s.college = String(row["출신대학"] || "").trim() || null;
   const sy = numOrNull(row["입단연도"]);
   if (sy && sy > 1970) { s.startYear = Math.round(sy); s.coachYears = Math.max(0, seasonYear - s.startYear); }
@@ -15583,16 +15703,55 @@ function buildCoachFromRosterRow(row, team, idx, usedNames, seasonYear) {
   applyCoachExtraFields(s, row);
   return s;
 }
+// '고교 목록' 탭: [지역, 학교명] → 고교 목록 (적힌 지역은 그 목록으로 바꿈)
+const isSchoolSheetName = n => /고교|고등학교|학교/.test(String(n || ""));
+function schoolSheetRows() {
+  const hs = ensureLeagueSchools().highSchoolsByRegion;
+  const rows = [["지역", "학교명"]];
+  REGIONS.forEach(r => (hs[r] || []).filter(x => !AUTO_SCHOOL_RE.test(x)).forEach(n => rows.push([r, n])));
+  return rows;
+}
+function applySchoolSheet(rows) {
+  if (!Array.isArray(rows) || rows.length < 2) return 0;
+  const head = rows[0].map(normHeader);
+  const ri = head.findIndex(h => /지역/.test(h)), ni = head.findIndex(h => /학교|고교/.test(h));
+  if (ri < 0 || ni < 0) return 0;
+  const byR = {};
+  rows.slice(1).forEach(r => {
+    const reg = normalizeRegionName(String(r[ri] || "").trim(), String(r[ni] || ""));
+    const name = String(r[ni] || "").trim();
+    if (REGIONS.includes(reg) && name) (byR[reg] = byR[reg] || []).push(name);
+  });
+  const hs = ensureLeagueSchools().highSchoolsByRegion;
+  Object.entries(byR).forEach(([r, list]) => {
+    REGIONS.forEach(o => { if (o !== r) hs[o] = (hs[o] || []).filter(x => !list.includes(x)); });
+    hs[r] = [...new Set(list)];
+  });
+  REGIONS.forEach(r => { if (!hs[r] || !hs[r].length) hs[r] = [`${r}고1`, `${r}고2`, `${r}고3`]; });
+  usedSchoolCache = null;
+  return Object.values(byR).reduce((a, l) => a + l.length, 0);
+}
+// 엑셀 행: 출생지 칸 + 학교 지역 맞추기 (학교가 고교 목록에 있으면 그 지역이 우선)
+function rosterApplyBirthPlace(x, row) {
+  syncSchoolRegion(x);
+  const bpRaw = String(row["출생지"] ?? "").trim();
+  if (bpRaw) {
+    const bp = /^(해외|-)$/.test(bpRaw) ? "-" : normalizeRegionName(bpRaw, "");
+    if (REGIONS.includes(bp) || bp === "-") x.birthPlace = bp;
+  }
+}
 const isCoachGrade = g => /코치|감독|스태프/.test(String(g || ""));
 const isFaSheetName = s => /자유계약|FA|free/i.test(String(s || ""));
 
 // 표(행 배열) 묶음 → 새 리그
-function buildLeagueFromRosterGroups(byTeam, faRows) {
+function buildLeagueFromRosterGroups(byTeam, faRows, schoolRows = null) {
   const league = createFreshLeague(GAME_START_YEAR);
   const report = [];
   const prevState = state;
   state = league;
   try {
+    if (schoolRows) { const n = applySchoolSheet(schoolRows); if (n) report.push(`고교 목록 ${n}곳`); }
+    league.schoolsV2 = true;
     byTeam.forEach((teamRows, ti) => {
       const team = league.teams[ti];
       const st = (league.secondTeams || [])[ti];
@@ -15710,8 +15869,10 @@ function buildLeagueFromRosterCsv(text) {
 async function buildLeagueFromRosterXlsx(buf) {
   const sheets = await readXlsxSheets(buf);
   const byTeam = new Map(), faRows = [], skipped = [];
+  let schoolRows = null;
   sheets.forEach(sh => {
     if (!sh.rows.length || /안내/.test(sh.name)) return;
+    if (isSchoolSheetName(sh.name)) { schoolRows = sh.rows; return; }
     const objs = rowsToObjects(sh.rows);
     if (!objs.length) return;
     if (isFaSheetName(sh.name)) { faRows.push(...objs); return; }
@@ -15731,7 +15892,7 @@ async function buildLeagueFromRosterXlsx(buf) {
     byTeam.get(ti).push(...objs);
   });
   if (!byTeam.size && !faRows.length) throw new Error("입력된 선수·코치가 없습니다. 팀 탭에 한 명 이상 적어 주세요.");
-  return { ...buildLeagueFromRosterGroups(byTeam, faRows), skipped };
+  return { ...buildLeagueFromRosterGroups(byTeam, faRows, schoolRows), skipped };
 }
 function onRosterFileSelected(input) {
   const file = input.files && input.files[0];
@@ -15755,9 +15916,11 @@ function onRosterFileSelected(input) {
 /* ---------- 로스터 파일로 진행 중인 게임 덮어쓰기 (기록·커리어 유지) ---------- */
 function groupRosterRows(sheets) {
   const byTeam = new Map(), faRows = [], skipped = [];
+  let schoolRows = null;
   const put = (ti, r) => { if (!byTeam.has(ti)) byTeam.set(ti, []); byTeam.get(ti).push(r); };
   sheets.forEach(sh => {
     if (!sh.rows.length || /안내/.test(sh.name)) return;
+    if (isSchoolSheetName(sh.name)) { schoolRows = sh.rows; return; }
     const objs = rowsToObjects(sh.rows);
     if (!objs.length) return;
     if (isFaSheetName(sh.name)) { faRows.push(...objs); return; }
@@ -15770,7 +15933,7 @@ function groupRosterRows(sheets) {
       put(t2, r);
     });
   });
-  return { byTeam, faRows, skipped };
+  return { byTeam, faRows, skipped, schoolRows };
 }
 const ROSTER_STAT_RATING_KEYS = ["contact", "power", "gap", "avoidK", "eye", "speed", "steal", "baserun", "glove", "stuff", "movement", "control", "stamina", "recovery", "hold", "gbfb", "durability"];
 function rosterPersonKey(name, birth) { return `${String(name || "").trim()}|${String(birth || "").trim().slice(0, 10)}`; }
@@ -15784,7 +15947,8 @@ function overwritePlayerFromRow(p, row, team) {
   if (has("투타")) { p.throws = q.throws; p.bats = q.bats; p.armSlot = q.armSlot; }
   if (has("국적")) { p.nationality = q.nationality; p.isForeign = q.isForeign; }
   if (has("출신지역")) p.birthRegion = q.birthRegion;
-  if (has("출신고교")) p.highSchool = q.highSchool;
+  if (has("출생지")) p.birthPlace = q.birthPlace;
+  if (has("출신고교")) { p.highSchool = q.highSchool; syncSchoolRegion(p); }
   if (row["출신대학"] !== undefined) p.college = q.college || null;
   if (has("입단연도")) p.startYear = q.startYear;
   if (has("구분")) { p.level = q.level; p.squad = q.squad; }
@@ -15819,7 +15983,8 @@ function overwriteCoachFromRow(s, row, team) {
   if (has("생년월일")) s.birthDate = q.birthDate;
   if (has("국적")) s.nationality = q.nationality;
   if (has("출신지역")) s.birthRegion = q.birthRegion;
-  if (has("출신고교")) s.highSchool = q.highSchool;
+  if (has("출생지")) s.birthPlace = q.birthPlace;
+  if (has("출신고교")) { s.highSchool = q.highSchool; syncSchoolRegion(s); }
   if (row["출신대학"] !== undefined) s.college = q.college;
   if (has("입단연도")) { s.startYear = q.startYear; s.coachYears = q.coachYears; }
   if (has("연봉")) s.salaryWon = q.salaryWon;
@@ -15829,6 +15994,7 @@ function overwriteCoachFromRow(s, row, team) {
 }
 function overwriteGameWithRoster(groups) {
   const { byTeam, faRows } = groups;
+  if (groups.schoolRows) applySchoolSheet(groups.schoolRows);
   const rep = { upd: 0, add: 0, moved: 0, out: 0, cUpd: 0, cAdd: 0, cOut: 0, fa: 0 };
   if (!Array.isArray(state.freeAgentPool)) state.freeAgentPool = [];
   if (!Array.isArray(state.coachFA)) state.coachFA = [];

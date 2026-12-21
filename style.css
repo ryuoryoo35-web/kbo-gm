@@ -1696,3 +1696,10 @@ td.role-cell { word-break: keep-all; min-width: 4.5em; }
 .lv-card-h .stam-l { margin-left: 6px; vertical-align: middle; }
 .lu-stats td .stam { margin-left: auto; margin-right: auto; }
 .sub-role-sels { display: flex; flex-direction: column; gap: 6px; }
+.school-mgr-top { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.school-mgr-top select { flex: 0 0 auto; }
+.school-mgr-top input { flex: 1 1 140px; min-width: 0; }
+.school-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.school-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 12px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); font-size: 13px; }
+.school-chip .chip-x { background: none; border: 0; color: inherit; opacity: .6; cursor: pointer; padding: 0 2px; font-size: 12px; }
+.school-chip .chip-x:hover { opacity: 1; }

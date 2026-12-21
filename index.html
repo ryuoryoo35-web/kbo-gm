@@ -7,7 +7,7 @@
   <meta name="color-scheme" content="dark" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=6.24.3" />
+  <link rel="stylesheet" href="style.css?v=6.25.0" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -703,6 +703,13 @@
         <button class="btn-sm btn-block mt-8" onclick="saveLeagueRules()">리그 규칙 적용 및 저장</button>
       </div>
 
+      <!-- 고교 목록 (지역별) -->
+      <div class="card">
+        <div class="section-title">고교 목록 (지역별)</div>
+        <div class="sub-info mb-8">선수·코치의 출신지역은 출신 고교가 있는 지역(연고 기준)입니다. 여기 등록한 학교를 고르면 출신지역이 자동으로 맞춰지고, 실제 태어난 곳은 '출생지'로 따로 관리합니다. 학교를 다른 지역에 다시 추가하면 그 지역으로 옮겨집니다.</div>
+        <div id="schoolMgrBox"></div>
+      </div>
+
       <!-- 게임 진행 & IndexedDB 저장/불러오기/세이브 크기 -->
       <div class="card">
         <div class="section-title">게임 저장 · 복원 · 새 시즌 (IndexedDB)</div>
@@ -907,12 +914,16 @@
               <select id="pBasicOrigin"></select>
             </div>
             <div class="field">
-              <label for="pBasicBirthRegion">출신 지역</label>
+              <label for="pBasicBirthRegion">출신 지역 (학교 지역)</label>
               <select id="pBasicBirthRegion" onchange="syncSchoolSelectsByRegion('pBasicBirthRegion', 'pBasicHighSchool')"></select>
             </div>
             <div class="field">
               <label for="pBasicHighSchool">출신 고교</label>
-              <input type="text" id="pBasicHighSchool" maxlength="24" autocomplete="off" placeholder="직접 입력 (예: 서울고)" />
+              <input type="text" id="pBasicHighSchool" oninput="onSchoolInput('pBasicBirthRegion', 'pBasicHighSchool')" maxlength="24" autocomplete="off" placeholder="직접 입력 (예: 서울고)" />
+            </div>
+            <div class="field">
+              <label for="pBasicBirthPlace">출생지 (실제 태어난 곳)</label>
+              <select id="pBasicBirthPlace"></select>
             </div>
             <div class="field">
               <label for="pBasicCollege">출신 대학</label>
@@ -1160,12 +1171,16 @@
               <select id="sBasicOrigin"></select>
             </div>
             <div class="field">
-              <label for="sBasicBirthRegion">출신 지역</label>
+              <label for="sBasicBirthRegion">출신 지역 (학교 지역)</label>
               <select id="sBasicBirthRegion" onchange="syncSchoolSelectsByRegion('sBasicBirthRegion', 'sBasicHighSchool')"></select>
             </div>
             <div class="field">
               <label for="sBasicHighSchool">출신 고교</label>
-              <input type="text" id="sBasicHighSchool" maxlength="24" autocomplete="off" placeholder="직접 입력 (예: 서울고)" />
+              <input type="text" id="sBasicHighSchool" oninput="onSchoolInput('sBasicBirthRegion', 'sBasicHighSchool')" maxlength="24" autocomplete="off" placeholder="직접 입력 (예: 서울고)" />
+            </div>
+            <div class="field">
+              <label for="sBasicBirthPlace">출생지 (실제 태어난 곳)</label>
+              <select id="sBasicBirthPlace"></select>
             </div>
             <div class="field">
               <label for="sBasicCollege">출신 대학</label>
@@ -1304,6 +1319,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=6.24.3" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=6.25.0" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>
