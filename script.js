@@ -4149,7 +4149,7 @@ function preseasonToday() {
   const ps = preseasonState(), ds = preseasonDates(state.seasonYear);
   return ds[Math.max(0, Math.min(ds.length - 1, ps.day - 1))];
 }
-function preseasonRemaining() { return preseasonActive() ? Math.max(0, preseasonDates(state.seasonYear).length - preseasonState().day) : 0; }
+function preseasonRemaining() { return preseasonActive() ? Math.max(0, preseasonDates(state.seasonYear).length - preseasonState().day) + (preseasonState().pre || 0) : 0; }
 function preseasonGameScore(a, b) {
   const ra = calcTeamRating(a) || 50, rb = calcTeamRating(b) || 50;
   const runs = (m, o) => { let r = 0; for (let i = 0; i < 9; i++) if (Math.random() < 0.33 + (m - o) * 0.006) r += Math.random() < 0.3 ? rand(2, 3) : 1; return r; };
@@ -4727,7 +4727,12 @@ function runSingleDayStep(options = {}) {
     return null;
   }
   ensureOpeningRule();
-  if (preseasonActive()) { state.calendarDay = calDay() + 1; preseasonDayStep(); return null; }
+  if (preseasonActive()) {
+    state.calendarDay = calDay() + 1;
+    const ps = preseasonState();
+    if (!ps.day && ps.pre > 0) { ps.pre -= 1; dailyFatigueRecovery && dailyFatigueRecovery(1); return null; } // 시범경기 전 대기일
+    preseasonDayStep(); return null;
+  }
   state.gamesPlayed += 1;
   state.teams.forEach(t => t.roster.forEach(p => { if (p.secondDraftDuty && p.level === "1군") p.secondDraftDuty.days = (p.secondDraftDuty.days || 0) + 1; }));
   state.calendarDay = calDay() + 1;
@@ -5108,7 +5113,7 @@ function renderHeader() {
     : isOffseason()
     ? `오프시즌 · ${offseasonDateLabel(state.offseason.day)} · 연봉 마감 D-${Math.max(0, SALARY_DEADLINE_DAY - state.offseason.day)}`
     : preseasonActive()
-    ? (() => { const ps = preseasonState(), n = preseasonDates(state.seasonYear).length, d = ps.day ? preseasonToday() : null; return ps.day ? `시범경기 ${ps.day}/${n}일차 · ${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}(${WEEKDAY_KO[d.getDay()]})` : `시범경기 개막 전 · 개막 ${formatGameDateLabel(state.seasonYear, 1)}`; })()
+    ? (() => { const ps = preseasonState(), n = preseasonDates(state.seasonYear).length, d = ps.day ? preseasonToday() : null; return ps.day ? `시범경기 ${ps.day}/${n}일차 · ${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}(${WEEKDAY_KO[d.getDay()]})` : (() => { const w = preseasonWaitDate(), left = (ps.pre || 0) + 1; return `${w.getMonth() + 1}월 ${w.getDate()}일(${WEEKDAY_KO[w.getDay()]}) · 시범경기 D-${left} · 개막 ${formatGameDateLabel(state.seasonYear, 1)}`; })(); })()
     : `${gamesOf(userTeam)} / ${SEASON_GAMES}경기 · ${formatGameDateLabel(state.seasonYear, state.gamesPlayed)}${seasonTag}`);
 
   const pct = formatPct(userTeam.w, userTeam.l);
@@ -5481,7 +5486,7 @@ let calView = null; // { y, m } 보고 있는 달 (m: 0~11)
 let calPicked = null; // 선택한 날짜 YYYY-MM-DD
 function calTodayDate() {
   if (isOffseason()) return new Date(state.seasonYear - 1, 11, 1 + (state.offseason.day || 0));
-  if (preseasonActive()) { const ps = preseasonState(); return ps.day ? preseasonToday() : new Date(preseasonDates(state.seasonYear)[0].getTime() - 86400000); }
+  if (preseasonActive()) { const ps = preseasonState(); return ps.day ? preseasonToday() : preseasonWaitDate(); }
   return getCurrentSeasonDate();
 }
 function calScheduleMap(year) {
@@ -16363,18 +16368,27 @@ function selectPickTeam(id) {
   renderTeamPicker();
 }
 
-// 새 게임은 첫 시즌 1월 1일(오프시즌 32일째)에서 시작: 드래프트는 끝난 상태, 1월 31일 연봉 마감 뒤 시범경기 → 3월 개막
+// 새 게임은 첫 시즌 시범경기 시작 이틀 전에서 시작 (2027: 3월 11일 → 3월 13일 시범경기 → 3월 27일 개막)
+// 드래프트·연봉 협상은 끝난 상태. (예전: 1월 1일 오프시즌에서 시작)
 const NEW_GAME_OFFSEASON_DAY = 31; // 12월 1일 = 0 → 1월 1일 = 31
+const NEW_GAME_PRESEASON_LEAD = 2; // 시범경기 며칠 전에 시작
 function startNewGameAtNewYear() {
   if (!state || (state.gamesPlayed || 0) > 0 || isOffseason() || state.newGameStartDone) return;
   state.newGameStartDone = true;
   state.seriesPlanV = 2;
   state.allStarFrom = state.allStarFrom || state.seasonYear;
   state.openingV2From = state.openingV2From || state.seasonYear;
-  state.offseason = { active: true, day: NEW_GAME_OFFSEASON_DAY };
+  state.offseason = { active: false, day: 0 };
   state.salaryTalks = state.salaryTalks || [];
   state.foreignResignYear = state.seasonYear; // 새로 만든 외국인 계약은 이미 체결된 상태
-  state.calendarDay = NEW_GAME_OFFSEASON_DAY;
+  state.calendarDay = NEW_GAME_OFFSEASON_DAY + 31; // 오프시즌을 지난 것으로
+  const ps = preseasonState();
+  ps.pre = NEW_GAME_PRESEASON_LEAD - 1; // 남은 대기일 (0이면 다음 진행이 시범경기 1일차)
+}
+// 시범경기 전 대기 중인 날짜: 첫 시범경기일 - (남은 대기일 + 1)
+function preseasonWaitDate() {
+  const ps = preseasonState();
+  return new Date(preseasonDates(state.seasonYear)[0].getTime() - ((ps.pre || 0) + 1) * 86400000);
 }
 function confirmTeamPick() {
   if (!pickPreview || pickTeamId === null) return;
