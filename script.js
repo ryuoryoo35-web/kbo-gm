@@ -1879,6 +1879,22 @@ function autoManageTeamEntries(team) {
   }
 
   ensureTeamLineup(team);
+  if (!team.isUser) assignBullpenRoles(team, team.roster.filter(p => p.level === "1군" && isPitcherPos(p.pos)), false);
+}
+// 불펜 보직 자동 지정: 마무리·셋업·선발 로테이션을 뺀 불펜 중 가장 뛰어난 2~3명 → 필승조, 나머지 필승조 → 추격조
+// (롱릴리프·원포인트·스윙맨으로 직접 정한 선수는 그대로) · force=false면 필승조가 이미 충분하면 건드리지 않음
+function assignBullpenRoles(target, pitchers, force = true) {
+  if (!target) return;
+  if (!target.rpRoles || typeof target.rpRoles !== "object") target.rpRoles = {};
+  const rot = new Set((target.rotation || []).filter(Boolean));
+  const pen = pitchers.filter(p => !rot.has(p.id) && p.id !== target.closerId && p.id !== target.setupId && !p.injury);
+  const want = pen.length >= 7 ? 3 : pen.length >= 3 ? 2 : Math.min(1, pen.length);
+  const curWin = pen.filter(p => target.rpRoles[p.id] === "필승조");
+  if (!force && curWin.length >= Math.min(2, want)) return;
+  const fixed = p => ["롱릴리프", "원포인트", "스윙맨"].includes(target.rpRoles[p.id]);
+  const best = pen.filter(p => !fixed(p)).sort((a, b) => pitcherOvr(b) - pitcherOvr(a)).slice(0, want);
+  Object.keys(target.rpRoles).forEach(id => { if (target.rpRoles[id] === "필승조") target.rpRoles[id] = "추격조"; });
+  best.forEach(p => { target.rpRoles[p.id] = "필승조"; });
 }
 
 /* ==================== 코칭스태프 & 2군 팀 & 세이브 마이그레이션 ==================== */
@@ -6108,6 +6124,7 @@ function autoFillBestLineup() {
     const su = byPitch.find(p => !inRotation.has(p.id) && p.id !== target.closerId);
     target.setupId = su ? su.id : "";
   }
+  assignBullpenRoles(target, pitchers, true);
 
   saveToStorage();
   renderLineup();
