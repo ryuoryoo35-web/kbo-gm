@@ -7043,11 +7043,11 @@ function fillSchoolSelect(pre, selected) {
   const sel = String(selected || "").trim();
   let found = !sel || sel === "해외";
   const groups = REGIONS.map(r => {
-    const list = [...(hs[r] || [])];
+    const list = (hs[r] || []).filter(n => !AUTO_SCHOOL_RE.test(n)); // ○○제일고1 같은 가상 학교는 목록에서 뺌
     if (list.includes(sel)) found = true;
     return list.length ? `<optgroup label="${esc(r)}">${list.map(n => `<option value="${esc(n)}"${n === sel ? " selected" : ""}>${esc(n)}</option>`).join("")}</optgroup>` : "";
   }).join("");
-  const extra = found ? "" : `<optgroup label="목록에 없음"><option value="${esc(sel)}" selected>${esc(sel)}</option></optgroup>`;
+  const extra = found ? "" : `<optgroup label="${AUTO_SCHOOL_RE.test(sel) ? "지금 값 (가상 학교)" : "목록에 없음"}"><option value="${esc(sel)}" selected>${esc(sel)}</option></optgroup>`;
   setHtml(`${pre}BasicHighSchool`, `<option value=""${sel ? "" : " selected"}>미입력</option><option value="해외"${sel === "해외" ? " selected" : ""}>해외</option>${extra}${groups}<option value="__NEW__">+ 새 학교 추가…</option>`);
   const ni = byId(`${pre}BasicHighSchoolNew`); if (ni) { ni.style.display = "none"; ni.value = ""; }
 }
