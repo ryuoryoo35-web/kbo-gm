@@ -13809,40 +13809,74 @@ function liveAssignDefense(side, oppStarter) {
   side.def = def;
 }
 const liveDefPos = (side, p) => (side.def && side.def.get(p.id)) || p.pos;
-const liveDefKo = (side, p) => side.posPending && side.posPending.pid === p.id ? "-" : posKorean({ pos: liveDefPos(side, p) });
-// 대주자 수비 위치 미지정이면 경기 진행 막기
+const liveSubTag = (side, p) => { const x = (side.subPending || []).find(q => q.pid === p.id); return x ? (x.kind === "PR" ? "대주자" : "대타") : ""; };
+const liveDefKo = (side, p) => liveSubTag(side, p) || posKorean({ pos: liveDefPos(side, p) });
+// 대타·대주자는 일단 '대타/대주자'로 뛰고, 우리 팀 수비가 시작될 때 수비 위치를 정하거나 다른 선수로 바꿈
+function liveAddSubPending(side, old, np, kind) {
+  const list = side.subPending || (side.subPending = []);
+  const prev = list.find(q => q.pid === old.id);
+  const vacated = prev ? prev.vacated : liveDefPos(side, old);
+  if (prev) list.splice(list.indexOf(prev), 1);
+  side.def.delete(old.id);
+  side.def.set(np.id, vacated); // 그대로 두면 빠진 선수 자리를 이어받음
+  list.push({ pid: np.id, vacated, kind });
+}
+// 공수교대로 내 팀 수비가 시작될 때: 직접 지휘면 수비 위치 창을 띄우고, 감독에게 맡겼으면 그대로 이어받음
+function liveOnUserDefenseStart(g) {
+  const user = liveUserSide(g);
+  if (!user.subPending || !user.subPending.length) return;
+  if (liveUserControls(g, user, "pitching")) g.subGate = true;
+  else { user.subPending.forEach(q => { const p = user.order.find(x => x.id === q.pid); if (p) livePush(g, `수비 위치: ${esc(p.name)} ${posKorean({ pos: liveDefPos(user, p) })}`, "is-sub"); }); user.subPending = []; }
+}
 function livePosBlocked() {
-  const u = live && liveUserSide(live);
-  if (u && u.posPending) { notify("대주자의 수비 위치를 먼저 지정해 주세요."); renderLiveGame(); return true; }
+  if (live && live.subGate) { notify("대타·대주자로 나간 선수의 수비 위치를 먼저 정해 주세요."); renderLiveGame(); return true; }
   return false;
 }
+function liveSubGateBench(user) {
+  return user.team.roster.filter(p => p.level === "1군" && !isPitcherPos(p.pos) && !user.used.has(p.id)).sort((a, c) => batterOvr(c) - batterOvr(a));
+}
 function liveConfirmPos() {
-  const g = live; if (!g) return;
-  const user = liveUserSide(g), pend = user.posPending;
-  if (!pend) return;
-  const pos = getVal("livePosSel");
-  if (!pos) { notify("수비 위치를 선택해 주세요."); return; }
-  const np = user.order.find(x => x.id === pend.pid);
-  const holder = user.order.find(x => x.id !== pend.pid && liveDefPos(user, x) === pos);
-  user.def.set(pend.pid, pos);
-  let extra = "";
-  if (holder) { user.def.set(holder.id, pend.vacated); extra = ` · ${esc(holder.name)} ${posKorean({ pos: pend.vacated })}(으)로 이동`; }
-  user.posPending = null;
-  livePush(g, `수비 위치: ${esc(np ? np.name : "")} ${posKorean({ pos })}${extra}`, "is-sub");
+  const g = live; if (!g || !g.subGate) return;
+  const user = liveUserSide(g);
+  const pend = new Set((user.subPending || []).map(q => q.pid));
+  const plan = user.order.map((p, i) => {
+    const who = pend.has(p.id) ? getVal(`liveSubWho${i}`) : "";
+    const np = who ? user.team.roster.find(x => String(x.id) === String(who)) : p;
+    return { i, old: p, np: np || p, pos: getVal(`liveSubPos${i}`) };
+  });
+  const pos = plan.map(x => x.pos);
+  const miss = LINEUP_DEFENSE_SLOTS.filter(x => !pos.includes(x));
+  if (miss.length || new Set(pos).size !== 9) { notify(`수비 위치가 비었거나 겹쳤어요.${miss.length ? `\n비어 있는 위치: ${miss.map(x => posKorean({ pos: x })).join(", ")}` : ""}`); return; }
+  const ids = plan.map(x => x.np.id);
+  if (new Set(ids).size !== 9) { notify("같은 선수를 두 자리에 넣을 수 없어요."); return; }
+  const msgs = [];
+  plan.forEach(x => {
+    if (x.np !== x.old) {
+      user.order[x.i] = x.np; user.def.delete(x.old.id); user.used.add(x.np.id); liveBatLine(user, x.np);
+      msgs.push(`대수비: ${esc(x.old.name)} → ${esc(x.np.name)} (${posKorean({ pos: x.pos })})`);
+    } else if (pend.has(x.old.id) || user.def.get(x.old.id) !== x.pos) msgs.push(`${esc(x.old.name)} ${posKorean({ pos: x.pos })}`);
+    user.def.set(x.np.id, x.pos);
+  });
+  user.subPending = []; g.subGate = false;
+  if (msgs.length) livePush(g, `수비 위치: ${msgs.join(" · ")}`, "is-sub");
   renderLiveGame();
 }
 function livePosModalHtml(g) {
-  const user = liveUserSide(g), pend = user.posPending;
-  if (!pend) return "";
-  const np = user.order.find(x => x.id === pend.pid);
-  const opts = LINEUP_DEFENSE_SLOTS.map(pos => {
-    const holder = user.order.find(x => x.id !== pend.pid && liveDefPos(user, x) === pos);
-    return `<option value="${pos}">${posKorean({ pos })} ${holder ? `(현재 ${esc(holder.name)} → ${posKorean({ pos: pend.vacated })} 이동)` : "(비어 있음)"}</option>`;
+  if (!g.subGate) return "";
+  const user = liveUserSide(g);
+  const pend = user.subPending || [];
+  const bench = liveSubGateBench(user);
+  const rows = user.order.map((p, i) => {
+    const q = pend.find(x => x.pid === p.id);
+    const cur = liveDefPos(user, p);
+    const posSel = `<select id="liveSubPos${i}" aria-label="${i + 1}번 수비 위치">${LINEUP_DEFENSE_SLOTS.map(x => `<option value="${x}" ${x === cur ? "selected" : ""}>${posKorean({ pos: x })}</option>`).join("")}</select>`;
+    const who = q ? `<select id="liveSubWho${i}" aria-label="${i + 1}번 선수"><option value="">${esc(p.name)} (${q.kind === "PR" ? "대주자" : "대타"} 그대로)</option>${bench.map(b => `<option value="${esc(String(b.id))}">교체 → ${esc(b.name)} (${b.pos})</option>`).join("")}</select>` : `<b>${esc(p.name)}</b>`;
+    return `<div class="lv-pos-row ${q ? "is-pend" : ""}"><span>${i + 1}</span>${who}${posSel}</div>`;
   }).join("");
-  return `<div class="lv-pos-modal"><div class="lv-pos-box">
-    <div class="lv-pos-title">수비위치를 지정해 주세요</div>
-    <label class="lv-pos-row"><b>${esc(np ? np.name : "")}</b> : <select id="livePosSel"><option value="">선택</option>${opts}</select></label>
-    <div class="sub-info">지정하기 전에는 경기를 진행할 수 없어요.</div>
+  return `<div class="lv-pos-modal"><div class="lv-pos-box lv-sub-gate">
+    <div class="lv-pos-title">공수교대 · 수비 위치를 정해 주세요</div>
+    <div class="sub-info">대타·대주자로 나간 선수는 이 자리에서 수비 위치를 정하거나 벤치 선수로 바꿀 수 있어요. 다른 야수의 위치도 함께 바꿀 수 있어요.</div>
+    ${rows}
     <button class="btn-main" onclick="liveConfirmPos()">확인</button>
   </div></div>`;
 }
@@ -14270,6 +14304,7 @@ function liveAfterPlay(g) {
     g.inning += 1; g.top = true;
     g.away.line.push(0);
   }
+  if (liveFieldSide(g) === liveUserSide(g)) liveOnUserDefenseStart(g);
   // 새 이닝: AI 쪽 투수 관리 (내 팀은 자동 모드일 때만 AI가 대신)
   const fld = liveFieldSide(g);
   if (!liveUserControls(g, fld, "pitching")) liveAiManage(g, fld, true);
@@ -14594,7 +14629,7 @@ function livePick(id) {
     if (!np || liveBatSide(g) !== user) return;
     const old = liveCurBatter(g);
     user.order[user.idx % 9] = np;
-    if (user.def) user.def.set(np.id, liveDefPos(user, old));
+    liveAddSubPending(user, old, np, "PH");
     user.used.add(np.id);
     liveBatLine(user, np);
     livePush(g, `대타: ${esc(old.name)} → ${esc(np.name)}`, "is-sub");
@@ -14641,7 +14676,7 @@ function livePickRunner(baseIdx, id) {
   const old = r.p;
   const oi = user.order.findIndex(x => x.id === old.id);
   if (oi >= 0) user.order[oi] = np;
-  if (user.def) { const vac = (user.posPending && user.posPending.pid === old.id) ? user.posPending.vacated : liveDefPos(user, old); user.def.delete(old.id); user.posPending = { pid: np.id, vacated: vac }; }
+  liveAddSubPending(user, old, np, "PR");
   user.used.add(np.id);
   liveBatLine(user, np);
   g.bases[baseIdx] = { ...r, p: np };
@@ -14818,7 +14853,7 @@ function liveRun(mode) {
       if (why) { g.notice = why; break; }
     }
     const ended = livePitch(g, "normal");
-    if (g.over) break;
+    if (g.over || g.subGate) break;
     if (mode === "pitch") break;
     if (mode === "pa" && ended) break;
     if (mode === "out" && (g.outs !== st.outs || liveHalfIdx(g) !== st.half) && !g.paOn) break;
@@ -14858,7 +14893,7 @@ function liveUserSwingAway() {
   const g = live;
   g.mode = "pa"; g.notice = ""; livePicker = null;
   let guard = 0;
-  while (!livePitch(g, "normal") && guard++ < 40) { /* 타석 끝까지 */ }
+  while (!livePitch(g, "normal") && !g.subGate && guard++ < 40) { /* 타석 끝까지 */ }
   if (g.over) g.phase = "post";
   renderLiveGame();
 }
