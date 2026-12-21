@@ -7923,7 +7923,7 @@ function parseCareerLogText(txt) {
   String(txt).split(/\r?\n/).forEach(line => {
     const t = line.trim();
     if (!t) return;
-    const parts = t.split("|").map(x => x.trim());
+    const parts = t.split(/\s*[|｜\t]\s*/).map(x => x.trim());
     const m = parts[0].match(/^(\d{4})/);
     if (!m) return;
     const text = parts.length > 1 ? parts[1] : parts[0].replace(/^\d{4}\s*년?\s*/, "");
@@ -7962,16 +7962,8 @@ function savePlayerAdvancedEditor() {
     }
   }
 
-  const reqNum = clampJerseyNumber(getVal("pAdvNumber"), p.number);
-  if (ensureTeamRetiredNumbers(team, team.id).includes(reqNum)) {
-    notify(`#${reqNum}은(는) 영구결번입니다.`);
-    return;
-  }
-  const dupOwner = teamNumberOwner(team, reqNum, p);
-  if (dupOwner) {
-    notify(`#${reqNum}은(는) 이미 ${numberOwnerText(team, dupOwner)}이(가) 사용 중입니다.`);
-    return;
-  }
+  // 등번호는 기본 정보 에디터에서만 바꿈 (심화 저장은 번호 검사로 막히지 않게: 엑셀로 겹친 번호가 들어와도 저장 가능)
+  const reqNum = p.number;
 
   const nextPos = normalizePos(getVal("pAdvPos", p.pos));
   if (p.throws === "L" && RIGHT_THROW_ONLY_POS.includes(nextPos)) { notify("좌투 선수는 포수·2루수·3루수·유격수로 바꿀 수 없습니다."); return; }
@@ -8028,7 +8020,14 @@ function savePlayerAdvancedEditor() {
     }
     team._frKey = null;
   }
-  { const parsed = parseCareerLogText(getVal("pAdvCareerLog")); if (parsed) p.careerLog = parsed; }
+  let careerWarn = "";
+  {
+    const raw = String(getVal("pAdvCareerLog") ?? "");
+    const parsed = parseCareerLogText(raw);
+    const lines = raw.split(/\r?\n/).filter(l => l.trim());
+    if (parsed && (parsed.length || !lines.length)) p.careerLog = parsed;
+    if (parsed && parsed.length < lines.length) careerWarn = `\n\n입단·이적 기록 중 ${lines.length - parsed.length}줄은 '연도 | 내용 | 팀' 형식이 아니라 저장하지 못했어요. (줄 맨 앞에 4자리 연도)`;
+  }
 
   const nextPitches = createEmptyPitches();
   PITCH_TYPES.forEach(k => {
@@ -8061,7 +8060,7 @@ function savePlayerAdvancedEditor() {
   }
   saveToStorage();
   renderAll();
-  notify("선수 심화 능력치/계약 정보가 저장되었습니다.");
+  notify("선수 심화 능력치/계약 정보가 저장되었습니다." + careerWarn);
 }
 // 라인업·로테이션·불펜 보직에서 빠진 선수 정리 (1·2군)
 function scrubTeamPlayerRefs(team) {
