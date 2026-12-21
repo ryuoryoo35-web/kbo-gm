@@ -15372,7 +15372,7 @@ function applyRosterExtraFields(p, row) {
   // 포지션별 수비
   if (ROSTER_POSR_COLS.some(([, h]) => c(h) !== "")) {
     p.posRatings = { ...(p.posRatings || {}) };
-    ROSTER_POSR_COLS.forEach(([k, h]) => { const v = n(h); if (v !== null) p.posRatings[k] = clampInt(v, 1, 99, 40); });
+    ROSTER_POSR_COLS.forEach(([k, h]) => { const v = n(h); if (v !== null) p.posRatings[k] = clampInt(v, 20, 99, 40); });
   }
   // 입단·이적 기록
   const cl = c("입단·이적 기록");
