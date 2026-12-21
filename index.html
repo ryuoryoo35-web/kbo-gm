@@ -7,7 +7,7 @@
   <meta name="color-scheme" content="dark" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=6.27.2" />
+  <link rel="stylesheet" href="style.css?v=6.28.0" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -915,11 +915,12 @@
             </div>
             <div class="field">
               <label for="pBasicBirthRegion">출신 지역 (학교 지역)</label>
-              <select id="pBasicBirthRegion" onchange="syncSchoolSelectsByRegion('pBasicBirthRegion', 'pBasicHighSchool')"></select>
+              <select id="pBasicBirthRegion"></select>
             </div>
             <div class="field">
               <label for="pBasicHighSchool">출신 고교</label>
-              <input type="text" id="pBasicHighSchool" oninput="onSchoolInput('pBasicBirthRegion', 'pBasicHighSchool')" maxlength="24" autocomplete="off" placeholder="직접 입력 (예: 서울고)" />
+              <select id="pBasicHighSchool" onchange="onSchoolPick('p')"></select>
+              <input type="text" id="pBasicHighSchoolNew" class="mt-6" maxlength="24" autocomplete="off" placeholder="새 학교 이름 (위 '출신 지역'에 등록)" style="display:none;" />
             </div>
             <div class="field">
               <label for="pBasicBirthPlace">출생지 (실제 태어난 곳)</label>
@@ -1182,11 +1183,12 @@
             </div>
             <div class="field">
               <label for="sBasicBirthRegion">출신 지역 (학교 지역)</label>
-              <select id="sBasicBirthRegion" onchange="syncSchoolSelectsByRegion('sBasicBirthRegion', 'sBasicHighSchool')"></select>
+              <select id="sBasicBirthRegion"></select>
             </div>
             <div class="field">
               <label for="sBasicHighSchool">출신 고교</label>
-              <input type="text" id="sBasicHighSchool" oninput="onSchoolInput('sBasicBirthRegion', 'sBasicHighSchool')" maxlength="24" autocomplete="off" placeholder="직접 입력 (예: 서울고)" />
+              <select id="sBasicHighSchool" onchange="onSchoolPick('s')"></select>
+              <input type="text" id="sBasicHighSchoolNew" class="mt-6" maxlength="24" autocomplete="off" placeholder="새 학교 이름 (위 '출신 지역'에 등록)" style="display:none;" />
             </div>
             <div class="field">
               <label for="sBasicBirthPlace">출생지 (실제 태어난 곳)</label>
@@ -1329,6 +1331,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=6.27.2" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=6.28.0" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>

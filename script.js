@@ -1229,8 +1229,30 @@ const birthPlaceText = x => {
   const bp = x.birthPlace || (x.isForeign ? "-" : x.birthRegion);
   return !bp || bp === "-" ? esc(x.isForeign ? (x.nationality || "해외") : "해외") : esc(bp);
 };
+// v6.25.0 이전 세이브는 출신지역이 '출생지' 의미로도 쓰여서, 학교가 출생지 지역에 잘못 등록됐을 수 있음
+// → 학교마다 그 학교 출신 선수·코치들의 출신지역 중 가장 많은 지역으로 다시 정리 (한 번)
+function migrateSchoolsV3() {
+  if (!state || !state.teams || state.schoolsV3) return;
+  if (!state.schoolsV2) { state.schoolsV3 = true; return; } // 새 게임·v6.25 이후 시작은 정리할 필요 없음
+  const hs = ensureLeagueSchools().highSchoolsByRegion;
+  const votes = {};
+  allPeopleForSchools().forEach(x => {
+    const h = String((x && x.highSchool) || "").trim();
+    if (!h || h === "해외" || AUTO_SCHOOL_RE.test(h) || !REGIONS.includes(x.birthRegion)) return;
+    (votes[h] = votes[h] || {})[x.birthRegion] = (votes[h][x.birthRegion] || 0) + 1;
+  });
+  Object.entries(votes).forEach(([h, v]) => {
+    const best = Object.entries(v).sort((a, b) => b[1] - a[1])[0][0];
+    REGIONS.forEach(r => { if (r !== best && Array.isArray(hs[r])) hs[r] = hs[r].filter(x => x !== h); });
+    if (!hs[best].includes(h)) hs[best] = [...hs[best].filter(x => !AUTO_SCHOOL_RE.test(x)), h];
+  });
+  REGIONS.forEach(r => { if (!hs[r] || !hs[r].length) hs[r] = [`${r}고1`, `${r}고2`, `${r}고3`]; });
+  state.schoolsV3 = true;
+  usedSchoolCache = null;
+}
 // 예전 세이브: 고교 목록을 리그에 입력된 학교로 채우고(한 번), 출생지를 채움
 function migrateSchoolsV2() {
+  migrateSchoolsV3();
   if (!state || state.schoolsV2) return;
   const hs = ensureLeagueSchools().highSchoolsByRegion;
   const used = collectUsedSchools().hs;
@@ -1239,6 +1261,7 @@ function migrateSchoolsV2() {
     if (real.length) hs[r] = real;
   });
   state.schoolsV2 = true;
+  state.schoolsV3 = true;
   usedSchoolCache = null;
 }
 
@@ -7013,6 +7036,44 @@ function populateAllSelects() {
   setHtml("sBasicBirthRegion", `<option value="">미입력</option><option value="-">- (해외)</option>` + regionOpts);
 }
 
+// 에디터 고교 드롭다운: 고교 목록(지역별) + 해외 + 새 학교 추가 → 같은 학교가 이름만 달리 중복되지 않게
+const schoolKey = n => String(n || "").replace(/\s/g, "");
+function fillSchoolSelect(pre, selected) {
+  const hs = ensureLeagueSchools().highSchoolsByRegion;
+  const sel = String(selected || "").trim();
+  let found = !sel || sel === "해외";
+  const groups = REGIONS.map(r => {
+    const list = [...(hs[r] || [])];
+    if (list.includes(sel)) found = true;
+    return list.length ? `<optgroup label="${esc(r)}">${list.map(n => `<option value="${esc(n)}"${n === sel ? " selected" : ""}>${esc(n)}</option>`).join("")}</optgroup>` : "";
+  }).join("");
+  const extra = found ? "" : `<optgroup label="목록에 없음"><option value="${esc(sel)}" selected>${esc(sel)}</option></optgroup>`;
+  setHtml(`${pre}BasicHighSchool`, `<option value=""${sel ? "" : " selected"}>미입력</option><option value="해외"${sel === "해외" ? " selected" : ""}>해외</option>${extra}${groups}<option value="__NEW__">+ 새 학교 추가…</option>`);
+  const ni = byId(`${pre}BasicHighSchoolNew`); if (ni) { ni.style.display = "none"; ni.value = ""; }
+}
+function onSchoolPick(pre) {
+  const v = getVal(`${pre}BasicHighSchool`, "");
+  const ni = byId(`${pre}BasicHighSchoolNew`);
+  if (ni) ni.style.display = v === "__NEW__" ? "" : "none";
+  if (v === "__NEW__") { if (ni) ni.focus(); return; }
+  if (v === "해외") { setVal(`${pre}BasicBirthRegion`, "-"); return; }
+  const r = schoolRegionOf(v);
+  if (r) setVal(`${pre}BasicBirthRegion`, r);
+}
+// 저장할 학교 이름 (null = 저장 중단)
+function pickedSchool(pre) {
+  const v = getVal(`${pre}BasicHighSchool`, "");
+  if (v !== "__NEW__") return v;
+  const name = String(getVal(`${pre}BasicHighSchoolNew`, "") || "").trim();
+  if (!name) { notify("새 학교 이름을 적어 주세요."); return null; }
+  const hs = ensureLeagueSchools().highSchoolsByRegion;
+  for (const r of REGIONS) { const hit = (hs[r] || []).find(n => schoolKey(n) === schoolKey(name)); if (hit) { setVal(`${pre}BasicBirthRegion`, r); return hit; } } // 이미 있는 학교면 그 학교로
+  const reg = getVal(`${pre}BasicBirthRegion`, "");
+  if (!REGIONS.includes(reg)) { notify("새 학교를 등록할 '출신 지역 (학교 지역)'을 먼저 골라 주세요."); return null; }
+  if (AUTO_SCHOOL_RE.test(name)) { notify("'○○고1'처럼 끝이 숫자인 이름은 쓸 수 없어요."); return null; }
+  registerSchool(name, reg);
+  return name;
+}
 // 고교 칸에 목록에 있는 학교를 적으면 학교 지역을 자동으로 맞춤
 function onSchoolInput(regionSelectId, hsInputId) {
   const r = schoolRegionOf(getVal(hsInputId, ""));
@@ -7762,7 +7823,7 @@ function renderPlayerDetailPage() {
   setVal("pBasicBats", ["L", "R", "S"].includes(p.bats) ? p.bats : "R");
   setVal("pBasicBirthRegion", p.birthRegion || (p.infoFromFile ? "" : "서울"));
   ensureBirthPlace(p); setVal("pBasicBirthPlace", p.birthPlace || (p.infoFromFile ? "" : "-"));
-  syncSchoolSelectsByRegion("pBasicBirthRegion", "pBasicHighSchool", p.highSchool || "");
+  fillSchoolSelect("p", p.highSchool || "");
   setVal("pBasicCollege", p.college || "");
   setVal("pBasicOrigin", p.nationality || "대한민국");
   setVal("pBasicHeight", p.heightCm || 182);
@@ -7832,9 +7893,9 @@ function savePlayerBasicEditor() {
   p.birthDate = getVal("pBasicBirthDate") || p.birthDate;
   const region = getVal("pBasicBirthRegion", p.birthRegion);
   if (REGIONS.includes(region) || region === "-" || region === "") p.birthRegion = region;
-  p.highSchool = getVal("pBasicHighSchool").trim() || (p.infoFromFile ? "" : p.highSchool);
+  { const hsPick = pickedSchool("p"); if (hsPick === null) return; p.highSchool = hsPick; if (!hsPick) p.infoFromFile = true; const r2 = getVal("pBasicBirthRegion", p.birthRegion); if (REGIONS.includes(r2) || r2 === "-" || r2 === "") p.birthRegion = r2; }
   { const bp = getVal("pBasicBirthPlace", p.birthPlace); if (REGIONS.includes(bp) || bp === "-" || bp === "") p.birthPlace = bp; if (!bp || !region) p.infoFromFile = true; }
-  syncSchoolRegion(p);
+  if (p.highSchool && REGIONS.includes(p.birthRegion)) registerSchool(p.highSchool, p.birthRegion); // 고른 학교 지역이 우선
   p.college = getVal("pBasicCollege", p.college || "").trim() || null;
   p.nationality = getVal("pBasicOrigin", p.nationality) || p.nationality;
   p.isForeign = p.nationality !== "대한민국";
@@ -8193,7 +8254,7 @@ function renderStaffDetailPage() {
   setVal("sBasicBirthDate", staff.birthDate || "1978-01-01");
   setVal("sBasicBirthRegion", staff.birthRegion || (staff.infoFromFile ? "" : "서울"));
   ensureBirthPlace(staff); setVal("sBasicBirthPlace", staff.birthPlace || (staff.infoFromFile ? "" : "-"));
-  syncSchoolSelectsByRegion("sBasicBirthRegion", "sBasicHighSchool", staff.highSchool);
+  fillSchoolSelect("s", staff.highSchool || "");
   setVal("sBasicCollege", staff.college || "");
   setVal("sBasicOrigin", staff.nationality || "대한민국");
   setVal("sBasicHeight", staff.heightCm || 180);
@@ -8247,9 +8308,9 @@ function saveStaffBasicEditor() {
   staff.birthDate = getVal("sBasicBirthDate") || staff.birthDate;
   const region = getVal("sBasicBirthRegion", staff.birthRegion);
   if (REGIONS.includes(region) || region === "-" || region === "") staff.birthRegion = region;
-  staff.highSchool = getVal("sBasicHighSchool").trim() || (staff.infoFromFile ? "" : staff.highSchool);
+  { const hsPick = pickedSchool("s"); if (hsPick === null) return; staff.highSchool = hsPick; if (!hsPick) staff.infoFromFile = true; const r2 = getVal("sBasicBirthRegion", staff.birthRegion); if (REGIONS.includes(r2) || r2 === "-" || r2 === "") staff.birthRegion = r2; }
   { const bp = getVal("sBasicBirthPlace", staff.birthPlace); if (REGIONS.includes(bp) || bp === "-" || bp === "") staff.birthPlace = bp; if (!bp || !region) staff.infoFromFile = true; }
-  syncSchoolRegion(staff);
+  if (staff.highSchool && REGIONS.includes(staff.birthRegion)) registerSchool(staff.highSchool, staff.birthRegion);
   staff.college = getVal("sBasicCollege", staff.college || "").trim() || null;
   staff.nationality = getVal("sBasicOrigin", staff.nationality) || staff.nationality;
   staff.heightCm = clampInt(getVal("sBasicHeight"), 155, 220, staff.heightCm);
@@ -15431,7 +15492,8 @@ function xlsxSheetXml(rows, opts = {}) {
     return typeof v === "number" ? `<c r="${ref}"${st}><v>${v}</v></c>` : `<c r="${ref}" t="inlineStr"${st}><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`;
   }).join("")}</row>`).join("");
   const freeze = opts.header ? `<sheetViews><sheetView workbookViewId="0"><pane xSplit="2" ySplit="1" topLeftCell="C2" activePane="bottomRight" state="frozen"/></sheetView></sheetViews>` : "";
-  const dv = (opts.lists || []).length ? `<dataValidations count="${opts.lists.length}">${opts.lists.map(([col, list]) => `<dataValidation type="list" allowBlank="1" showErrorMessage="1" errorTitle="목록에서 고르세요" error="드롭다운 목록에 있는 값만 넣을 수 있습니다." sqref="${xlsxColName(col)}2:${xlsxColName(col)}400"><formula1>"${xmlEsc(list.join(","))}"</formula1></dataValidation>`).join("")}</dataValidations>` : "";
+  // list: 배열(짧은 목록) 또는 { ref: "'시트'!$B$2:$B$1000" } (다른 탭 범위 · 255자 제한 없음)
+  const dv = (opts.lists || []).length ? `<dataValidations count="${opts.lists.length}">${opts.lists.map(([col, list]) => `<dataValidation type="list" allowBlank="1" showErrorMessage="1"${Array.isArray(list) ? "" : ' errorStyle="warning"'} errorTitle="목록에서 고르세요" error="${Array.isArray(list) ? "드롭다운 목록에 있는 값만 넣을 수 있습니다." : "고교 목록 탭에 없는 학교입니다. 새 학교면 고교 목록 탭에도 지역과 함께 적어 주세요."}" sqref="${xlsxColName(col)}2:${xlsxColName(col)}400"><formula1>${Array.isArray(list) ? `"${xmlEsc(list.join(","))}"` : xmlEsc(list.ref)}</formula1></dataValidation>`).join("")}</dataValidations>` : "";
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">${freeze}${cols}<sheetData>${data}</sheetData>${dv}</worksheet>`;
 }
 function buildXlsx(sheets) {
@@ -15453,7 +15515,7 @@ function rosterXlsxLists(head) {
   const ci = name => head.indexOf(name);
   return grades => [[ci("구분"), grades], [ci("신분"), ROSTER_STATUS_LIST], [ci("포지션"), ROSTER_POS_LIST], [ci("보직(코치)"), [...ALL_STAFF_ROLES]], [ci("투타"), ROSTER_HAND_LIST], [ci("국적"), NATIONALITIES], [ci("출신지역(학교 지역)"), ["-", ...REGIONS]], [ci("출생지"), ["해외", ...REGIONS]],
     [ci("선호 보직"), [...PREF_TASKS, ...STAFF_PREF_TASKS]], [ci("자동 연장(코치)"), ["예", "아니오"]], [ci("병역"), MILITARY_VALUES], [ci("복무 형태"), ROSTER_MIL_BRANCHES],
-    [ci("계약 형태"), ROSTER_CT_KINDS], [ci("IL 종류(10/60)"), ["10", "60"]]].filter(x => x[0] >= 0);
+    [ci("계약 형태"), ROSTER_CT_KINDS], [ci("IL 종류(10/60)"), ["10", "60"]], [ci("출신고교"), { ref: "'고교 목록'!$B$2:$B$2000" }]].filter(x => x[0] >= 0);
 }
 function downloadRosterTemplate() {
   const head = ROSTER_ALL_COLS.map(c => c[0]);
@@ -15832,7 +15894,9 @@ function originText(x, withCollege = true) {
 }
 // 엑셀 행: 출생지 칸 + 학교 지역 맞추기 (학교가 고교 목록에 있으면 그 지역이 우선)
 function rosterApplyBirthPlace(x, row) {
-  syncSchoolRegion(x);
+  // 출신지역(학교 지역)을 적었으면 그 값이 우선 → 고교 목록의 학교 지역도 그쪽으로 / 비웠으면 고교 목록에서 찾음
+  if (String(row["출신지역"] ?? "").trim() !== "" && x.highSchool && REGIONS.includes(x.birthRegion)) registerSchool(x.highSchool, x.birthRegion);
+  else syncSchoolRegion(x);
   const bpRaw = String(row["출생지"] ?? "").trim();
   if (bpRaw) {
     const bp = /^(해외|-)$/.test(bpRaw) ? "-" : normalizeRegionName(bpRaw, "");
@@ -15850,7 +15914,7 @@ function buildLeagueFromRosterGroups(byTeam, faRows, schoolRows = null) {
   state = league;
   try {
     if (schoolRows) { const n = applySchoolSheet(schoolRows); if (n) report.push(`고교 목록 ${n}곳`); }
-    league.schoolsV2 = true;
+    league.schoolsV2 = true; league.schoolsV3 = true;
     byTeam.forEach((teamRows, ti) => {
       const team = league.teams[ti];
       const st = (league.secondTeams || [])[ti];
