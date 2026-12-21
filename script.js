@@ -14699,8 +14699,81 @@ function liveCancelPre() {
 }
 function liveSetOpt(k, v) { if (live) { live.opts[k] = v; livePicker = null; if (live.phase === "play") renderLiveGame(); } }
 const g_optBlocked = (g, kind) => g.opts[kind === "PH" ? "offense" : "pitching"] !== "user";
-function liveStartGame(auto = false) {
+// 직접 지휘로 시작하면 먼저 오늘 라인업(타순·수비 위치·선발투수)을 고르는 창
+function liveOpenLineupPick() {
+  const g = live; if (!g) return;
+  const side = liveUserSide(g);
+  g.lineupDraft = { order: side.order.map(p => p.id), pos: side.order.map(p => side.def.get(p.id) || ""), sp: side.pitchers[0].p.id };
+  g.phase = "lineup";
+  renderLiveGame();
+}
+function liveLineupPickOpts() {
+  const side = liveUserSide(live), team = side.team;
+  const ok = p => p.level !== "IL" && p.level !== "군보류" && !p.injury;
+  const bats = team.roster.filter(p => !isPitcherPos(p.pos) && ok(p) && (p.level === "1군" || side.order.includes(p)));
+  const pits = team.roster.filter(p => isPitcherPos(p.pos) && ok(p) && (p.level === "1군" || side.pitchers[0].p === p));
+  return { side, team, bats, pits };
+}
+function liveRenderLineupPick(g) {
+  const { side, bats, pits } = liveLineupPickOpts();
+  const d = g.lineupDraft;
+  const stam = p => { const v = typeof staminaOf === "function" ? staminaOf(p) : 100; return ` · 체력 ${Math.round(v)}`; };
+  const batOpt = (cur) => bats.map(p => `<option value="${esc(String(p.id))}" ${String(p.id) === String(cur) ? "selected" : ""}>${esc(p.name)} (${p.pos} · ${liveHand(p)}${stam(p)})</option>`).join("");
+  const posOpt = cur => `<option value="">-</option>` + LINEUP_DEFENSE_SLOTS.map(x => `<option value="${x}" ${x === cur ? "selected" : ""}>${x}</option>`).join("");
+  const opp = liveOther(g, side), oppSp = opp.pitchers[0].p;
+  return `
+    <div class="lvp-bar"><span>${esc(side.team.name)} 오늘 라인업 설정</span><span class="sub-info">상대 선발 ${esc(oppSp.name)} (${liveThrow(oppSp)})</span></div>
+    <div class="pd-panel lvl-pick">
+      <div class="table-wrap"><table class="lvp-tbl"><thead><tr><th>#</th><th class="ta-left">타자</th><th>수비</th></tr></thead><tbody>
+        ${d.order.map((id, i) => `<tr><td>${i + 1}</td><td class="ta-left"><select aria-label="${i + 1}번 타자" onchange="liveDraftSet('bat', ${i}, this.value)">${batOpt(id)}</select></td><td><select aria-label="${i + 1}번 수비" onchange="liveDraftSet('pos', ${i}, this.value)">${posOpt(d.pos[i])}</select></td></tr>`).join("")}
+      </tbody></table></div>
+      <div class="field mt-10"><label for="lvlSp">선발투수</label><select id="lvlSp" onchange="liveDraftSet('sp', 0, this.value)">${pits.map(p => `<option value="${esc(String(p.id))}" ${String(p.id) === String(d.sp) ? "selected" : ""}>${esc(p.name)} (${p.pos} · ${liveThrow(p)}${stam(p)})</option>`).join("")}</select></div>
+      <div class="sub-info mt-6">같은 선수를 두 번 넣거나 수비 위치(C·1B·2B·3B·SS·LF·CF·RF·DH)가 겹치면 시작할 수 없어요. 같은 선수를 다른 타순에서 고르면 두 자리가 서로 바뀝니다.</div>
+      <div class="lvp-btns mt-10">
+        <button class="btn-main lv-big" onclick="liveConfirmLineupPick()">이 라인업으로 경기 시작!</button>
+        <button class="btn-sub" onclick="live.phase='pre';renderLiveGame()">← 경기 옵션으로</button>
+      </div>
+    </div>`;
+}
+function liveDraftSet(kind, i, val) {
+  const d = live && live.lineupDraft; if (!d) return;
+  if (kind === "sp") d.sp = val;
+  else if (kind === "pos") {
+    const j = d.pos.findIndex((x, k) => k !== i && x && x === val);
+    if (j >= 0) d.pos[j] = d.pos[i]; // 겹치면 서로 바꿈
+    d.pos[i] = val;
+  } else {
+    const j = d.order.findIndex((x, k) => k !== i && String(x) === String(val));
+    if (j >= 0) d.order[j] = d.order[i]; // 이미 다른 타순이면 서로 바꿈
+    else { const pl = liveUserSide(live).team.roster.find(p => String(p.id) === String(val)); if (pl && !d.pos[i]) d.pos[i] = ""; }
+    d.order[i] = val;
+  }
+  renderLiveGame();
+}
+function liveConfirmLineupPick() {
+  const g = live, d = g && g.lineupDraft; if (!d) return;
+  const { side, team } = liveLineupPickOpts();
+  const byId2 = id => team.roster.find(p => String(p.id) === String(id));
+  const order = d.order.map(byId2);
+  if (order.some(p => !p) || new Set(d.order.map(String)).size !== 9) { notify("타순 9자리에 서로 다른 선수를 넣어 주세요."); return; }
+  const miss = LINEUP_DEFENSE_SLOTS.filter(x => !d.pos.includes(x));
+  if (miss.length || new Set(d.pos).size !== 9) { notify(`수비 위치가 비었거나 겹쳤어요.${miss.length ? `\n비어 있는 위치: ${miss.join(", ")}` : ""}`); return; }
+  const sp = byId2(d.sp);
+  if (!sp) { notify("선발투수를 골라 주세요."); return; }
+  const isHome = side === g.home;
+  const ns = liveMakeSide(team, order, sp);
+  ns.def = new Map(order.map((p, i) => [p.id, d.pos[i]]));
+  if (!isHome) ns.line.push(0);
+  if (isHome) g.home = ns; else g.away = ns;
+  // 상대 수비 배치는 내 선발 손에 맞춰 다시
+  liveAssignDefense(isHome ? g.away : g.home, sp);
+  if (isHome) { g.ctx.homeStarter = sp; g.ctx.homeBatters = order; } else { g.ctx.awayStarter = sp; g.ctx.awayBatters = order; }
+  delete g.lineupDraft;
+  liveStartGame(false, true);
+}
+function liveStartGame(auto = false, lineupDone = false) {
   if (!live) return;
+  if (!auto && !lineupDone && (live.opts.offense === "user" || live.opts.pitching === "user")) { liveOpenLineupPick(); return; }
   liveUndoSnap = null;
   live.phase = "play";
   if (auto) { live.opts.offense = "ai"; live.opts.pitching = "ai"; liveRun("end"); return; }
@@ -15081,7 +15154,7 @@ function renderLiveGame() {
   if (g.over) g.phase = "post";
   const scr = byId("liveGameScreen");
   if (scr) scr.dataset.phase = g.phase || "play";
-  setHtml("liveGameBody", g.phase === "pre" ? liveRenderPre(g) : g.phase === "post" ? liveRenderPost(g) : liveRenderPlay(g));
+  setHtml("liveGameBody", g.phase === "pre" ? liveRenderPre(g) : g.phase === "lineup" ? liveRenderLineupPick(g) : g.phase === "post" ? liveRenderPost(g) : liveRenderPlay(g));
   fitLiveResultBox();
 }
 // 시뮬레이션 결과: 최근 2줄만 보이게 높이를 맞추고 나머지는 드래그(스크롤)로
