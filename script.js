@@ -7776,6 +7776,8 @@ function renderPlayerDetailPage() {
     setVal("pAdvNumber", p.number);
     setVal("pAdvPos", normalizePos(p.pos));
     setVal("pAdvSquad", p.level === "1군" ? "1군" : p.level === "IL" ? "IL" : p.level === "군보류" ? "군보류" : "2군");
+    setHtml("pAdvTeam", optionsHtml([...state.teams.map(t => [String(t.id), t.name]), ["FA", "자유계약선수 (소속 없음)"]], String(team.id)));
+    setVal("pAdvTeamVia", "트레이드");
     {
       const frNow = franchisePlayerOf(team);
       setVal("pAdvFranchise", p.franchiseBlock ? "BLOCK" : (String(team.franchisePlayerId) === String(p.id) && p.franchiseForce) || (frNow && frNow.id === p.id && String(team.franchisePlayerId) === String(p.id)) ? "SET" : "AUTO");
@@ -7983,9 +7985,62 @@ function savePlayerAdvancedEditor() {
   ensureTeamLineup(team);
   team.rating = calcTeamRating(team);
   ensureTeamBoardAndBudget(team);
+  // 소속 팀 변경 (에디터 이적)
+  const teamSel = getVal("pAdvTeam", String(team.id));
+  if (teamSel && teamSel !== String(team.id)) {
+    const moved = editorMovePlayer(team, p, teamSel, getVal("pAdvTeamVia", "트레이드"));
+    saveToStorage();
+    renderAll();
+    if (moved && moved.to) { openPlayerDetailPage(moved.to.id, moved.to.roster.indexOf(p)); notify(`${p.name}을(를) ${moved.to.name}(으)로 옮겼습니다. (${p.level})`); }
+    else if (moved) { closeDetailPage(); notify(`${p.name}을(를) 자유계약선수로 풀었습니다.`); }
+    return;
+  }
   saveToStorage();
   renderAll();
   notify("선수 심화 능력치/계약 정보가 저장되었습니다.");
+}
+// 라인업·로테이션·불펜 보직에서 빠진 선수 정리 (1·2군)
+function scrubTeamPlayerRefs(team) {
+  const ids = new Set(team.roster.map(x => x.id));
+  const st = getSecondTeamForFirstTeam(team);
+  [team, st].filter(Boolean).forEach(o => {
+    ensureLineupSlots(o);
+    ["RHP", "LHP"].forEach(k => o.lineups[k].forEach(sl => { if (sl.playerId && !ids.has(sl.playerId)) sl.playerId = ""; }));
+    o.rotation = (o.rotation || []).map(id => (id && ids.has(id) ? id : null));
+    if (o.closerId && !ids.has(o.closerId)) o.closerId = "";
+    if (o.setupId && !ids.has(o.setupId)) o.setupId = "";
+    if (o.rpRoles) Object.keys(o.rpRoles).forEach(id => { if (!ids.has(id)) delete o.rpRoles[id]; });
+  });
+  if (String(team.franchisePlayerId) !== "NONE" && team.franchisePlayerId && !ids.has(team.franchisePlayerId)) team.franchisePlayerId = null;
+  team._frKey = null;
+}
+// 에디터에서 소속 팀 바꾸기: 계약·기록은 그대로, 등번호는 비면 유지 · 1군이 꽉 차면 2군
+function editorMovePlayer(from, p, toKey, via) {
+  ensureCareerLog(p, from);
+  if (toKey === "FA") {
+    if (via) addCareerEvent(p, "자유계약 공시 (에디터)", from);
+    removePlayerFromTeam(from, p);
+    scrubTeamPlayerRefs(from);
+    if (p.level === "1군" || p.level === "IL") { p.level = "2군"; p.squad = "SECOND"; }
+    toFreeAgent(p, p.salaryWon || MIN_SALARY_WON);
+    return { to: null };
+  }
+  const to = getTeamById(Number(toKey));
+  if (!to || to === from) return null;
+  removePlayerFromTeam(from, p);
+  scrubTeamPlayerRefs(from);
+  if (!isHashJersey(p.number)) p.number = pickAvailableNumberForStaffOrPlayer(to, p.number || rand(1, 99), p.id);
+  if (p.level === "1군" && to.roster.filter(x => x.level === "1군").length >= getActiveFirstSquadLimit()) { p.level = "2군"; p.squad = "SECOND"; }
+  p.loyalty = rand(30, 50);
+  p.unhappy = false; p.unhappyMeter = 0; p.unhappyWithTeamId = null;
+  p.recentPitchLog3d = [];
+  delete p.franchiseForce;
+  if (via) addCareerEvent(p, via === "트레이드" ? `트레이드 (${from.name}에서 이적)` : via, to);
+  to.roster.push(p);
+  ensureTeamLineup(to);
+  to.rating = calcTeamRating(to);
+  ensureTeamBoardAndBudget(from); ensureTeamBoardAndBudget(to);
+  return { to };
 }
 
 function openStaffDetailPage(teamId, staffIdx, isSecondTeam = false) {

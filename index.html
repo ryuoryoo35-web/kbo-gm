@@ -7,7 +7,7 @@
   <meta name="color-scheme" content="dark" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=6.26.0" />
+  <link rel="stylesheet" href="style.css?v=6.27.0" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -980,6 +980,16 @@
               </select>
             </div>
             <div class="field">
+              <label for="pAdvTeam">소속 팀 (바꾸면 저장할 때 이적)</label>
+              <select id="pAdvTeam"></select>
+              <select id="pAdvTeamVia" class="mt-6" aria-label="이적 기록">
+                <option value="트레이드">입단·이적 기록: 트레이드</option>
+                <option value="FA 계약">입단·이적 기록: FA 계약</option>
+                <option value="자유계약">입단·이적 기록: 자유계약</option>
+                <option value="">입단·이적 기록: 남기지 않음</option>
+              </select>
+            </div>
+            <div class="field">
               <label for="pAdvFranchise">프랜차이즈 선수 (샐러리캡 50% 반영 · 팀당 1명)</label>
               <select id="pAdvFranchise">
                 <option value="AUTO">자동 (같은 팀 7시즌 이상이면 대상)</option>
@@ -1319,6 +1329,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=6.26.0" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=6.27.0" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>
