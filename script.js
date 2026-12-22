@@ -5410,6 +5410,16 @@ function markMailRead(id) {
   if (!Array.isArray(state.mailRead)) state.mailRead = [];
   if (!state.mailRead.includes(id)) { state.mailRead.unshift(id); if (state.mailRead.length > 400) state.mailRead.length = 400; saveToStorage(); }
 }
+// 메일(뉴스 포함)을 누르면 읽음 처리하고 개수 배지까지 바로 갱신 (스크롤 위치 유지)
+function openMailItem(id) {
+  markMailRead(id);
+  const box = byId("officeMailBox");
+  const list = box && box.querySelector(".mail-list");
+  const top = list ? list.scrollTop : 0;
+  if (box) setHtml("officeMailBox", mailboxHtml(getUserTeam()));
+  const nl = box && box.querySelector(".mail-list");
+  if (nl) nl.scrollTop = top;
+}
 function markAllMailRead() {
   mailItems(getUserTeam()).forEach(m => markMailRead(m.id));
   renderOffice();
@@ -5446,7 +5456,7 @@ function mailboxHtml(user) {
     let act = "";
     if (m.kind === "TRADE") act = `<div class="mail-act"><button class="btn-sm" onclick="event.stopPropagation();mailTradeRespond('${m.id}', true)">수락</button><button class="btn-main" onclick="event.stopPropagation();negotiateTradeOffer('${m.id}')">협상</button><button class="btn-sub" onclick="event.stopPropagation();mailTradeRespond('${m.id}', false)">거절</button></div>`;
     else if (m.go) act = `<div class="mail-act"><button class="btn-sub" onclick="event.stopPropagation();markMailRead('${m.id}');goMarketSub('${m.go}')">바로 가기</button></div>`;
-    return `<div class="mail-item ${unread ? "is-unread" : ""} mail-${m.kind.toLowerCase()}" onclick="markMailRead('${m.id}');this.classList.remove('is-unread')">
+    return `<div class="mail-item ${unread ? "is-unread" : ""} mail-${m.kind.toLowerCase()}" onclick="openMailItem('${m.id}')">
       <div class="mail-line"><span class="mail-ic">${m.icon}</span><span class="mail-title">${esc(m.title)}</span><span class="mail-meta">${esc(m.meta || "")}</span></div>
       ${m.body ? `<div class="mail-body">${esc(m.body)}</div>` : ""}${act}</div>`;
   };
@@ -14643,6 +14653,23 @@ function livePick(id) {
   renderLiveGame();
 }
 
+const liveStaminaChip = p => { const v = staminaOf(p); return `<span class="lv-chip lv-stam ${v < 50 ? "is-low" : v < 80 ? "is-mid" : ""}">체력 ${v}</span>`; };
+// 수비 교체: 경기 중인 두 선수의 수비 위치를 맞바꿈 (지명타자 포함)
+let liveSwapSel = [null, null];
+function liveDoSwap() {
+  const g = live; if (!g) return;
+  const user = liveUserSide(g);
+  if (liveBatSide(g) === user) return;
+  const a = user.order.find(p => String(p.id) === String(liveSwapSel[0]));
+  const b = user.order.find(p => String(p.id) === String(liveSwapSel[1]));
+  if (!a || !b || a === b) { notify("서로 다른 두 선수를 골라 주세요."); return; }
+  const pa = liveDefPos(user, a), pb = liveDefPos(user, b);
+  user.def.set(a.id, pb); user.def.set(b.id, pa);
+  livePush(g, `수비 교체: ${esc(a.name)} ${posKorean({ pos: pb })} ⇄ ${esc(b.name)} ${posKorean({ pos: pa })}`, "is-sub");
+  livePicker = null; liveSwapSel = [null, null];
+  g.notice = "";
+  renderLiveGame();
+}
 // 대수비: 수비 중 야수를 벤치 야수로 바꿈 (타순·수비 위치를 그대로 이어받음)
 let liveDefTarget = null;
 function livePickDefense(id) {
@@ -15112,6 +15139,7 @@ function liveControls(g) {
       btn("liveTactic('VISIT')", "마운드 방문", liveCanVisit(g)),
       btn("liveOpenPicker('PITCH')", "투수 교체", true, livePicker === "PITCH" ? "is-on" : ""),
       btn("liveOpenPicker('DEF')", "대수비", true, livePicker === "DEF" ? "is-on" : ""),
+      btn("liveOpenPicker('SWAP')", "수비 교체", true, livePicker === "SWAP" ? "is-on" : ""),
       g.notice.startsWith("투수 교체") ? btn("liveTactic('KEEP')", "그대로 간다") : ""
     ];
   }
@@ -15143,6 +15171,20 @@ function livePickerHtml(g) {
       `<button class="lv-pick" onclick="livePickRunner(${i},'${p.id}')"><b>${esc(p.name)}</b> <span class="sub-info">${posKorean(p)} · 도루 ${(p.stats && p.stats.sb) || 0}</span>
        <span>${liveRatingChip("주력", toScale20To80(p.speed || 50))}${liveRatingChip("수비", toScale20To80(Math.round(((p.glove || 50) + (p.range || 50) + (p.arm || 50)) / 3)))}</span></button>`).join("")).join("");
   }
+  if (livePicker === "SWAP") {
+    if (liveBatSide(g) === user) return `<div class="sub-info">수비 교체는 수비할 때 쓸 수 있어요.</div>`;
+    const ps = user.order;
+    const fit = (p, pos) => pos === "DH" ? "-" : toScale20To80(Math.max(20, p.pos === pos ? 99 : ((p.posRatings || {})[pos] || 0)));
+    const opt = (sel) => ps.map(p => `<option value="${esc(String(p.id))}" ${String(p.id) === String(sel) ? "selected" : ""}>${posKorean({ pos: liveDefPos(user, p) })} · ${esc(p.name)}</option>`).join("");
+    const a = ps.find(p => String(p.id) === String(liveSwapSel[0])) || ps[0];
+    const b = ps.find(p => String(p.id) === String(liveSwapSel[1]) && p !== a) || ps.find(p => p !== a);
+    liveSwapSel = [a.id, b.id];
+    const pa = liveDefPos(user, a), pb = liveDefPos(user, b);
+    return `<div class="lv-pick-head">두 선수의 수비 위치를 서로 바꿉니다</div>
+      <div class="lv-swap-row"><select id="liveSwapA" onchange="liveSwapSel[0]=this.value;renderLiveGame()">${opt(a.id)}</select><span>⇄</span><select id="liveSwapB" onchange="liveSwapSel[1]=this.value;renderLiveGame()">${opt(b.id)}</select></div>
+      <div class="sub-info">${esc(a.name)} → ${posKorean({ pos: pb })} (수비 ${fit(a, pb)}) · ${esc(b.name)} → ${posKorean({ pos: pa })} (수비 ${fit(b, pa)})</div>
+      <button class="btn-main mt-6" onclick="liveDoSwap()">위치 바꾸기</button>`;
+  }
   if (livePicker === "DEF") {
     if (liveBatSide(g) === user) return `<div class="sub-info">대수비는 수비할 때 쓸 수 있어요.</div>`;
     const fielders = user.order.filter(p => liveDefPos(user, p) !== "DH");
@@ -15161,7 +15203,7 @@ function livePickerHtml(g) {
     return pen.length ? pen.map(x => {
       const role = x.p.id === user.team.closerId ? "마무리" : x.p.id === user.team.setupId ? "셋업" : x.inRotation ? "선발진" : "불펜";
       return `<button class="lv-pick" onclick="livePick('${x.p.id}')"><b>${esc(x.p.name)}</b> <span class="sub-info">${role} · ${liveThrow(x.p)}투 · 평균자책 ${liveSeasonPit(x.p).era}${x.recentPitches ? ` · 최근3일 ${x.recentPitches}구` : ""}${x.yest ? " · 어제 등판" : ""}</span>
-       <span>${liveRatingChip("구위", toScale20To80(x.p.stuff))}${liveRatingChip("제구", toScale20To80(x.p.control))}${liveRatingChip("무브", toScale20To80(x.p.movement))}</span></button>`;
+       <span>${liveStaminaChip(x.p)}${liveRatingChip("구위", toScale20To80(x.p.stuff))}${liveRatingChip("제구", toScale20To80(x.p.control))}${liveRatingChip("무브", toScale20To80(x.p.movement))}</span></button>`;
     }).join("") : `<div class="sub-info">남은 투수가 없습니다.</div>`;
   }
   return "";

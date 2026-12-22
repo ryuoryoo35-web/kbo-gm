@@ -1709,3 +1709,8 @@ td.role-cell { word-break: keep-all; min-width: 4.5em; }
 .lv-sub-gate .lv-pos-row > b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lv-sub-gate .lv-pos-row select[id^="liveSubPos"] { flex: 0 0 88px; }
 .lv-sub-gate .lv-pos-row.is-pend { background: rgba(250, 204, 21, 0.1); border-radius: 8px; padding: 4px; }
+.lv-chip.lv-stam { color: var(--pos-green); font-weight: 700; }
+.lv-chip.lv-stam.is-mid { color: var(--warn-amber); }
+.lv-chip.lv-stam.is-low { color: var(--neg-red); }
+.lv-swap-row { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+.lv-swap-row select { flex: 1; min-width: 0; padding: 6px; border-radius: 8px; background: #1e293b; color: #f8fafc; border: 1px solid #475569; }
