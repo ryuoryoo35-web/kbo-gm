@@ -2475,7 +2475,7 @@ function migrateSaveState(rawParsed) {
     ensureTeamRetiredNumbers(t, idx);
     ensureTeamStaff(t, usedNames);
     (t.roster || []).forEach((p, i) => ensurePlayerShape(p, i, t));
-    if (state && state.teams) fixTeamNumberConflicts(t);
+    if (state && state.teams) { fixTeamNumberConflicts(t); (t.roster || []).forEach(p => { if (p.level === "군보류") p.milNumHold = true; }); }
     ensureTeamRosterRulesState(t);
     ensureTeamCapFields(t);
     t.rotationSize = [3, 4, 5, 6].includes(Number(t.rotationSize)) ? Number(t.rotationSize) : 5;
@@ -4737,6 +4737,7 @@ function simulateFuturesDay() {
 
 function runSingleDayStep(options = {}) {
   try { trackFrontChanges(); } catch (_) {}
+  try { state.teams.forEach(fixReturnedMilitaryNumbers); } catch (e) { console.warn(e); }
   let liveCtx = null;
   normalizeAllSalaries();
   if (state.coachMarketPending) { state.coachMarketPending = false; processCoachMarketFill(); }
@@ -7242,11 +7243,11 @@ function ensureTeamRetiredNumbers(team, idx = 0) {
   return team.retiredNumbers;
 }
 
-// 한 구단(1군 선수 + 1·2군 코치) 안에서 등번호가 겹치지 않게
+// 한 구단(1군 선수 + 1·2군 코치) 안에서 등번호가 겹치지 않게. 군보류(군 복무) 선수 번호는 다른 선수가 같이 써도 됨
 function teamNumberHolders(team) {
   const st = state && Array.isArray(state.teams) && state.teams.includes(team) ? getSecondTeamForFirstTeam(team) : null;
   return [
-    ...(team.roster || []).map(o => ({ o, kind: "player" })),
+    ...(team.roster || []).filter(o => o.level !== "군보류").map(o => ({ o, kind: "player" })),
     ...(team.staffList || []).map(o => ({ o, kind: "staff" })),
     ...((st && st.staffList) || []).map(o => ({ o, kind: "staff" }))
   ];
@@ -7293,7 +7294,7 @@ function fixTeamNumberConflicts(team) {
   if (!team || !Array.isArray(team.roster)) return 0;
   const usedK = new Set(ensureTeamRetiredNumbers(team, team.id).map(String));
   const used = { has: n => usedK.has(jerseyKey(n)), add: n => usedK.add(jerseyKey(n)) };
-  team.roster.forEach(p => { if (!isHashJersey(p.number)) used.add(p.number); });
+  team.roster.forEach(p => { if (!isHashJersey(p.number) && p.level !== "군보류") used.add(p.number); });
   let moved = 0;
   teamNumberHolders(team).filter(x => x.kind === "staff" && x.o.role !== GM_ROLE).forEach(({ o }) => {
     const n = parseInt(o.number, 10);
@@ -7308,6 +7309,20 @@ function fixTeamNumberConflicts(team) {
     used.add(o.number);
   });
   return moved;
+}
+
+// 군보류에서 돌아온 선수: 복무 중 다른 선수가 같은 번호를 쓰고 있으면 가장 가까운 빈 번호로 옮김 (매일 확인)
+function fixReturnedMilitaryNumbers(team) {
+  if (!team || !Array.isArray(team.roster)) return;
+  team.roster.forEach(p => {
+    if (p.level === "군보류") { p.milNumHold = true; return; }
+    if (!p.milNumHold) return;
+    delete p.milNumHold;
+    if (isHashJersey(p.number) || !teamNumberOwner(team, p.number, p)) return;
+    const old = p.number;
+    p.number = pickAvailableNumberForStaffOrPlayer(team, old, p.id);
+    if (team.isUser) notify(`${p.name} 복귀 · 등번호 #${old}은(는) 다른 선수가 쓰고 있어 #${p.number}(으)로 바꿨어요.`);
+  });
 }
 
 function renderRetiredChips(team) {
@@ -7886,7 +7901,7 @@ function savePlayerBasicEditor() {
   const reqNum = hash ? JERSEY_HASH : clampJerseyNumber(rawNum, isHashJersey(p.number) ? 1 : p.number);
   if (!hash && String(reqNum) !== String(p.number)) {
     if (ensureTeamRetiredNumbers(team, team.id).includes(reqNum)) { notify(`#${reqNum}은(는) 영구결번입니다.`); return; }
-    const dupOwner = teamNumberOwner(team, reqNum, p);
+    const dupOwner = p.level === "군보류" ? null : teamNumberOwner(team, reqNum, p);
     if (dupOwner) { notify(`#${reqNum}은(는) 이미 ${numberOwnerText(team, dupOwner)}이(가) 사용 중입니다.`); return; }
   }
   p.number = reqNum;
