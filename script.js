@@ -2168,6 +2168,77 @@ function retiredPlayerSpecialty(p) {
   if ((p.eye || 50) >= 65 && (p.contact || 50) < 60) return "작전코치";
   return "타격코치";
 }
+/* ---------- 선수·코치 고유 코드 (선수 P00001 · 코치 C00001) ---------- */
+// 한 번 붙은 코드는 바뀌지 않음. 은퇴한 선수의 선수 코드는 은퇴 기록에 남고, 지도자가 되면 코치 코드를 새로 받음
+const PERSON_CODE_RE = /^[PC]\d{5,}$/;
+function nextPersonCode(kind) {
+  const seq = state.codeSeq || (state.codeSeq = { P: 0, C: 0 });
+  seq[kind] = (seq[kind] || 0) + 1;
+  return kind + String(seq[kind]).padStart(5, "0");
+}
+function codeListPeople() {
+  const players = [], staff = [], retired = [];
+  (state.teams || []).forEach(t => { players.push(...(t.roster || [])); staff.push(...(t.staffList || [])); if (t.scouter) staff.push(t.scouter); });
+  (state.secondTeams || []).forEach(t => staff.push(...(t.staffList || [])));
+  ["freeAgents", "freeAgentPool", "waivers"].forEach(k => (state[k] || []).forEach(e => e && e.player && players.push(e.player)));
+  (state.rookiePool || []).forEach(x => x && players.push(x.player || x));
+  (state.coachFA || []).forEach(e => e && e.staff && staff.push(e.staff));
+  (state.managerPool || []).forEach(x => x && staff.push(x));
+  (state.retiredPlayers || []).forEach(x => x && retired.push(x));
+  return { players, staff, retired };
+}
+// 코드가 없거나 겹치면 새로 붙임 (불러오기·하루 진행·화면 그리기 때 확인, 이미 있으면 그대로)
+function ensureAllPersonCodes() {
+  if (!state || !Array.isArray(state.teams)) return;
+  const { players, staff, retired } = codeListPeople();
+  const seq = state.codeSeq || (state.codeSeq = { P: 0, C: 0 });
+  const num = c => parseInt(String(c).slice(1), 10) || 0;
+  [...players, ...retired].forEach(o => { if (o.personCode && o.personCode[0] === "P") seq.P = Math.max(seq.P || 0, num(o.personCode)); if (o.playerCode) seq.P = Math.max(seq.P || 0, num(o.playerCode)); });
+  staff.forEach(o => { if (o.personCode && o.personCode[0] === "C") seq.C = Math.max(seq.C || 0, num(o.personCode)); if (o.playerCode) seq.P = Math.max(seq.P || 0, num(o.playerCode)); });
+  const fix = (list, kind) => {
+    const seen = new Map();
+    list.forEach(o => {
+      if (!o || typeof o !== "object") return;
+      const c = o.personCode;
+      const bad = !c || !PERSON_CODE_RE.test(c) || c[0] !== kind || (seen.has(c) && seen.get(c) !== o);
+      if (bad) o.personCode = nextPersonCode(kind);
+      seen.set(o.personCode, o);
+    });
+  };
+  fix(players, "P"); fix(staff, "C");
+  // 은퇴 기록: 원래 선수 코드를 그대로 (예전 세이브는 새로 붙임)
+  retired.forEach(r => { if (!r.personCode || r.personCode[0] !== "P") r.personCode = nextPersonCode("P"); });
+}
+const rowCodeIs = (row, o) => !!o.personCode && String((row && row["코드"]) || "").trim().toUpperCase() === o.personCode;
+// 엑셀에서 새로 만드는 사람: 파일의 코드가 형식에 맞고 아직 아무도 안 쓰면 그대로 사용
+function takeRowPersonCode(o, row, kind) {
+  const c = String((row && row["코드"]) || "").trim().toUpperCase();
+  if (!PERSON_CODE_RE.test(c) || c[0] !== kind || !state || !Array.isArray(state.teams)) return;
+  const { players, staff } = codeListPeople();
+  if ((kind === "P" ? players : staff).some(x => x !== o && x.personCode === c)) return;
+  o.personCode = c;
+  const seq = state.codeSeq || (state.codeSeq = { P: 0, C: 0 });
+  seq[kind] = Math.max(seq[kind] || 0, parseInt(c.slice(1), 10) || 0);
+}
+const personCodeHtml = o => (o && o.personCode ? `<span class="person-code" title="고유 코드">${esc(o.personCode)}</span>` : "");
+function findPersonByCode(code) {
+  const c = String(code || "").trim().toUpperCase();
+  if (!PERSON_CODE_RE.test(c)) return null;
+  for (const t of state.teams || []) {
+    const i = (t.roster || []).findIndex(p => p.personCode === c);
+    if (i >= 0) return { kind: "player", team: t, idx: i };
+  }
+  return null;
+}
+// 은퇴 순간의 선수 기록을 코치에게 남김 (코치 페이지 '현역 기록' 탭)
+function snapshotPlayerRecord(p, teamName) {
+  const team = (state.teams || []).find(t => t.name === teamName) || null;
+  let rows = [];
+  try { rows = seasonHistoryRows(p, team); } catch (e) { rows = []; }
+  rows = rows.filter(r => r.label === "통산" || (r.s && (r.s.g || r.s.ab || r.s.ipOuts))).map(r => ({ ...r, label: String(r.label).replace("*", "") }));
+  return { code: p.personCode || "", pos: p.pos, team: teamName, seasons: p.careerSeasons || 0, rows, awards: (p.awards || []).slice(0, 40), careerLog: (p.careerLog || []).slice(0, 60) };
+}
+
 // 은퇴 선수 → 지도자: 선수 시절 능력으로 코치 능력치를 만들고 진로를 정해 코치 시장에 나옴
 function createCoachFromRetiredPlayer(p, teamName) {
   const r = retiredPlayerCoachRatings(p);
@@ -2180,8 +2251,10 @@ function createCoachFromRetiredPlayer(p, teamName) {
     leadership: sampleNormal(58, 12, 30, 99), intelligence: sampleNormal(58, 12, 30, 99),
     salaryWon: rand(45, 80) * 1000000, contractYears: 1, autoExtend: true,
     skill: Math.round(20 + (best - 20) * 79 / 60), ratings: r,
-    formerPlayer: { pos: p.pos, team: teamName, seasons: p.careerSeasons || 0, awards: (p.awards || []).length }, specialtyRole: specialty, history: []
+    formerPlayer: { pos: p.pos, team: teamName, seasons: p.careerSeasons || 0, awards: (p.awards || []).length }, specialtyRole: specialty, history: [],
+    playerCode: p.personCode || "", playerRecord: snapshotPlayerRecord(p, teamName)
   };
+  c.personCode = nextPersonCode("C");
   c.role = chooseCareerRole(c);
   if (!Array.isArray(state.coachFA)) state.coachFA = [];
   state.coachFA.push({ staff: c, askWon: c.salaryWon, fromTeam: `${teamName} (은퇴 선수)`, since: state.seasonYear, reason: "은퇴 후 지도자" });
@@ -2538,6 +2611,7 @@ function migrateSaveState(rawParsed) {
     boxScoreArchive: Array.isArray(rawParsed.boxScoreArchive) ? rawParsed.boxScoreArchive : [],
     seasonArchives: Array.isArray(rawParsed.seasonArchives) ? rawParsed.seasonArchives : [],
     retiredPlayers: Array.isArray(rawParsed.retiredPlayers) ? rawParsed.retiredPlayers : [],
+    codeSeq: rawParsed.codeSeq && typeof rawParsed.codeSeq === "object" ? rawParsed.codeSeq : { P: 0, C: 0 },
     coachPool: Array.isArray(rawParsed.coachPool) ? rawParsed.coachPool : [],
     managerPool: Array.isArray(rawParsed.managerPool) ? rawParsed.managerPool : [],
     news: Array.isArray(rawParsed.news) ? rawParsed.news : [],
@@ -4737,7 +4811,7 @@ function simulateFuturesDay() {
 
 function runSingleDayStep(options = {}) {
   try { trackFrontChanges(); } catch (_) {}
-  try { state.teams.forEach(fixReturnedMilitaryNumbers); } catch (e) { console.warn(e); }
+  try { state.teams.forEach(fixReturnedMilitaryNumbers); ensureAllPersonCodes(); } catch (e) { console.warn(e); }
   let liveCtx = null;
   normalizeAllSalaries();
   if (state.coachMarketPending) { state.coachMarketPending = false; processCoachMarketFill(); }
@@ -5112,6 +5186,7 @@ function removeSchoolFromRegion(name) {
 function renderAll() {
   migrateSchoolsV2();
   if (!state) return;
+  try { ensureAllPersonCodes(); } catch (e) { console.error(e); }
   try { ensureAllScouters(); ensureStaffRulesOnce(); ensureOpBudgetOnce(); ensureCapRuleOnce(); ensureSecondHomeOnce(); futuresExtraTeams(); } catch (e) { console.error(e); }
   applyThemeFromState();
   renderHeader();
@@ -6651,7 +6726,8 @@ function holdRetirementCeremony(p, t, year) {
 }
 function retirePlayerRecord(p, teamName, year) {
   if (!Array.isArray(state.retiredPlayers)) state.retiredPlayers = [];
-  state.retiredPlayers.unshift({ id: p.id, name: p.name, pos: p.pos, teamName, retiredYear: year, age: p.age, career: careerTotals(p, false), seasons: p.careerSeasons || 0 });
+  if (!p.personCode) p.personCode = nextPersonCode("P");
+  state.retiredPlayers.unshift({ id: p.id, personCode: p.personCode, name: p.name, pos: p.pos, teamName, retiredYear: year, age: p.age, career: careerTotals(p, false), seasons: p.careerSeasons || 0 });
   if (state.retiredPlayers.length > 300) state.retiredPlayers.length = 300;
 }
 function careerLineText(s, pos) {
@@ -7473,7 +7549,7 @@ function renderPlayerProfileHtml(p, team) {
   const header = `
     <div class="pd-hero">
       <div class="pd-hero-name"><span class="pd-num">${numText(p)}</span> ${esc(p.name)}${isHurt(p) ? `<span class="hurt-cross" title="부상">✚</span>` : ""}${team && team.id !== -1 ? franchiseMarkHtml(p, team) : ""}${p.nickname ? ` <span class="pd-nick">"${esc(p.nickname)}"</span>` : ""}</div>
-      <div class="pd-hero-sub">${posKorean(p)} | ${esc(team.name)} | ${handText(p)} | ${p.age}세 | ${p.heightCm || "-"}cm · ${p.weightKg || "-"}kg | 연봉 ${salaryText(p)}</div>
+      <div class="pd-hero-sub">${personCodeHtml(p)}${posKorean(p)} | ${esc(team.name)} | ${handText(p)} | ${p.age}세 | ${p.heightCm || "-"}cm · ${p.weightKg || "-"}kg | 연봉 ${salaryText(p)}</div>
       ${isHurt(p) ? `<div class="pd-recall pd-hurt">✚ 부상: ${esc(injuryName(p.injury))} · 복귀까지 ${p.injury.daysLeft}일</div>` : ""}
       ${recallWaitDays(p) ? `<div class="pd-recall">⏳ 1군 재등록까지 ${recallWaitDays(p)}일 <span class="sub-info">(${esc(p.recallDate)}부터 등록 가능)</span></div>` : ""}
       ${team.id !== -1 ? `<div class="mt-6">${team.isUser ? `<button class="btn-xs btn-danger-xs" onclick="releaseUserPlayer('${p.id}', true)">✂️ 방출</button> ` : ""}${team.isUser && p.isDevelopmental ? `<button class="btn-xs" onclick="convertDevelopmental(${team.id}, '${p.id}')">정식 선수 전환</button> ` : ""}<button class="btn-xs" onclick="toggleCompare('${p.id}')">${compareIds.includes(p.id) ? "✓ 비교 목록에 있음" : "+ 선수 비교에 추가"}</button>${compareIds.length ? ` <button class="btn-xs" onclick="openCompare()">비교 보기 (${compareIds.length})</button>` : ""}</div>` : ""}
@@ -8201,9 +8277,9 @@ function renderStaffDetailPage() {
     <div class="pd-hero">
       <div class="pd-hero-name">${isScouter ? "" : `<span class="pd-num">${numText(staff)}</span> `}${esc(staff.name)}${staff.nickname ? ` <span class="pd-nick">"${esc(staff.nickname)}"</span>` : ""}</div>
       ${parentTeam.isUser ? `<button class="btn-danger hero-fire" onclick="releaseUserCoach()">${isScouter ? "해임" : "해고"}</button>` : ""}
-      <div class="pd-hero-sub">${occ === staff.role ? esc(occ) : `${esc(occ)} · ${esc(staff.role)}`}${staff.interim ? " 대행" : ""}${subsOf(staff).length ? ` · 겸 ${esc(subsOf(staff).join("·"))}` : ""} | ${esc(teamLabel)} | ${age}세 | 지도자 ${staff.coachYears || 0}년차 | 연봉 ${formatWon(staff.salaryWon)}</div>
+      <div class="pd-hero-sub">${personCodeHtml(staff)}${occ === staff.role ? esc(occ) : `${esc(occ)} · ${esc(staff.role)}`}${staff.interim ? " 대행" : ""}${subsOf(staff).length ? ` · 겸 ${esc(subsOf(staff).join("·"))}` : ""} | ${esc(teamLabel)} | ${age}세 | 지도자 ${staff.coachYears || 0}년차 | 연봉 ${formatWon(staff.salaryWon)}</div>
     </div>
-    <div class="pd-tabs">${(isScouter ? [["PROFILE", "프로필"], ["SCOUT", "스카우팅"], ["HISTORY", "경력"], ["CONTRACT", "계약"], ["EDITOR", "에디터"]] : [["PROFILE", "프로필"], ["STRATEGY", "전략 성향"], ["HISTORY", "경력"], ["CONTRACT", "계약"], ["EDITOR", "에디터"]]).map(([k, l]) => `<button class="${staffTab === k ? "is-on" : ""}" onclick="setStaffTab('${k}')">${l}</button>`).join("")}</div>`);
+    <div class="pd-tabs">${(isScouter ? [["PROFILE", "프로필"], ["SCOUT", "스카우팅"], ["HISTORY", "경력"], ["CONTRACT", "계약"], ["EDITOR", "에디터"]] : [["PROFILE", "프로필"], ["STRATEGY", "전략 성향"], ["HISTORY", "경력"], ...(staff.playerRecord ? [["PLAYREC", "현역 기록"]] : []), ["CONTRACT", "계약"], ["EDITOR", "에디터"]]).map(([k, l]) => `<button class="${staffTab === k ? "is-on" : ""}" onclick="setStaffTab('${k}')">${l}</button>`).join("")}</div>`);
   const wrap = byId("staffEditorWrap");
   if (wrap) {
     wrap.style.display = staffTab === "EDITOR" ? "block" : "none";
@@ -8250,6 +8326,16 @@ function renderStaffDetailPage() {
       <div class="pd-panels mt-10">${COACH_RATING_GROUPS.map(([t, ks]) => group(t, ks)).join("")}</div>`;
   } else if (staffTab === "STRATEGY") {
     body = pdPanel("전략 성향", `<div class="coach-strat">${coachStrategy(staff).map(([k, lo, hi, v]) => `<div class="cs-row"><div class="cs-label">${k}</div><div class="cs-lo">${lo}</div><div class="cs-track">${[1, 2, 3, 4, 5].map(i => `<span class="${i === v ? "on" : ""}"></span>`).join("")}</div><div class="cs-hi">${hi}</div></div>`).join("")}</div>`);
+  } else if (staffTab === "PLAYREC" && staff.playerRecord) {
+    const pr = staff.playerRecord;
+    const pit = isPitcherPos(pr.pos);
+    body = pdPanel("선수 시절", pdKv([
+      ["선수 코드", pr.code ? `<span class="person-code">${esc(pr.code)}</span>` : "-"],
+      ["포지션", esc(posKorean({ pos: pr.pos }))], ["마지막 소속", esc(pr.team || "-")], ["통산", `${pr.seasons || 0}시즌`],
+      ...((pr.awards || []).length ? [["수상", esc((pr.awards || []).map(a => typeof a === "string" ? a : `${a.year || ""} ${a.name || a.title || ""}`.trim()).join(", "))]] : [])
+    ]))
+      + pdPanel(pit ? "시즌별 기록 (현역)" : "시즌별 공격 기록 (현역)", (pr.rows || []).length ? statsTableHtml(pr.rows, pit) : `<div class="sub-info">남아 있는 기록이 없습니다.</div>`, "mt-10")
+      + ((pr.careerLog || []).length ? pdPanel("입단·이적 기록", (pr.careerLog || []).map(x => `<div class="sub-info">${esc(typeof x === "string" ? x : [x.y || x.year, x.text, x.team].filter(Boolean).join(" | "))}</div>`).join(""), "mt-10") : "");
   } else if (staffTab === "HISTORY") {
     const hist = (staff.history || []).slice().reverse();
     body = pdPanel("지도자 경력", hist.length ? `<div class="table-wrap"><table class="staff-tbl"><thead><tr><th>연도</th><th>팀</th><th>직책</th><th>성적</th><th>순위</th></tr></thead><tbody>${hist.map(h => `<tr><td>${h.year}</td><td>${esc(h.team)}</td><td>${esc(h.role)}</td><td>${h.w != null ? `${h.w}승 ${h.l}패` : "-"}</td><td>${h.rank ? `${h.rank}위${h.champ ? " 🏆" : ""}` : "-"}</td></tr>`).join("")}</tbody></table></div>` : `<div class="sub-info">아직 기록된 시즌이 없습니다. 시즌이 끝날 때마다 쌓입니다.</div>`)
@@ -15532,6 +15618,7 @@ function buildPlayerFromRosterRow(row, team, idx, usedNames, seasonYear) {
   enforceThrowRule(p);
   p.contract = { years: cy ? clampInt(cy, 1, 6, 1) : 1, salary: p.salaryWon, option: null };
   applyRosterExtraFields(p, row);
+  takeRowPersonCode(p, row, "P");
   return p;
 }
 
@@ -15545,7 +15632,7 @@ const ROSTER_POS_LIST = ["SP", "RP", "CP", "C", "1B", "2B", "3B", "SS", "LF", "C
 const ROSTER_HAND_LIST = ["우투우타", "우투좌타", "우투양타", "좌투좌타", "좌투우타", "좌투양타", "우언우타", "우언좌타", "좌언좌타", "좌언우타"];
 // [제목, 너비, 메모]
 const ROSTER_XLSX_COLS = [
-  ["구분", 11], ["이름", 10], ["신분", 9], ["등번호", 7], ["포지션", 8], ["보직(코치)", 12], ["생년월일", 12], ["투타", 10], ["국적", 12],
+  ["코드", 9], ["구분", 11], ["이름", 10], ["신분", 9], ["등번호", 7], ["포지션", 8], ["보직(코치)", 12], ["생년월일", 12], ["투타", 10], ["국적", 12],
   ["출신지역(학교 지역)", 11], ["출생지", 8], ["출신고교", 12], ["출신대학", 12], ["입단연도", 9], ["연봉(만원·외국인 달러)", 14], ["계약기간", 8], ["코치역량(20~80)", 10],
   // 에디터 항목
   ["별명", 9], ["키(cm)", 7], ["몸무게(kg)", 8], ["선호 보직", 10], ["겸임 보직(코치·쉼표로 최대 3개)", 18], ["자동 연장(코치)", 9],
@@ -15729,11 +15816,12 @@ function downloadRosterTemplate() {
   const head = ROSTER_ALL_COLS.map(c => c[0]);
   const widths = ROSTER_ALL_COLS.map(c => c[1]);
   const ci = name => head.indexOf(name);
-  const textCols = ["생년월일", "이름", "등번호", "출신고교", "출신대학", "별명", "계약 메모"].map(ci);
+  const textCols = ["코드", "생년월일", "이름", "등번호", "출신고교", "출신대학", "별명", "계약 메모"].map(ci);
   const listsFor = rosterXlsxLists(head);
   const guide = [
     ["KBO GM 로스터 양식 안내"],
     [""],
+    ["0. '코드' 칸은 게임이 붙인 선수(P00001)·코치(C00001) 고유 코드입니다. 덮어쓰기 때 코드로 같은 사람을 찾으니 지우거나 바꾸지 마세요. 새 사람은 비워 두면 자동으로 붙습니다."],
     ["1. 팀마다 탭이 하나씩 있습니다. 선수와 코치를 같은 탭에 적고, 맨 앞 '구분' 칸의 드롭다운에서 소속을 고릅니다."],
     ["   선수: 1군 / 2군 / 군보류   ·   코치: 1군 코치 / 2군 코치"],
     ["   선수 신분은 '신분' 칸에서 고릅니다: 정식선수 / 육성선수 (비우면 정식선수, 육성선수는 1군에 둘 수 없어 2군으로 들어갑니다)"],
@@ -15788,7 +15876,7 @@ function rosterExportHands(p) {
 }
 function rosterExportPlayerRow(p, grade) {
   const o = {
-    "구분": grade, "이름": p.name, "신분": p.isDevelopmental ? "육성선수" : "정식선수", "등번호": isHashJersey(p.number) ? JERSEY_HASH : (p.number ?? ""), "포지션": p.pos,
+    "코드": p.personCode || "", "구분": grade, "이름": p.name, "신분": p.isDevelopmental ? "육성선수" : "정식선수", "등번호": isHashJersey(p.number) ? JERSEY_HASH : (p.number ?? ""), "포지션": p.pos,
     "생년월일": p.birthDate || "", "투타": rosterExportHands(p), "국적": p.nationality || "대한민국",
     "출신지역(학교 지역)": p.birthRegion || "", "출생지": p.birthPlace === "-" ? "해외" : (p.birthPlace || ""), "출신고교": p.highSchool || "", "출신대학": p.college || "", "입단연도": p.startYear || "",
     "연봉(만원·외국인 달러)": p.isForeign ? Math.round((p.salaryWon || 0) / USD_KRW) : Math.round((p.salaryWon || 0) / 10000),
@@ -15832,7 +15920,7 @@ function rosterExportPlayerRow(p, grade) {
 }
 function rosterExportCoachRow(s, grade) {
   return {
-    "구분": grade, "이름": s.name, "등번호": isHashJersey(s.number) ? JERSEY_HASH : (s.number ?? ""), "보직(코치)": s.role,
+    "코드": s.personCode || "", "구분": grade, "이름": s.name, "등번호": isHashJersey(s.number) ? JERSEY_HASH : (s.number ?? ""), "보직(코치)": s.role,
     "생년월일": s.birthDate || "", "국적": s.nationality || "대한민국", "출신지역(학교 지역)": s.birthRegion || "", "출생지": s.birthPlace === "-" ? "해외" : (s.birthPlace || ""), "출신고교": s.highSchool || "",
     "출신대학": s.college || "", "입단연도": s.startYear || "", "연봉(만원·외국인 달러)": Math.round((s.salaryWon || 0) / 10000),
     "계약기간": s.contractYears || 1, "코치역량(20~80)": clampInt(Math.round(20 + ((s.skill || 55) - 20) * 60 / 79), 20, 80, 50),
@@ -15850,7 +15938,7 @@ function exportRosterXlsx() {
   const head = ROSTER_ALL_COLS.map(c => c[0]);
   const widths = ROSTER_ALL_COLS.map(c => c[1]);
   const ci = name => head.indexOf(name);
-  const textCols = ["생년월일", "이름", "등번호", "출신고교", "출신대학", "별명", "계약 메모"].map(ci);
+  const textCols = ["코드", "생년월일", "이름", "등번호", "출신고교", "출신대학", "별명", "계약 메모"].map(ci);
   const lists = rosterXlsxLists(head);
   const toRow = o => head.map(h => o[h] ?? "");
   const lvOrder = { "1군": 0, "2군": 1, "IL": 2, "군보류": 3 };
@@ -16053,6 +16141,7 @@ function buildCoachFromRosterRow(row, team, idx, usedNames, seasonYear) {
   s.ratings = null;
   ensureCoachRatings(s);
   applyCoachExtraFields(s, row);
+  takeRowPersonCode(s, row, "C");
   return s;
 }
 // '고교 목록' 탭: [지역, 학교명] → 고교 목록 (적힌 지역은 그 목록으로 바꿈)
@@ -16312,6 +16401,7 @@ function rosterPersonKey(name, birth) { return `${String(name || "").trim()}|${S
 function overwritePlayerFromRow(p, row, team) {
   const q = buildPlayerFromRosterRow(row, team, 0, new Set(), state.seasonYear);
   const has = k => String(row[k] ?? "").trim() !== "";
+  if (has("이름") && rowCodeIs(row, p)) p.name = String(row["이름"]).trim(); // 코드로 찾은 사람은 이름도 바꿀 수 있음
   if (has("등번호")) p.number = q.number;
   if (has("포지션")) { p.pos = q.pos; p.role = q.role; }
   if (has("생년월일")) { p.birthDate = q.birthDate; p.age = q.age; }
@@ -16349,6 +16439,7 @@ function overwritePlayerFromRow(p, row, team) {
 function overwriteCoachFromRow(s, row, team) {
   const q = buildCoachFromRosterRow(row, team, 0, new Set(), state.seasonYear);
   const has = k => String(row[k] ?? "").trim() !== "";
+  if (has("이름") && rowCodeIs(row, s)) s.name = String(row["이름"]).trim();
   if (has("보직") || has("포지션")) s.role = q.role;
   if (has("등번호")) s.number = q.number;
   if (has("생년월일")) s.birthDate = q.birthDate;
@@ -16371,11 +16462,14 @@ function overwriteGameWithRoster(groups) {
   if (!Array.isArray(state.coachFA)) state.coachFA = [];
   // 지금 게임의 모든 선수: 이름+생년월일 → {p, team}
   const pool = new Map(), byName = new Map();
-  const reg = (p, team, fa) => { const v = { p, team, fa }; pool.set(rosterPersonKey(p.name, p.birthDate), v); if (!byName.has(p.name)) byName.set(p.name, []); byName.get(p.name).push(v); };
+  const byCode = new Map();
+  const reg = (p, team, fa) => { const v = { p, team, fa }; pool.set(rosterPersonKey(p.name, p.birthDate), v); if (p.personCode) byCode.set(p.personCode, v); if (!byName.has(p.name)) byName.set(p.name, []); byName.get(p.name).push(v); };
   state.teams.forEach(t => (t.roster || []).forEach(p => reg(p, t, null)));
   state.freeAgentPool.forEach(e => e && e.player && reg(e.player, null, e));
   const claimed = new Set();
   const findPlayer = row => {
+    const code = String(row["코드"] || "").trim().toUpperCase();
+    if (code && byCode.has(code) && !claimed.has(byCode.get(code).p)) return byCode.get(code);
     const name = String(row["이름"] || "").trim();
     const bdm = /^(\d{4})[-./]?(\d{1,2})?[-./]?(\d{1,2})?/.exec(String(row["생년월일"] || "").trim());
     const bd = bdm ? `${bdm[1]}-${String(bdm[2] || 1).padStart(2, "0")}-${String(bdm[3] || 1).padStart(2, "0")}` : "";
@@ -16432,7 +16526,8 @@ function overwriteGameWithRoster(groups) {
         if (!owner || !rowsX.length) return;
         owner.staffList = rowsX.map((row, i) => {
           const name = String(row["이름"] || "").trim();
-          const m = oldAll.find(x => !used.has(x.s) && x.s.name === name);
+          const code = String(row["코드"] || "").trim().toUpperCase();
+          const m = (code && oldAll.find(x => !used.has(x.s) && x.s.personCode === code)) || oldAll.find(x => !used.has(x.s) && x.s.name === name);
           if (m) { used.add(m.s); overwriteCoachFromRow(m.s, row, team); rep.cUpd++; return m.s; }
           rep.cAdd++;
           return buildCoachFromRosterRow(row, team, i, new Set(), state.seasonYear);

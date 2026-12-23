@@ -1714,3 +1714,8 @@ td.role-cell { word-break: keep-all; min-width: 4.5em; }
 .lv-chip.lv-stam.is-low { color: var(--neg-red); }
 .lv-swap-row { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
 .lv-swap-row select { flex: 1; min-width: 0; padding: 6px; border-radius: 8px; background: #1e293b; color: #f8fafc; border: 1px solid #475569; }
+.person-code { display: inline-block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.72rem; padding: 1px 6px; margin-right: 6px; border-radius: 6px; background: rgba(148, 163, 184, 0.18); color: #cbd5e1; letter-spacing: 0.5px; vertical-align: middle; }
+.pd-tabs { overflow-x: auto; scrollbar-width: none; }
+.pd-tabs::-webkit-scrollbar { display: none; }
+.pd-tabs button { white-space: nowrap; flex: 0 0 auto; }
+@media (max-width: 480px) { .pd-tabs button { padding: 7px 10px; } }
