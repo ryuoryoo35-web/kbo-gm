@@ -308,7 +308,7 @@ function onSimTitleChange(value) {
 }
 
 const DEFAULT_TEAM_PRESETS = [
-  { name: "서울 히어로즈", city: "서울 고척", homeRegion: "서울", stadiumCap: 16000, wealthTier: "MID", colors: ["#570514", "#B07F4A", "#FFFFFF"], retiredNumbers: [52], rivals: [1, 2] },
+  { name: "서울 히어로즈", city: "서울 고척", homeRegion: "서울", stadiumCap: 16000, wealthTier: "MID", colors: ["#570514", "#B07F4A", "#FFFFFF"], retiredNumbers: [], rivals: [1, 2] },
   { name: "잠실 트윈스", city: "서울 잠실", homeRegion: "서울", stadiumCap: 25000, wealthTier: "HIGH", colors: ["#C40037", "#000000", "#A5ACAF"], retiredNumbers: [9, 33, 41], rivals: [0, 3] },
   { name: "잠실 베어스", city: "서울 잠실", homeRegion: "서울", stadiumCap: 25000, wealthTier: "HIGH", colors: ["#1A1748", "#EB1D25", "#FFFFFF"], retiredNumbers: [21, 54], rivals: [0, 4] },
   { name: "수원 위즈", city: "수원 KT위즈파크", homeRegion: "경기", stadiumCap: 20000, wealthTier: "MID", colors: ["#000000", "#ED2024", "#A7A9AC"], retiredNumbers: [], rivals: [1, 5] },
@@ -2487,7 +2487,7 @@ function ensureTeamCapFields(team) {
 }
 
 // 예전 세이브 영구결번 조정 (단계별 한 번씩 · 이후 에디터에서 바꾸면 그대로 둠)
-//  1단계: 대전(5)·대구(6) 21번 추가 · 2단계: 서울 히어로즈(0)는 52번만
+//  1단계: 대전(5)·대구(6) 21번 추가 · 2단계: 서울 히어로즈(0)는 52번만 · 3단계: 서울 히어로즈 영구결번 없음
 function freeRetiredNumber(t, num) {
   const people = [...(t.roster || []), ...(t.staffList || [])];
   const used = new Set(people.map(o => parseInt(o.number, 10)).concat(t.retiredNumbers));
@@ -2511,7 +2511,8 @@ function migrateRetiredNumbers(raw) {
     freeRetiredNumber(t, 21);
   });
   if (v < 2) { const t = team(0); if (t) { t.retiredNumbers = [52]; freeRetiredNumber(t, 52); } }
-  raw.retiredFixV = 2;
+  if (v < 3) { const t = team(0); if (t) { t.retiredNumbers = []; t.retiredNumberInfo = []; } }
+  raw.retiredFixV = 3;
 }
 
 function migrateSaveState(rawParsed) {
@@ -2635,7 +2636,7 @@ function migrateSaveState(rawParsed) {
     postseason: rawParsed.postseason && typeof rawParsed.postseason === "object" ? rawParsed.postseason : null,
     extensionRequests: Array.isArray(rawParsed.extensionRequests) ? rawParsed.extensionRequests.filter(r => r && r.player) : [],
     foreignResignYear: parseInt(rawParsed.foreignResignYear, 10) || 0,
-    retiredFixV: 2,
+    retiredFixV: 3,
     staffRulesV: rawParsed.staffRulesV || 0,
     staffPrefHitV: rawParsed.staffPrefHitV || 0,
     lastSeasonSummary: rawParsed.lastSeasonSummary || null,
