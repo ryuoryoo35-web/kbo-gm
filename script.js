@@ -3662,7 +3662,7 @@ function calcTeamRating(team) {
 }
 
 /* ---------- 체력 (p.fatigue: 0 = 쌩쌩, 100 = 탈진 · 화면엔 체력 = 100 - 피로) ----------
-   투수: 던진 공 수만큼(100구 ≈ 60), 스태미나가 높으면 덜 지침 · 하루 14 회복(회복력 반영)
+   투수: 던진 공 수만큼(100구 ≈ 95 → 다음 날 체력 바닥), 스태미나가 높으면 덜 지침 · 하루 18 회복(회복력 반영) → 선발은 4일 쉬면 체력 75~80
    야수: 선발 출장 시 포수 8 · 유격/2루/중견 7 · 그 외 6 · 지명 4, 교체 출장 3 (내구성 반영) · 하루 8 회복
    체력이 낮으면 부상 위험이 오르고(50 미만 1.4배, 30 미만 2배), 선발 투수는 일찍 지침 */
 function staminaOf(p) { return Math.max(0, Math.min(100, Math.round(100 - (p.fatigue || 0)))); }
@@ -3673,11 +3673,12 @@ function staminaBarHtml(p, label = false) {
 }
 // 체력 70 미만부터 능력치 감소: 체력 50 → -3, 30 → -6, 10 → -9 (20-80 원점수 기준)
 function tiredPen(p, fatigue = p && p.fatigue) { return Math.max(0, (fatigue || 0) - 30) * 0.15; }
+function pitchFatigueGain(p, pitches) { return pitches * 0.95 * Math.max(0.75, 1 - ((p.stamina || 50) - 50) / 200); }
 function addGameFatigue(p, team) {
   const today = (p.recentPitchLog3d || [])[0];
   if (isPitcherPos(p.pos)) {
     if (!today || today.day !== state.gamesPlayed) return;
-    p.fatigue = Math.min(100, (p.fatigue || 0) + today.pitches * 0.6 * Math.max(0.7, 1 - ((p.stamina || 50) - 50) / 160));
+    p.fatigue = Math.min(100, (p.fatigue || 0) + pitchFatigueGain(p, today.pitches));
     return;
   }
   const last = (p.gameLog || [])[0] || {};
@@ -3690,7 +3691,7 @@ function dailyFatigueRecovery(days) {
   if (!(days > 0)) return;
   state.teams.forEach(t => t.roster.forEach(p => {
     if (!p.fatigue) return;
-    const rec = isPitcherPos(p.pos) ? 14 + ((p.recovery || 50) - 50) * 0.15 : 8 + ((p.durability || 50) - 50) * 0.08;
+    const rec = isPitcherPos(p.pos) ? 18 + ((p.recovery || 50) - 50) * 0.2 : 8 + ((p.durability || 50) - 50) * 0.08;
     p.fatigue = Math.max(0, p.fatigue - Math.max(4, rec) * days);
   }));
 }
@@ -4043,9 +4044,11 @@ function applyGameResult(ctx, scoreHome, scoreAway, box = null) {
       p.serviceDays = (p.serviceDays || 0) + 1;
       p.recent1stGames7d = Math.min(7, (p.recent1stGames7d || 0) + 1);
 
+      const preFatigue = p.fatigue || 0;
       try { addGameFatigue(p, t); } catch (_) {}
-      // 부상 판정
-      const fatigueMult = (p.fatigue || 0) >= 70 ? 2.0 : (p.fatigue || 0) >= 50 ? 1.4 : 1.0;
+      // 부상 판정 (투수는 등판 전 체력 기준: 선발은 던지고 나면 늘 바닥이라)
+      const fatNow = isPitcherPos(p.pos) ? preFatigue : (p.fatigue || 0);
+      const fatigueMult = fatNow >= 70 ? 2.0 : fatNow >= 50 ? 1.4 : 1.0;
       const durMult = Math.max(0.5, Math.min(1.7, 1.6 - ((p.durability || 55) - 30) / 50));
       const ageMult = (p.age || 25) >= 32 ? Math.pow(1.1, p.age - 31) : 1.0;
       if (Math.random() < 0.003 * fatigueMult * durMult * ageMult) {
@@ -15195,7 +15198,7 @@ function livePlayerCards(g) {
   const limit = livePitchLimit(rec);
   const sc = v => toScale20To80(v || 50);
   return `<div class="lv-card">
-      <div class="lv-card-h">투수 · ${liveThrow(rec.p)}투 <b>${esc(rec.p.name)}</b> ${staminaBarHtml({ fatigue: Math.min(100, (rec.startFatigue || 0) + rec.pitches * 0.6) }, true)}</div>
+      <div class="lv-card-h">투수 · ${liveThrow(rec.p)}투 <b>${esc(rec.p.name)}</b> ${staminaBarHtml({ fatigue: Math.min(100, (rec.startFatigue || 0) + pitchFatigueGain(rec.p, rec.pitches)) }, true)}</div>
       <div class="lv-card-l">오늘 ${ipText(rec.outs)} 이닝 ${rec.h}피안타 ${rec.er}실점 ${rec.bb}볼넷 ${rec.k}삼진 · <span class="${rec.pitches >= limit ? "res-loss" : rec.pitches >= limit - 15 ? "warn-text" : ""}">투구 ${rec.pitches}/${limit}</span></div>
       <div>${liveRatingChip("구위", sc(rec.p.stuff))}${liveRatingChip("무브", sc(rec.p.movement))}${liveRatingChip("제구", sc(rec.p.control))}${liveRatingChip("체력", sc(rec.p.stamina))}<span class="lv-chip">${rec.p.velocity || "-"}km</span></div>
     </div>
