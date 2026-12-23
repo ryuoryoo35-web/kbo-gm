@@ -5434,7 +5434,9 @@ function mailItems(user) {
     const want = o.wantIds.map(pid => user.roster.find(p => p.id === pid)).filter(Boolean);
     const give = o.giveIds.map(pid => from.roster.find(p => p.id === pid)).filter(Boolean);
     const giveTxt = [...give.map(p => `${p.name}(${p.pos}·${p.age}세·종합 ${getPlayerOvrMetrics(p).current2080})`), ...(o.picks || []).map(k => pickLabel(parsePickKey(k)) + " 지명권"), ...(o.cash ? [`현금 ${formatEokMan(o.cash)}`] : [])].join(", ");
-    items.push({ id: o.id, kind: "TRADE", icon: "📨", title: `${gmLabel(from)}의 트레이드 제의`, body: `요청: ${want.map(p => p.name).join(", ")} → 제안: ${giveTxt || "-"}`, meta: `${Math.max(0, o.expiresDay - calDay())}일 남음`, offer: o, sort: 3e9 });
+    const giveHtml = [...give.map(p => `${tradePlayerLink(from, p, "office")}(${p.pos}·${p.age}세·종합 ${getPlayerOvrMetrics(p).current2080})`), ...(o.picks || []).map(k => esc(pickLabel(parsePickKey(k))) + " 지명권"), ...(o.cash ? [`현금 ${formatEokMan(o.cash)}`] : [])].join(", ");
+    items.push({ id: o.id, kind: "TRADE", icon: "📨", title: `${gmLabel(from)}의 트레이드 제의`, body: `요청: ${want.map(p => p.name).join(", ")} → 제안: ${giveTxt || "-"}`,
+      bodyHtml: `요청: ${want.map(p => tradePlayerLink(user, p, "office")).join(", ")} → 제안: ${giveHtml || "-"}`, meta: `${Math.max(0, o.expiresDay - calDay())}일 남음`, offer: o, sort: 3e9 });
   });
   (state.extensionRequests || []).forEach((e, i) => {
     const p = e.player || {};
@@ -5459,7 +5461,7 @@ function mailboxHtml(user) {
     else if (m.go) act = `<div class="mail-act"><button class="btn-sub" onclick="event.stopPropagation();markMailRead('${m.id}');goMarketSub('${m.go}')">바로 가기</button></div>`;
     return `<div class="mail-item ${unread ? "is-unread" : ""} mail-${m.kind.toLowerCase()}" onclick="openMailItem('${m.id}')">
       <div class="mail-line"><span class="mail-ic">${m.icon}</span><span class="mail-title">${esc(m.title)}</span><span class="mail-meta">${esc(m.meta || "")}</span></div>
-      ${m.body ? `<div class="mail-body">${esc(m.body)}</div>` : ""}${act}</div>`;
+      ${m.bodyHtml ? `<div class="mail-body">${m.bodyHtml}</div>` : m.body ? `<div class="mail-body">${esc(m.body)}</div>` : ""}${act}</div>`;
   };
   return `<div class="card office-mail">
     <div class="section-title mail-head"><span>📬 메일함${cnt("ALL") ? ` <span class="mail-badge">${cnt("ALL")}</span>` : ""}</span><button class="btn-sub" onclick="markAllMailRead()">모두 읽음</button></div>
@@ -12856,6 +12858,12 @@ function respondTradeOffer(id, accept) {
   notify(`${from.name}의 제의를 수락했습니다!\n받음: ${[...give.map(p => p.name), ...(o.picks || []).map(k => pickLabel(parsePickKey(k)) + " 지명권"), ...(o.cash ? [`현금 ${formatWon(o.cash)}`] : [])].join(", ")}\n보냄: ${want.map(p => p.name).join(", ")}`);
 }
 
+// 트레이드 화면·제의·메일에서 선수 이름을 누르면 바로 선수 정보 페이지로
+function tradePlayerLink(team, p, ret = "market") {
+  const idx = team ? team.roster.indexOf(p) : -1;
+  if (idx < 0) return esc(p.name);
+  return `<span class="clickable-name" role="button" tabindex="0" onclick="event.preventDefault();event.stopPropagation();openPlayerDetailPage(${team.id}, ${idx}, '${ret}')">${esc(p.name)}</span>`;
+}
 function tradeOffersHtml() {
   const user = getUserTeam();
   const list = (state.tradeOffers || []).filter(o => o.expiresDay >= calDay());
@@ -12865,10 +12873,10 @@ function tradeOffersHtml() {
       const from = getTeamById(o.fromTeamId);
       const want = o.wantIds.map(pid => user.roster.find(p => p.id === pid)).filter(Boolean);
       const give = o.giveIds.map(pid => from.roster.find(p => p.id === pid)).filter(Boolean);
-      const giveTxt = [...give.map(p => { const m = getPlayerOvrMetrics(p); return `${esc(p.name)}(${p.pos}·${p.age}세·종합 ${m.current2080}·${salaryText(p)})`; }), ...(o.picks || []).map(k => esc(pickLabel(parsePickKey(k))) + " 지명권"), ...(o.cash ? [`현금 ${formatEokMan(o.cash)}`] : [])].join(", ");
+      const giveTxt = [...give.map(p => { const m = getPlayerOvrMetrics(p); return `${tradePlayerLink(from, p)}(${p.pos}·${p.age}세·종합 ${m.current2080}·${salaryText(p)})`; }), ...(o.picks || []).map(k => esc(pickLabel(parsePickKey(k))) + " 지명권"), ...(o.cash ? [`현금 ${formatEokMan(o.cash)}`] : [])].join(", ");
       return `<div class="fa-row"><div class="fa-main">
         <div><b>${esc(gmLabel(from))}</b> <span class="sub-info">· ${Math.max(0, o.expiresDay - calDay())}일 남음</span></div>
-        <div class="sub-info">요청: <b>${want.map(p => `${esc(p.name)}${p.tradeTag === "OTB" ? " [OTB]" : ""}`).join(", ")}</b></div>
+        <div class="sub-info">요청: <b>${want.map(p => `${tradePlayerLink(user, p)}${p.tradeTag === "OTB" ? " [OTB]" : ""}`).join(", ")}</b></div>
         <div class="sub-info">제안: ${giveTxt}</div>
       </div><div class="ext-act"><button class="btn-main" onclick="respondTradeOffer('${o.id}', true)">수락</button><button class="btn-sm" onclick="negotiateTradeOffer('${o.id}')">협상</button><button class="btn-sub" onclick="respondTradeOffer('${o.id}', false)">거절</button></div></div>`;
     }).join("")}</div>`;
@@ -12887,7 +12895,7 @@ function renderTradeMarket() {
     const on = tradeCtx[side].includes(p.id);
     const nfs = (side === "theirs" && nfsIds.has(p.id)) || (side === "mine" && p.tradeTag === "NFS");
     return `<label class="trade-row ${on ? "is-on" : ""} ${nfs ? "is-nfs" : ""}"><input type="checkbox" ${on ? "checked" : ""} ${nfs ? "disabled" : ""} onchange="toggleTradePick('${side}', '${p.id}')" />
-      <span class="trade-name"><b>${esc(p.name)}</b>${franchiseMarkHtml(p, side === "mine" ? user : other)} ${side === "theirs" && sCtx ? scoutTagHtml(user, p, sCtx) : ""}${nfs ? `<span class="fa-tag is-asia">🔒 NFS</span>` : ""}${p.unhappy ? "😠" : ""}${side === "mine" ? `<button class="tag-btn ${p.tradeTag ? "is-" + p.tradeTag : ""}" onclick="cycleTradeTag(${typeof p.id === "string" ? `'${p.id}'` : p.id}, event)">${p.tradeTag === "NFS" ? "🔒 NFS" : p.tradeTag === "OTB" ? "📢 OTB" : "태그"}</button>` : ""}<span class="sub-info"> ${p.pos} · ${p.age}세 · ${p.level}</span></span>
+      <span class="trade-name"><b>${tradePlayerLink(side === "mine" ? user : other, p)}</b>${franchiseMarkHtml(p, side === "mine" ? user : other)} ${side === "theirs" && sCtx ? scoutTagHtml(user, p, sCtx) : ""}${nfs ? `<span class="fa-tag is-asia">🔒 NFS</span>` : ""}${p.unhappy ? "😠" : ""}${side === "mine" ? `<button class="tag-btn ${p.tradeTag ? "is-" + p.tradeTag : ""}" onclick="cycleTradeTag(${typeof p.id === "string" ? `'${p.id}'` : p.id}, event)">${p.tradeTag === "NFS" ? "🔒 NFS" : p.tradeTag === "OTB" ? "📢 OTB" : "태그"}</button>` : ""}<span class="sub-info"> ${p.pos} · ${p.age}세 · ${p.level}</span></span>
       <span class="trade-meta">종합 ${m.current2080} · 잠재 ${m.potential2080} · ${salaryText(p)}${p.contract && p.contract.years > 1 ? ` · ${p.contract.years}년` : ""}</span></label>`;
   };
   const sortP = arr => arr.sort((x, y) => getPlayerOvrMetrics(y).current2080 - getPlayerOvrMetrics(x).current2080);
