@@ -12896,7 +12896,7 @@ function renderTradeMarket() {
     const nfs = (side === "theirs" && nfsIds.has(p.id)) || (side === "mine" && p.tradeTag === "NFS");
     return `<label class="trade-row ${on ? "is-on" : ""} ${nfs ? "is-nfs" : ""}"><input type="checkbox" ${on ? "checked" : ""} ${nfs ? "disabled" : ""} onchange="toggleTradePick('${side}', '${p.id}')" />
       <span class="trade-name"><b>${tradePlayerLink(side === "mine" ? user : other, p)}</b>${franchiseMarkHtml(p, side === "mine" ? user : other)} ${side === "theirs" && sCtx ? scoutTagHtml(user, p, sCtx) : ""}${nfs ? `<span class="fa-tag is-asia">🔒 NFS</span>` : ""}${p.unhappy ? "😠" : ""}${side === "mine" ? `<button class="tag-btn ${p.tradeTag ? "is-" + p.tradeTag : ""}" onclick="cycleTradeTag(${typeof p.id === "string" ? `'${p.id}'` : p.id}, event)">${p.tradeTag === "NFS" ? "🔒 NFS" : p.tradeTag === "OTB" ? "📢 OTB" : "태그"}</button>` : ""}<span class="sub-info"> ${p.pos} · ${p.age}세 · ${p.level}</span></span>
-      <span class="trade-meta">종합 ${m.current2080} · 잠재 ${m.potential2080} · ${salaryText(p)}${p.contract && p.contract.years > 1 ? ` · ${p.contract.years}년` : ""}</span></label>`;
+      <span class="trade-meta">${rosterExportHands(p)} · <span class="stars">${starGlyphs(m.currentStars)}</span> (${m.current2080}) · 잠재 <span class="stars dim">${starGlyphs(m.potentialStars)}</span> (${m.potential2080}) · ${salaryText(p)}${p.contract && p.contract.years > 1 ? ` · ${p.contract.years}년` : ""}</span></label>`;
   };
   const sortP = arr => arr.sort((x, y) => getPlayerOvrMetrics(y).current2080 - getPlayerOvrMetrics(x).current2080);
   let body = "";
