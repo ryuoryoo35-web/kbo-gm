@@ -7,7 +7,7 @@
   <meta name="color-scheme" content="dark" />
   <title>KBO GM</title>
   <link rel="preload" href="fonts/HSHyosung-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=6.32.6" />
+  <link rel="stylesheet" href="style.css?v=6.33.0" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -709,6 +709,11 @@
         <div class="sub-info mb-8">선수·코치의 출신지역은 출신 고교가 있는 지역(연고 기준)입니다. 여기 등록한 학교를 고르면 출신지역이 자동으로 맞춰지고, 실제 태어난 곳은 '출생지'로 따로 관리합니다. 학교를 다른 지역에 다시 추가하면 그 지역으로 옮겨집니다.</div>
         <div id="schoolMgrBox"></div>
       </div>
+      <div class="card">
+        <div class="section-title">대학 목록</div>
+        <div class="sub-info mb-8">선수·코치의 출신 대학은 이 목록 안에서만 고를 수 있고, 새로 생기는 선수도 이 목록의 대학으로만 나옵니다. 엑셀의 '대학 목록' 탭으로도 바꿀 수 있어요.</div>
+        <div id="collegeMgrBox"></div>
+      </div>
 
       <!-- 게임 진행 & IndexedDB 저장/불러오기/세이브 크기 -->
       <div class="card">
@@ -928,7 +933,8 @@
             </div>
             <div class="field">
               <label for="pBasicCollege">출신 대학</label>
-              <input type="text" id="pBasicCollege" maxlength="24" autocomplete="off" placeholder="직접 입력 · 비우면 없음 (고졸)" />
+              <select id="pBasicCollege" onchange="onCollegePick('p')"></select>
+              <input type="text" id="pBasicCollegeNew" maxlength="24" autocomplete="off" placeholder="새 대학 이름 (대학 목록에 추가됨)" style="display:none" class="mt-6" />
             </div>
             <div class="field">
               <label for="pBasicHeight">신장 (cm)</label>
@@ -1196,7 +1202,8 @@
             </div>
             <div class="field">
               <label for="sBasicCollege">출신 대학</label>
-              <input type="text" id="sBasicCollege" maxlength="24" autocomplete="off" placeholder="직접 입력 · 비우면 없음 (고졸)" />
+              <select id="sBasicCollege" onchange="onCollegePick('s')"></select>
+              <input type="text" id="sBasicCollegeNew" maxlength="24" autocomplete="off" placeholder="새 대학 이름 (대학 목록에 추가됨)" style="display:none" class="mt-6" />
             </div>
             <div class="field">
               <label for="sBasicHeight">신장 (cm)</label>
@@ -1331,6 +1338,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=6.32.6" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
+  <script src="script.js?v=6.33.0" onerror="window.__showLoadError && window.__showLoadError('script.js 파일을 찾을 수 없습니다(404). index.html과 같은 폴더에 있는지, 이름이 script.js인지 확인해 주세요.')"></script>
 </body>
 </html>
