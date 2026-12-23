@@ -3662,7 +3662,7 @@ function calcTeamRating(team) {
 }
 
 /* ---------- 체력 (p.fatigue: 0 = 쌩쌩, 100 = 탈진 · 화면엔 체력 = 100 - 피로) ----------
-   투수: 던진 공 수만큼(100구 ≈ 95 → 다음 날 체력 바닥), 스태미나가 높으면 덜 지침 · 하루 18 회복(회복력 반영) → 선발은 4일 쉬면 체력 75~80
+   투수: 선발은 던진 공 수만큼(100구 ≈ 95 → 다음 날 체력 바닥), 스태미나가 높으면 덜 지침 · 하루 18 회복(회복력 반영) → 선발은 4일 쉬면 체력 75~80
    야수: 선발 출장 시 포수 8 · 유격/2루/중견 7 · 그 외 6 · 지명 4, 교체 출장 3 (내구성 반영) · 하루 8 회복
    체력이 낮으면 부상 위험이 오르고(50 미만 1.4배, 30 미만 2배), 선발 투수는 일찍 지침 */
 function staminaOf(p) { return Math.max(0, Math.min(100, Math.round(100 - (p.fatigue || 0)))); }
@@ -3673,7 +3673,12 @@ function staminaBarHtml(p, label = false) {
 }
 // 체력 70 미만부터 능력치 감소: 체력 50 → -3, 30 → -6, 10 → -9 (20-80 원점수 기준)
 function tiredPen(p, fatigue = p && p.fatigue) { return Math.max(0, (fatigue || 0) - 30) * 0.15; }
-function pitchFatigueGain(p, pitches) { return pitches * 0.95 * Math.max(0.75, 1 - ((p.stamina || 50) - 50) / 200); }
+// 선발: 100구 ≈ 95 · 불펜(중간계투·마무리): 몸 풀기 부담 12 + 공당 1.4 (20구 ≈ 40 → 다음 날 약 78, 연투하면 사흘째 바닥)
+function pitchFatigueGain(p, pitches) {
+  const f = Math.max(0.75, 1 - ((p.stamina || 50) - 50) / 200);
+  if (!pitches) return 0;
+  return (p.pos === "SP" ? pitches * 0.95 : 12 + pitches * 1.4) * f;
+}
 function addGameFatigue(p, team) {
   const today = (p.recentPitchLog3d || [])[0];
   if (isPitcherPos(p.pos)) {
@@ -3981,7 +3986,10 @@ function applyGameResult(ctx, scoreHome, scoreAway, box = null) {
       const late = won && margin <= 3 ? 6 : 0;
       let outsLeft = Math.max(0, 27 - starterOuts - late);
       let erLeft = Math.max(0, Math.round((oppRuns - starterEr) * 0.8)); // 비자책 약 20%
-      const pen = t.roster.filter(p => p.level === "1군" && p.pos === "RP" && p.id !== t.setupId && p.id !== t.closerId && !p.injury);
+      const penAll = t.roster.filter(p => p.level === "1군" && p.pos === "RP" && p.id !== t.setupId && p.id !== t.closerId && !p.injury);
+      // 체력 남은 불펜부터 (연투로 지친 투수는 쉬게)
+      const fresh = penAll.filter(p => staminaOf(p) >= 45);
+      const pen = fresh.length >= 2 ? fresh : penAll.slice().sort((a, b) => staminaOf(b) - staminaOf(a)).slice(0, Math.max(2, fresh.length));
       const used = [];
       while (outsLeft > 0 && pen.length && used.length < 3) {
         const rp = pen.splice(rand(0, pen.length - 1), 1)[0];
@@ -4001,7 +4009,7 @@ function applyGameResult(ctx, scoreHome, scoreAway, box = null) {
     if (won && margin <= 3) {
       const setup = t.roster.find(p => p.id === t.setupId && p.level === "1군");
       const closer = t.roster.find(p => p.id === t.closerId && p.level === "1군");
-      if (setup && setup !== starter && Math.random() < 0.55) {
+      if (setup && setup !== starter && staminaOf(setup) >= 40 && Math.random() < 0.55) {
         setup.stats.hld += 1;
         setup.stats.ipOuts += 3;
         setup.stats.k += rand(0, 2);
@@ -4009,7 +4017,7 @@ function applyGameResult(ctx, scoreHome, scoreAway, box = null) {
         logPitchOuting(setup, rand(12, 22));
         participants.push(setup);
       }
-      if (closer && closer !== starter && Math.random() < 0.6) {
+      if (closer && closer !== starter && staminaOf(closer) >= 40 && Math.random() < 0.6) {
         closer.stats.sv += 1;
         closer.stats.ipOuts += 3;
         closer.stats.k += rand(0, 2);
@@ -14351,14 +14359,15 @@ function liveAiPickReliever(g, side) {
   const pen = liveBullpen(g, side).filter(x => !x.inRotation);
   if (!pen.length) return null;
   const byId = id => pen.find(x => x.p.id === id);
-  if (g.inning >= 9 && lead >= 1 && lead <= 3 && byId(side.team.closerId)) return byId(side.team.closerId).p;
-  if (g.inning >= 8 && lead >= 0 && lead <= 3 && byId(side.team.setupId)) return byId(side.team.setupId).p;
+  const fit = id => { const x = byId(id); return x && staminaOf(x.p) >= 40 ? x : null; };
+  if (g.inning >= 9 && lead >= 1 && lead <= 3 && fit(side.team.closerId)) return fit(side.team.closerId).p;
+  if (g.inning >= 8 && lead >= 0 && lead <= 3 && fit(side.team.setupId)) return fit(side.team.setupId).p;
   // 보직 가산: 접전 후반엔 필승조, 초반 조기 강판엔 롱릴리프, 지고 있을 땐 추격조
   const role = x => (side.team.rpRoles || {})[x.p.id] || "추격조";
   const roleBonus = x => role(x) === "필승조" ? (g.inning >= 7 && Math.abs(lead) <= 3 ? 8 : -3)
     : role(x) === "롱릴리프" ? (g.inning <= 5 ? 10 : -4)
     : role(x) === "추격조" ? (lead < 0 ? 5 : 0) : 0;
-  const score = x => pitcherOvr(x.p) - x.recentPitches * 0.4 - (x.yest ? 6 : 0) + roleBonus(x)
+  const score = x => pitcherOvr(x.p) - x.recentPitches * 0.4 - (x.yest ? 6 : 0) - Math.max(0, (x.p.fatigue || 0) - 30) * 0.35 + roleBonus(x)
     - ([side.team.closerId, side.team.setupId].includes(x.p.id) ? 30 : 0);
   return pen.sort((a, b) => score(b) - score(a))[0].p;
 }
