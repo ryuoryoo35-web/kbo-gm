@@ -437,7 +437,7 @@ function openFaPlayerPage(kind, idx) {
   if (!e || !e.player) return;
   const ut = getUserTeam();
   const label = kind === "SANGMU" ? `${(sangmuTeam() || {}).name || "상무"} (무소속)` : kind === "ULSAN" ? `${ulsanName()} (독립구단)` : kind === "FA" ? "FA (무소속)" : kind === "WAIVER" ? `웨이버 공시 (원소속 ${getTeamById(e.fromTeamId).name})` : "자유계약 (무소속)";
-  detailCtx.faView = { kind, idx, team: { id: -1, name: label, isUser: false, roster: [e.player], staffList: [], retiredNumbers: [], colors: kind === "SANGMU" ? [...((sangmuTeam() || {}).colors || ["#3B5323", "#C9A227", "#FFFFFF"])] : kind === "ULSAN" ? [...((ulsanTeam() || {}).colors || ["#0B3C7A", "#F2A900", "#FFFFFF"])] : [...FREE_AGENT_COLORS] } };
+  detailCtx.faView = { kind, idx, team: { id: -1, name: label, isUser: false, roster: [e.player], staffList: [], retiredNumbers: [], colors: kind === "SANGMU" ? [...((sangmuTeam() || {}).colors || ["#3B5323", "#C9A227", "#FFFFFF"])] : kind === "ULSAN" ? [...((ulsanTeam() || {}).colors || [...ULSAN_COLORS])] : [...FREE_AGENT_COLORS] } };
   void ut;
   openPlayerDetailPage(-1, 0, "market");
 }
@@ -4140,6 +4140,7 @@ function getSecondTeamStrength(st) {
    울산 웨일즈: 독립구단. 자체 선수단(방출·미지명 선수 + 외국인 최대 4명)
    · 1군 구단은 포스트시즌 종료 다음 날 ~ 7월 31일에 울산 선수를 이적료를 주고 영입 (리그 전체 한 해 최대 5명) */
 const ULSAN_NAME = "울산 웨일즈";
+const ULSAN_COLORS = ["#C70000", "#060202", "#FFFFFF"];
 const ULSAN_ROSTER_SIZE = 34;
 const ULSAN_FOREIGN_MAX = 4;
 const ULSAN_MOVE_LIMIT = 5;
@@ -4153,7 +4154,7 @@ function newFuturesExtraTeam(kind) {
     lineups: { RHP: Array.from({ length: 9 }, () => ({ playerId: "", pos: "" })), LHP: Array.from({ length: 9 }, () => ({ playerId: "", pos: "" })) },
     staffList: []
   };
-  if (kind === "ULSAN") { st.roster = []; st.moves = { year: curSeasonYear(), n: 0 }; st.city = "울산 문수야구장"; }
+  if (kind === "ULSAN") { st.roster = []; st.moves = { year: curSeasonYear(), n: 0 }; st.city = "울산 문수야구장"; st.colors = [...ULSAN_COLORS]; st.colorsV2 = true; }
   return st;
 }
 function futuresExtraTeams() {
@@ -4173,6 +4174,7 @@ function futuresExtraTeams() {
     try { makeSangmuFreePlayer(state.seasonYear); if (getCurrentSeasonDate().getMonth() + 1 < 6) makeSangmuFreePlayer(state.seasonYear - 1); } catch (e) { console.warn(e); }
   }
   const u = state.futuresExtra.find(t => t.extra === "ULSAN");
+  if (u && !u.colorsV2) { u.colors = [...ULSAN_COLORS]; u.colorsV2 = true; } // 울산 웨일즈 색 고정 (기존 세이브 한 번)
   if (u && (!Array.isArray(u.roster) || !u.roster.length)) { u.roster = []; refillUlsanRoster(u); }
   return state.futuresExtra;
 }
@@ -4655,7 +4657,7 @@ function futuresExtraEditorHtml(x) {
   const pool = isU ? x.roster || [] : sangmuPlayers();
   const parks = futuresStadiumList();
   const parkCur = x.city || (isU ? "울산 문수야구장" : "문경 상무 야구장");
-  const colors = [...(x.colors || (isU ? ["#0B3C7A", "#F2A900", "#FFFFFF"] : ["#3B5323", "#C9A227", "#FFFFFF"]))];
+  const colors = [...(x.colors || (isU ? [...ULSAN_COLORS] : ["#3B5323", "#C9A227", "#FFFFFF"]))];
   while (colors.length < 3) colors.push("#FFFFFF");
   const roster = [...pool].sort((a, b) => (isPitcherPos(a.pos) - isPitcherPos(b.pos)) || getPlayerOvrMetrics(b).current2080 - getPlayerOvrMetrics(a).current2080).map(p => {
     const m = getPlayerOvrMetrics(p);
