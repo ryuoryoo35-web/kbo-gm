@@ -5610,6 +5610,7 @@ function calBackfill(user, log) {
 }
 let calView = null; // { y, m } 보고 있는 달 (m: 0~11)
 let calPicked = null; // 선택한 날짜 YYYY-MM-DD
+let calSyncKey = null; // 마지막으로 달력을 맞춘 게임 날짜 (날이 바뀌면 그날이 있는 달·날짜로 자동 이동)
 function calTodayDate() {
   if (isOffseason()) return new Date(state.seasonYear - 1, 11, 1 + (state.offseason.day || 0));
   if (preseasonActive()) { const ps = preseasonState(); return ps.day ? preseasonToday() : preseasonWaitDate(); }
@@ -5664,7 +5665,7 @@ function calPick(k) { calPicked = calPicked === k ? null : k; renderOfficeWidget
 function officeCalendarHtml(user) {
   const today = calTodayDate();
   const todayKey = formatYmd(today);
-  if (!calView) calView = { y: today.getFullYear(), m: today.getMonth() };
+  if (!calView || calSyncKey !== todayKey) { calView = { y: today.getFullYear(), m: today.getMonth() }; if (calSyncKey !== null) calPicked = todayKey; calSyncKey = todayKey; }
   const { y, m } = calView;
   const year = state.seasonYear;
   const sched = calScheduleMap(year);
