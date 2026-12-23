@@ -2220,7 +2220,8 @@ function takeRowPersonCode(o, row, kind) {
   const seq = state.codeSeq || (state.codeSeq = { P: 0, C: 0 });
   seq[kind] = Math.max(seq[kind] || 0, parseInt(c.slice(1), 10) || 0);
 }
-const personCodeHtml = o => (o && o.personCode ? `<span class="person-code" title="고유 코드">${esc(o.personCode)}</span>` : "");
+// 코드는 내부 관리용: 화면에는 표시하지 않음 (엑셀 '코드' 칸에서만 확인)
+const personCodeHtml = () => "";
 function findPersonByCode(code) {
   const c = String(code || "").trim().toUpperCase();
   if (!PERSON_CODE_RE.test(c)) return null;
@@ -8330,7 +8331,6 @@ function renderStaffDetailPage() {
     const pr = staff.playerRecord;
     const pit = isPitcherPos(pr.pos);
     body = pdPanel("선수 시절", pdKv([
-      ["선수 코드", pr.code ? `<span class="person-code">${esc(pr.code)}</span>` : "-"],
       ["포지션", esc(posKorean({ pos: pr.pos }))], ["마지막 소속", esc(pr.team || "-")], ["통산", `${pr.seasons || 0}시즌`],
       ...((pr.awards || []).length ? [["수상", esc((pr.awards || []).map(a => typeof a === "string" ? a : `${a.year || ""} ${a.name || a.title || ""}`.trim()).join(", "))]] : [])
     ]))
