@@ -4488,9 +4488,22 @@ function intlResolve(year) {
 function intlEventCheck(today) {
   const y = state.seasonYear, kind = intlEventKind(y);
   if (!kind) return;
-  const ev = state.intlEvents && state.intlEvents[y];
-  if (!ev) { if (formatYmd(today) >= formatYmd(intlCallDate(y))) intlCallUp(y, kind); return; }
+  let ev = state.intlEvents && state.intlEvents[y];
+  if (!ev) { if (formatYmd(today) < formatYmd(intlCallDate(y))) return; intlCallUp(y, kind); ev = state.intlEvents[y]; intlCountServiceDay(ev); return; }
+  if (!ev.done) intlCountServiceDay(ev);
   if (!ev.done) { const [sy0, sm0, sd0] = String(ev.start).split("-").map(Number); const d0 = new Date(sy0, sm0 - 1, sd0); if ((today - d0) / 86400000 >= INTL_RESULT_DAYS) intlResolve(y); }
+}
+// 소집 기간에도 FA 등록일수(서비스 일수)는 경기일마다 계속 쌓임 (IL에 올려도 동일)
+function intlCountServiceDay(ev) {
+  if (!ev || ev.done) return;
+  const day = state.gamesPlayed || 0;
+  ev.called.forEach(c => {
+    const t = state.teams.find(x => x.id === c.teamId);
+    const p = t && t.roster.find(x => x.id === c.id);
+    if (!p || !p.injury || p.injury.intl !== ev.year || p.intlSvcDay === day) return;
+    p.intlSvcDay = day;
+    p.serviceDays = (p.serviceDays || 0) + 1;
+  });
 }
 function intlResolvePending() {
   const ev = state.intlEvents && state.intlEvents[state.seasonYear];
