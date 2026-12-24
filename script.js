@@ -3506,7 +3506,10 @@ function prepareRookieDraftPool() {
   const poolSize = state.teams.length * 15;
   state.rookiePool = Array.from({ length: poolSize }, (_, idx) => {
     const isHighSchool = Math.random() < 0.60;
-    const age = isHighSchool ? 18 : 22;
+    // 나이·생일이 모두 같게 나오지 않도록: 고졸 18세(가끔 19세) · 대졸 22~24세, 생일은 제각각
+    const rA = Math.random();
+    const age = isHighSchool ? (rA < 0.88 ? 18 : 19) : (rA < 0.55 ? 22 : rA < 0.85 ? 23 : 24);
+    const birthDate = `${state.seasonYear - age}-${String(rand(1, 12)).padStart(2, "0")}-${String(rand(1, 28)).padStart(2, "0")}`;
     const pos = ROSTER_TEMPLATE_60[idx % ROSTER_TEMPLATE_60.length];
     const birthRegion = REGIONS[rand(0, REGIONS.length - 1)];
     const highSchool = pickHighSchoolForRegion(birthRegion);
@@ -3519,6 +3522,7 @@ function prepareRookieDraftPool() {
       name: generateUniqueName(used),
       pos,
       age,
+      birthDate,
       birthRegion,
       highSchool,
       college,
@@ -4231,11 +4235,14 @@ function sangmuIntake(year) {
   const user = getUserTeam();
   const done = [];
   // 내 구단: 지원한 선수만. 실력이 좋을수록 합격 확률↑
+  // 내 구단 합격 인원은 해마다 1~4명 중 랜덤 (지원자가 그보다 적으면 지원자 수까지) · 실력 좋은 지원자가 유리
   const userApps = sangmuCandidates(user).filter(p => p.sangmuApply);
   const userResults = [];
+  const userCap = rand(1, 4);
+  const passIds = new Set(userApps.map(p => ({ p, k: getPlayerOvrMetrics(p).current2080 + rand(-12, 12) }))
+    .sort((a, b) => b.k - a.k).slice(0, userCap).map(x => x.p.id));
   userApps.forEach(p => {
-    const cur = getPlayerOvrMetrics(p).current2080;
-    const ok = taken < SANGMU_YEAR_MAX && Math.random() < Math.max(0.3, Math.min(0.95, 0.55 + (cur - 40) * 0.025));
+    const ok = taken < SANGMU_YEAR_MAX && passIds.has(p.id);
     if (ok) { sangmuEnlist(user, p, year); taken++; done.push(p); }
     else delete p.sangmuApply;
     userResults.push(`${p.name} ${ok ? "합격" : "불합격"}`);
@@ -4521,7 +4528,7 @@ function sangmuPanelHtml() {
   const cands = sangmuCandidates(user).sort((a, b) => b.age - a.age);
   const sm = futuresExtraTeams().find(t => t.extra === "SANGMU");
   return `<div class="section-title mt-10">상무 지원</div>
-    <div class="sub-info mb-6">만 ${SANGMU_AGE_MAX}세 이하 미필 선수가 지원할 수 있어요. 다음 시즌이 시작될 때 결과가 나오고, 합격하면 1월에 입대해 다음 해 6월에 전역해요(약 18개월). 복무 중에는 퓨처스리그 상무 팀에서 뛰며 성장 보너스를 받아요. 실력이 좋을수록 합격 확률이 높아요.</div>
+    <div class="sub-info mb-6">만 ${SANGMU_AGE_MAX}세 이하 미필 선수가 지원할 수 있어요. 다음 시즌이 시작될 때 결과가 나오고, 합격하면 1월에 입대해 다음 해 6월에 전역해요(약 18개월). 복무 중에는 퓨처스리그 상무 팀에서 뛰며 성장 보너스를 받아요. 우리 구단 합격자는 해마다 1~4명(랜덤)이고, 실력이 좋을수록 유리해요.</div>
     <div class="sub-info mb-6">상무 퓨처스 ${sm ? `${sm.w}승 ${sm.l}패` : "-"} · 우리 구단 복무 ${serving.length}명${serving.length ? ` (${serving.map(p => `${esc(p.name)} ${p.militaryEndYear || ""}${p.militaryEndMonth ? `.${p.militaryEndMonth}` : ""} 전역`).join(", ")})` : ""}</div>
     ${cands.length ? cands.map(p => { const m = getPlayerOvrMetrics(p); return actRowHtml(`<div><b>${esc(p.name)}</b> <span class="sub-info">${esc(p.pos)} · ${p.age}세 · ${esc(p.level)}</span></div>
       <div class="trade-meta">현재 ${m.current2080} · 잠재 ${m.potential2080}</div>`,
@@ -11974,7 +11981,7 @@ function makeRookiePlayer(team, r) {
   return {
     id: `p_rk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     number: pickAvailableNumberForStaffOrPlayer(team, rand(2, 99), null),
-    name: r.name, nickname: "", birthDate: `${state.seasonYear - r.age}-05-10`,
+    name: r.name, nickname: "", birthDate: r.birthDate && String(r.birthDate).startsWith(String(state.seasonYear - r.age)) ? r.birthDate : `${state.seasonYear - r.age}-${String(rand(1, 12)).padStart(2, "0")}-${String(rand(1, 28)).padStart(2, "0")}`,
     birthRegion: r.birthRegion, highSchool: r.highSchool, college: r.college, nationality: "대한민국",
     isForeign: false, isDevelopmental: false, military: "미필", level: "2군", squad: "SECOND",
     pos: r.pos, age: r.age, potential: r.rawPot, durability: 55,
