@@ -447,6 +447,9 @@ function openFaPlayerPage(kind, idx) {
 const wlText = t => `${t.w || 0}승${t.d ? ` ${t.d}무` : ""} ${t.l || 0}패`;
 const gamesOf = t => (t.w || 0) + (t.l || 0) + (t.d || 0);
 const LIVE_MAX_INNINGS = 11;
+const PRESEASON_MAX_INNINGS = 9; // 시범경기는 연장전 없음
+const liveMaxInnings = ctx => ctx.postseason ? PS_MAX_INNINGS : ctx.preseason ? PRESEASON_MAX_INNINGS : LIVE_MAX_INNINGS;
+const liveDateLabel = ctx => ctx.preseason ? `🧢 시범경기 ${preseasonDateLabel(preseasonToday())}` : formatGameDateLabel(state.seasonYear, state.gamesPlayed);
 
 function winPct(w, l) {
   const gp = (w || 0) + (l || 0);
@@ -4324,34 +4327,71 @@ function preseasonMatchups(day) {
   for (let i = 0; i + 1 < teams.length; i += 2) out.push({ home: teams[i], away: teams[i + 1] });
   return out;
 }
-function preseasonDayStep() {
+const preseasonDateLabel = d => `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}(${WEEKDAY_KO[d.getDay()]})`;
+// 직접 지휘용 경기 준비. 입장 수입·로테이션 순번은 건드리지 않고, 선발은 일차에 맞춰 1선발부터 차례로
+function preseasonPrepareCtx(home, away) {
+  const day = preseasonState().day;
+  [home, away].forEach(t => ensureTeamLineup(t));
+  const starterOf = t => {
+    const keep = t.rotationIdx;
+    t.rotationIdx = (day - 1) % Math.max(1, t.rotationSize || 5);
+    try { return pickTodayStarter(t); } finally { t.rotationIdx = keep; }
+  };
+  const homeStarter = starterOf(home), awayStarter = starterOf(away);
+  return { homeTeam: home, awayTeam: away, isRival: false, att: Math.round(rollAttendance(home, { isWeekend: false, isRival: false }) * 0.4),
+    homeStarter, awayStarter, homeBatters: pickTodayBatters(home, awayStarter), awayBatters: pickTodayBatters(away, homeStarter),
+    dhPenalty: 0, preseason: true, day };
+}
+// 한 경기 결과를 시범경기 순위·내 팀 달력에 반영하고 뉴스 한 줄(HTML)을 돌려줌
+function preseasonRecord(home, away, sh, sa, note = "") {
+  const ps = preseasonState();
+  [[home, sh, sa], [away, sa, sh]].forEach(([t, my, op]) => { const r = ps.st[t.id] || (ps.st[t.id] = { w: 0, l: 0, d: 0 }); if (my > op) r.w++; else if (my < op) r.l++; else r.d++; });
+  const user = home.isUser ? home : away.isUser ? away : null;
+  const line = `${esc(away.name)} ${sa} - ${sh} ${esc(home.name)}${sh === sa ? " (무승부)" : ""}${esc(note)}`;
+  if (!user) return line;
+  if (!user.calLog || typeof user.calLog !== "object") user.calLog = {};
+  const isHome = user === home;
+  user.calLog[formatYmd(preseasonToday())] = { o: (isHome ? away : home).id, h: isHome, s: isHome ? sh : sa, a: isHome ? sa : sh, x: 1 };
+  return `<span class="highlight">[내 팀] ${line}</span>`;
+}
+// 마지막 날 모든 경기가 끝나면 시범경기 종료 (직접 지휘 경기가 있으면 그 경기를 마친 뒤에 호출)
+function preseasonWrapUp(items) {
+  const ps = preseasonState();
+  if (ps.done || ps.day < preseasonDates(state.seasonYear).length) return;
+  ps.done = true;
+  const order = preseasonStandings();
+  const u = getUserTeam(), ui = order.findIndex(x => x.t === u), ur = ps.st[u.id] || { w: 0, l: 0, d: 0 };
+  items.push(`시범경기 종료 · 1위 ${esc(order[0].t.name)} · 우리 팀 ${ui + 1}위 (${ur.w}승 ${ur.l}패${ur.d ? ` ${ur.d}무` : ""})`);
+  pushLeagueNews("시범경기", { 선수: `${state.seasonYear} 시범경기 종료 · 1위 ${order[0].t.name} (${order[0].r.w}승 ${order[0].r.l}패) · ${u.name} ${ui + 1}위` }, preseasonDateLabel(preseasonToday()));
+}
+// options.liveUser면 내 경기는 준비만 하고 ctx를 돌려줌 (경기 화면에서 진행)
+function preseasonDayStep(options = {}) {
   const ps = preseasonState(), ds = preseasonDates(state.seasonYear);
+  if (ps.day >= ds.length) { preseasonWrapUp([]); return null; } // 마지막 경기 도중 저장된 세이브
   ps.day += 1;
-  const date = ds[ps.day - 1], ymd = formatYmd(date);
-  const label = `${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}(${WEEKDAY_KO[date.getDay()]})`;
   const items = [];
+  let liveCtx = null;
   for (const { home, away } of preseasonMatchups(ps.day)) {
+    const mine = home.isUser || away.isUser;
+    if (mine && options.liveUser) { liveCtx = preseasonPrepareCtx(home, away); items.unshift(LIVE_LOG_PLACEHOLDER); continue; }
     const [sh, sa] = preseasonGameScore(home, away);
-    [[home, sh, sa], [away, sa, sh]].forEach(([t, my, op]) => { const r = ps.st[t.id] || (ps.st[t.id] = { w: 0, l: 0, d: 0 }); if (my > op) r.w++; else if (my < op) r.l++; else r.d++; });
-    const user = home.isUser ? home : away.isUser ? away : null;
-    const line = `${esc(away.name)} ${sa} - ${sh} ${esc(home.name)}${sh === sa ? " (무승부)" : ""}`;
-    if (user) {
-      if (!user.calLog || typeof user.calLog !== "object") user.calLog = {};
-      const isHome = user === home;
-      user.calLog[ymd] = { o: (isHome ? away : home).id, h: isHome, s: isHome ? sh : sa, a: isHome ? sa : sh, x: 1 };
-      items.unshift(`<span class="highlight">[내 팀] ${line}</span>`);
-    } else items.push(line);
+    const line = preseasonRecord(home, away, sh, sa);
+    if (mine) items.unshift(line); else items.push(line);
   }
-  const done = ps.day >= ds.length;
-  if (done) {
-    ps.done = true;
-    const order = preseasonStandings();
-    const u = getUserTeam(), ui = order.findIndex(x => x.t === u), ur = ps.st[u.id] || { w: 0, l: 0, d: 0 };
-    items.push(`시범경기 종료 · 1위 ${esc(order[0].t.name)} · 우리 팀 ${ui + 1}위 (${ur.w}승 ${ur.l}패${ur.d ? ` ${ur.d}무` : ""})`);
-    pushLeagueNews("시범경기", { 선수: `${state.seasonYear} 시범경기 종료 · 1위 ${order[0].t.name} (${order[0].r.w}승 ${order[0].r.l}패) · ${u.name} ${ui + 1}위` }, label);
-  }
-  state.logs.unshift({ title: `${label} 시범경기 ${ps.day}/${ds.length}일차`, items });
+  if (!liveCtx) preseasonWrapUp(items);
+  state.logs.unshift({ title: `${preseasonDateLabel(preseasonToday())} 시범경기 ${ps.day}/${ds.length}일차`, items });
   if (state.logs.length > 7) state.logs.length = 7;
+  return liveCtx;
+}
+// 직접 지휘(또는 감독 위임)로 치른 시범경기: 선수 기록·피로·부상·팬심에는 반영하지 않음
+function applyPreseasonResult(g) {
+  const { homeTeam, awayTeam } = g.ctx;
+  const byManager = g.opts.offense === "ai" && g.opts.pitching === "ai";
+  const line = preseasonRecord(homeTeam, awayTeam, g.home.runs, g.away.runs, byManager ? " · 감독 위임" : " · 직접 지휘");
+  const items = (state.logs[0] && state.logs[0].items) || [];
+  const i = items.indexOf(LIVE_LOG_PLACEHOLDER);
+  if (i >= 0) items[i] = line;
+  preseasonWrapUp(items);
 }
 function preseasonStandings() {
   const ps = preseasonState();
@@ -4991,7 +5031,7 @@ function runSingleDayStep(options = {}) {
     state.calendarDay = calDay() + 1;
     const ps = preseasonState();
     if (!ps.day && ps.pre > 0) { ps.pre -= 1; dailyFatigueRecovery && dailyFatigueRecovery(1); return null; } // 시범경기 전 대기일
-    preseasonDayStep(); return null;
+    return preseasonDayStep(options);
   }
   state.gamesPlayed += 1;
   state.teams.forEach(t => t.roster.forEach(p => { if (p.secondDraftDuty && p.level === "1군") p.secondDraftDuty.days = (p.secondDraftDuty.days || 0) + 1; }));
@@ -14632,7 +14672,7 @@ function liveAfterPlay(g) {
     g.home.line.push(0);
   } else {
     if (g.inning >= 9 && g.home.runs !== g.away.runs) { g.over = true; return; }
-    if (g.inning >= (g.ctx.postseason ? PS_MAX_INNINGS : LIVE_MAX_INNINGS)) { g.over = true; g.tie = true; livePush(g, `${g.inning}회 종료 · 무승부`, "is-big"); return; }
+    if (g.inning >= liveMaxInnings(g.ctx)) { g.over = true; g.tie = true; livePush(g, `${g.inning}회 종료 · 무승부`, "is-big"); return; }
     g.inning += 1; g.top = true;
     g.away.line.push(0);
   }
@@ -15039,8 +15079,9 @@ function liveFinish() {
   if (!live || !live.over) return;
   const g = live;
   const box = liveBuildBox(g);
-  if (g.ctx.postseason) {
-    applyPostseasonResult(g.ctx, g.home.runs, g.away.runs);
+  if (g.ctx.postseason || g.ctx.preseason) {
+    if (g.ctx.preseason) applyPreseasonResult(g);
+    else applyPostseasonResult(g.ctx, g.home.runs, g.away.runs);
     live = null;
     byId("liveGameScreen").style.display = "none";
     document.body.classList.remove("start-open");
@@ -15080,8 +15121,8 @@ function openLiveGame(ctx, onDone) {
   const home = ctx.homeTeam;
   const cap = home.stadiumCap || 20000;
   const fill = clampNum(0.5 + ((home.fanInterest ?? 50) - 50) * 0.006 + Math.random() * 0.3 + (ctx.postseason ? 0.4 : 0), 0.3, 1);
-  const month = ctx.postseason ? 10 : Math.min(9, 4 + Math.floor((state.gamesPlayed || 0) / 25));
-  const temp = { 4: 15, 5: 21, 6: 25, 7: 28, 8: 29, 9: 24, 10: 17 }[month] + rand(-3, 3);
+  const month = ctx.postseason ? 10 : ctx.preseason ? 3 : Math.min(9, 4 + Math.floor((state.gamesPlayed || 0) / 25));
+  const temp = { 3: 10, 4: 15, 5: 21, 6: 25, 7: 28, 8: 29, 9: 24, 10: 17 }[month] + rand(-3, 3);
   const sky = ["맑음", "맑음", "구름 조금", "흐림"][rand(0, 3)];
   const windDir = ["좌측 외야로", "우측 외야로", "홈 쪽으로", "중앙 외야로"][rand(0, 3)];
   g.pre = { attendance: typeof ctx.att === "number" ? ctx.att : Math.round(cap * fill / 10) * 10, temp, sky, wind: `${windDir} ${rand(1, 6)}m/s`, stadium: ctx.venue ? `${ctx.venue} (제2 홈구장)` : home.stadium || home.city || "홈구장", park: ctx.venue ? (f => `파크팩터 득점 ${f.r} · 홈런 ${f.hr}`)(parkPresetFor({ city: ctx.venue })) : parkFactorText(home) };
@@ -15324,7 +15365,7 @@ function liveRenderPre(g) {
   const sel = (k, cur) => `<select onchange="liveSetOpt('${k}', this.value)"><option value="user" ${cur === "user" ? "selected" : ""}>직접 지휘</option><option value="ai" ${cur === "ai" ? "selected" : ""}>${esc(mgr(user.team))} 감독에게 맡김</option></select>`;
   const p = g.pre;
   return `
-    <div class="lvp-bar"><span>${g.ctx.postseason ? `🍂 ${esc((PS_ROUNDS.find(d => d.key === g.ctx.seriesKey) || {}).name || "포스트시즌")} ${g.ctx.gameNo}차전` : formatGameDateLabel(state.seasonYear, state.gamesPlayed)} · ${esc(g.away.team.name)} @ ${esc(g.home.team.name)}</span>
+    <div class="lvp-bar"><span>${g.ctx.postseason ? `🍂 ${esc((PS_ROUNDS.find(d => d.key === g.ctx.seriesKey) || {}).name || "포스트시즌")} ${g.ctx.gameNo}차전` : liveDateLabel(g.ctx)} · ${esc(g.away.team.name)} @ ${esc(g.home.team.name)}</span>
       <span class="sub-info">${esc(p.stadium)}${p.park ? ` (${esc(p.park)})` : ""} · 관중 ${p.attendance.toLocaleString()}명 · ${esc(p.sky)} ${p.temp}°C · 바람 ${esc(p.wind)}</span></div>
     <div class="lvp-grid">
       <div class="lvp-opts pd-panel">
@@ -15336,7 +15377,7 @@ function liveRenderPre(g) {
         <div class="lvp-row"><span>전체</span><b>${esc(mgr(opp.team))} 감독</b></div>
         <div class="lvp-sec">일반</div>
         <div class="lvp-row"><span>지명타자</span><b>사용</b></div>
-        <div class="lvp-row"><span>최대 이닝</span><b>${g.ctx.postseason ? `${PS_MAX_INNINGS}회` : `${LIVE_MAX_INNINGS}회 (이후 무승부)`}</b></div>
+        <div class="lvp-row"><span>최대 이닝</span><b>${liveMaxInnings(g.ctx)}회${g.ctx.postseason ? "" : g.ctx.preseason ? " (연장 없음)" : " (이후 무승부)"}</b></div>
         <div class="lvp-btns">
           <button class="btn-main lv-big" onclick="liveStartGame(false)">경기 시작!</button>
           <button class="btn-sub" onclick="liveStartGame(true)">감독에게 맡기고 결과 보기</button>
@@ -15574,7 +15615,7 @@ function liveRenderPost(g) {
   return `
     <div class="lvb-head">
       <div class="lvb-match">${esc(g.away.team.name)} <span class="sub-info">@</span> ${esc(g.home.team.name)}</div>
-      <div class="sub-info">${g.ctx.postseason ? "포스트시즌" : formatGameDateLabel(state.seasonYear, state.gamesPlayed)}${g.pre ? ` · 관중 ${g.pre.attendance.toLocaleString()}명` : ""}</div>
+      <div class="sub-info">${g.ctx.postseason ? "포스트시즌" : liveDateLabel(g.ctx)}${g.pre ? ` · 관중 ${g.pre.attendance.toLocaleString()}명` : ""}</div>
       <div class="lv-final ${tie ? "" : won ? "is-win" : "is-loss"}">${tie ? "무승부" : won ? "승리!" : "패배"} ${g.away.runs} : ${g.home.runs}</div>
       ${box.tie ? "" : `<div class="sub-info">승 ${esc(box.wName)} · 패 ${esc(box.lName)}${box.svName ? ` · 세 ${esc(box.svName)}` : ""}</div>`}
     </div>
@@ -17144,7 +17185,7 @@ function renderHomeSummary(userTeam) {
         <div class="sub-info">승차 ${gb}${streak ? " · " + streak : ""} · ${isOffseason() ? `오프시즌 ${offseasonDateLabel(state.offseason.day)}` : formatGameDateLabel(state.seasonYear, state.gamesPlayed)}</div>
       </div>
     </div>
-    ${last10.length ? `<div class="home-form"><span class="sub-info">최근 ${last10.length}경기 ${w10}승${d10 ? ` ${d10}무` : ""} ${last10.length - w10 - d10}패</span><span class="form-dots">${dots}</span></div>` : `<div class="sub-info">아직 치른 경기가 없습니다. 상단의 <b>플레이 볼!</b>로 개막전을 시작하세요.</div>`}
+    ${last10.length ? `<div class="home-form"><span class="sub-info">최근 ${last10.length}경기 ${w10}승${d10 ? ` ${d10}무` : ""} ${last10.length - w10 - d10}패</span><span class="form-dots">${dots}</span></div>` : `<div class="sub-info">아직 치른 경기가 없습니다. 상단의 <b>플레이 볼!</b>로 ${preseasonActive() ? "시범경기를" : "개막전을"} 시작하세요.</div>`}
     ${hist[0] ? `<div class="home-last">${hist[0].won === null ? "➖" : hist[0].won ? "✅" : "❌"} ${esc(hist[0].text)}</div>` : ""}
     ${seasonDone ? `<div class="home-alert">${!state.postseason || state.postseason.year !== state.seasonYear
       ? "🏁 정규시즌 종료! [플레이 볼!]을 누르면 포스트시즌(와일드카드 → 준PO → PO → 한국시리즈)이 시작됩니다."
@@ -17155,7 +17196,7 @@ function renderHomeSummary(userTeam) {
     <div class="home-prestige">${prestigeBadgeHtml(userTeam)}</div>
     <label class="home-toggle">
       <input type="checkbox" ${state.liveGameMode ? "checked" : ""} onchange="toggleLiveGameMode(this.checked)" />
-      <span><b>내 경기 직접 지휘</b> <button type="button" class="help-btn" aria-label="직접 지휘 도움말" onclick="event.preventDefault();event.stopPropagation();notify('켜면 [플레이 볼!]에서 내 경기를 이닝마다 직접 진행합니다. (+7일·시즌 완주는 자동으로 진행)')">?</button></span>
+      <span><b>내 경기 직접 지휘</b> <button type="button" class="help-btn" aria-label="직접 지휘 도움말" onclick="event.preventDefault();event.stopPropagation();notify('켜면 [플레이 볼!]에서 내 경기를 이닝마다 직접 진행하거나 감독에게 맡길 수 있습니다. 시범경기·정규시즌·포스트시즌 모두 해당됩니다. (+7일·시즌 완주는 자동으로 진행)')">?</button></span>
     </label>
     <div class="home-links">
       <button class="btn-sm" onclick="showView('lineup');renderActiveTab('lineup')">라인업</button>
