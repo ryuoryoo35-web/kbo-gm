@@ -342,6 +342,7 @@ const NEWS_TEMPLATES = {
   "감독 경질/선임": ["{팀}, {선수} 감독 선임 발표 ({출신지역} 출신)"],
   "샐러리캡 제재": ["{팀}, 샐러리캡 초과 제재 적용 — 다음 시즌 예산 {금액} 차감"],
   올스타: ["{선수}"],
+  국제대회: ["{선수}"],
   시범경기: ["{선수}"],
   "트레이드 요청": ["[언해피] {팀} 소속 {선수}, 구단에 트레이드 요청 ({출신고})"]
 };
@@ -4411,6 +4412,77 @@ function allStarCheck(today) {
   state.allStarDone[y] = true;
   runAllStar(y);
 }
+/* ---------- 국제대회 소집 (9월): 아시안게임(2026·2030…) · 올림픽(2028·2032…) ----------
+   팀마다 1~3명 소집 (한 팀에서 미필은 최대 1명) → 약 2주 뒤 결과. 메달(병역 특례)에 성공하면 소집된 미필 선수 전원 면제
+   면제(메달) 확률: 아시안게임 약 80% · 올림픽 약 50% (대회마다 ±5% 흔들림) */
+const INTL_RESULT_DAYS = 16;
+function intlEventKind(year) { return year % 4 === 2 ? "AG" : year % 4 === 0 ? "OLY" : null; }
+const intlEventName = k => (k === "AG" ? "아시안게임" : "올림픽");
+function intlCallDate(year) { return new Date(year, 8, 1); }
+function intlCandidates(t) {
+  return (t.roster || []).filter(p => p.level === "1군" && !p.isForeign && (p.nationality || "대한민국") === "대한민국" && !isHurt(p) && p.military !== "복무중")
+    .sort((a, b) => getPlayerOvrMetrics(b).current2080 - getPlayerOvrMetrics(a).current2080);
+}
+function intlCallUp(year, kind) {
+  const ev = { year, kind, called: [], done: false, start: formatYmd(getCurrentSeasonDate()) };
+  state.teams.forEach(t => {
+    const want = rand(1, 3);
+    let mil = 0;
+    const picks = [];
+    // 상위권 선수 중에서 뽑되, 순서를 조금 섞어 매번 같은 선수만 뽑히지 않게
+    const pool = intlCandidates(t).slice(0, 8).map(p => ({ p, k: getPlayerOvrMetrics(p).current2080 + rand(-6, 6) })).sort((a, b) => b.k - a.k).map(x => x.p);
+    for (const p of pool) {
+      if (picks.length >= want) break;
+      if (p.military === "미필") { if (mil >= 1) continue; mil++; }
+      picks.push(p);
+    }
+    picks.forEach(p => ev.called.push({ id: p.id, teamId: t.id, name: p.name, pos: p.pos, mil: p.military === "미필" }));
+  });
+  if (!state.intlEvents || typeof state.intlEvents !== "object") state.intlEvents = {};
+  state.intlEvents[year] = ev;
+  const user = getUserTeam();
+  const mine = ev.called.filter(c => c.teamId === user.id);
+  const nm = intlEventName(kind);
+  pushLeagueNews("국제대회", { 선수: `${year} ${nm} 야구 대표팀 ${ev.called.length}명 소집 · 미필 ${ev.called.filter(c => c.mil).length}명` });
+  if (mine.length) pushLeagueNews("국제대회", { 선수: `${user.name} ${nm} 대표팀 소집: ${mine.map(c => `${c.name}(${c.pos}${c.mil ? "·미필" : ""})`).join(", ")}` });
+  try { notify(`🇰🇷 ${year} ${nm} 야구 대표팀 소집!\n우리 팀: ${mine.length ? mine.map(c => `${c.name}${c.mil ? " (미필)" : ""}`).join(", ") : "없음"}\n약 2주 뒤 결과가 나와요. 메달을 따면 미필 선수는 병역 면제!`); } catch (_) {}
+}
+function intlResolve(year) {
+  const ev = state.intlEvents && state.intlEvents[year];
+  if (!ev || ev.done) return;
+  ev.done = true;
+  const base = ev.kind === "AG" ? 0.8 : 0.5;
+  const chance = Math.max(0, Math.min(1, base + (Math.random() - 0.5) * 0.1));
+  ev.medal = Math.random() < chance;
+  ev.result = ev.kind === "AG" ? (ev.medal ? "금메달" : ["은메달", "동메달", "노메달"][rand(0, 2)]) : (ev.medal ? ["금메달", "은메달", "동메달"][rand(0, 2)] : "노메달");
+  const nm = intlEventName(ev.kind);
+  const exempted = [];
+  if (ev.medal) ev.called.filter(c => c.mil).forEach(c => {
+    const t = state.teams.find(x => x.id === c.teamId);
+    const p = t && t.roster.find(x => x.id === c.id);
+    if (p && p.military === "미필") { grantMilitaryExemption(p, `${year} ${nm} ${ev.result}`); exempted.push({ name: p.name, teamId: t.id }); }
+  });
+  ev.exempted = exempted;
+  pushLeagueNews("국제대회", { 선수: `${year} ${nm} 야구 대표팀 ${ev.result}${ev.medal ? ` · 병역 특례 ${exempted.length}명` : " · 병역 특례 없음"}` });
+  const user = getUserTeam();
+  const mineEx = exempted.filter(x => x.teamId === user.id);
+  const mineMil = ev.called.filter(c => c.teamId === user.id && c.mil);
+  if (mineEx.length) (state.seasonSummaryExtra = state.seasonSummaryExtra || []).push(`🎖️ ${nm} ${ev.result} · ${mineEx.map(x => x.name).join(", ")} 병역 면제`);
+  try { notify(`🏅 ${year} ${nm} 야구: ${ev.result}!${mineEx.length ? `\n우리 팀 ${mineEx.map(x => x.name).join(", ")} 병역 면제!` : mineMil.length ? `\n아쉽게도 ${mineMil.map(c => c.name).join(", ")}은(는) 면제를 받지 못했어요.` : ""}`); } catch (_) {}
+}
+// 매일: 9월 1일 이후 첫 경기일에 소집, 16일 뒤 결과 (정규시즌이 먼저 끝나면 그때 결과)
+function intlEventCheck(today) {
+  const y = state.seasonYear, kind = intlEventKind(y);
+  if (!kind) return;
+  const ev = state.intlEvents && state.intlEvents[y];
+  if (!ev) { if (formatYmd(today) >= formatYmd(intlCallDate(y))) intlCallUp(y, kind); return; }
+  if (!ev.done) { const [sy0, sm0, sd0] = String(ev.start).split("-").map(Number); const d0 = new Date(sy0, sm0 - 1, sd0); if ((today - d0) / 86400000 >= INTL_RESULT_DAYS) intlResolve(y); }
+}
+function intlResolvePending() {
+  const ev = state.intlEvents && state.intlEvents[state.seasonYear];
+  if (ev && !ev.done) intlResolve(state.seasonYear);
+}
+
 function runAllStar(y) {
   const { dream, nanum } = allStarSides();
   const user = getUserTeam();
@@ -4876,6 +4948,7 @@ function runSingleDayStep(options = {}) {
   if (state.coachMarketPending) { state.coachMarketPending = false; processCoachMarketFill(); }
   // 정규시즌 종료 → 다음 [플레이 볼!]에 해가 바뀌고 오프시즌(12/1~1/31) 시작. 오프시즌엔 경기 없이 협상만 진행
   if (isRegularSeasonOver()) {
+    try { intlResolvePending(); } catch (e) { console.warn(e); }
     if (!state.postseason || state.postseason.year !== state.seasonYear) { startPostseason(); return null; }
     if (!state.postseason.done) return postseasonDayStep(options);
     advanceNextSeasonYear(); startOffseason(); return null;
@@ -4901,6 +4974,7 @@ function runSingleDayStep(options = {}) {
   try { const prev = state.gamesPlayed > 1 ? gameDayToDate(state.seasonYear, state.gamesPlayed - 1) : null; dailyFatigueRecovery(prev ? Math.max(1, Math.round((today - prev) / 86400000)) : 3); } catch (e) { console.warn(e); }
   try { forcedEnlistCheck(today); } catch (e) { console.warn(e); } // 만 29세 생일이 된 미필 → 즉시 현역 입대
   try { allStarCheck(today); } catch (e) { console.warn(e); } // 올스타 휴식기를 지나면 퓨처스·올스타전 개최
+  try { intlEventCheck(today); } catch (e) { console.warn(e); } // 아시안게임·올림픽 해: 9월 대표팀 소집 → 결과(병역 특례)
   const isMakeupDay = state.gamesPlayed > SEASON_GAMES;
   // 주간 처리는 일요일 경기 뒤에 한 번 (기존: 7경기일마다 → 실제 달력과 어긋남)
   const isWeeklyTick = today.getDay() === 0;
@@ -5708,6 +5782,7 @@ function calEvents(user, year) {
   add(new Date(year, FOREIGN_SWAP_DEADLINE.m - 1, FOREIGN_SWAP_DEADLINE.d), "🌏", "외국인 선수 교체 마감");
   if (allStarBreakOn(year)) { const as = allStarDate(year); add(new Date(year, as.getMonth(), as.getDate() - 2), "⏸️", "올스타 휴식기 시작 (목~일 경기 없음)"); add(new Date(year, as.getMonth(), as.getDate() - 1), "⭐", "퓨처스 올스타전 (명단 발표)"); add(as, "🌟", "KBO 올스타전"); }
   add(firstWeekday(year, 5, 0), "🎖️", "상무 전역 (6월 기수)");
+  if (intlEventKind(year)) { const nm = intlEventName(intlEventKind(year)); add(intlCallDate(year), "🇰🇷", `${nm} 야구 대표팀 소집 (팀당 1~3명 · 메달 시 미필 병역 면제)`); add(new Date(year, 8, 1 + INTL_RESULT_DAYS), "🏅", `${nm} 야구 결과 (예정)`); }
   // 오프시즌 (지난 12월 ~ 1월): 드래프트 · 연봉 일정
   const off = day => new Date(year - 1, 11, 1 + day);
   try { add(off(draftDayIndex()), "📝", "신인 드래프트"); add(off(secondDraftDayIndex()), "📝", "2차 드래프트"); } catch (_) {}
