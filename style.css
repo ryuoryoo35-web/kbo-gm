@@ -1723,7 +1723,7 @@ td.role-cell { word-break: keep-all; min-width: 4.5em; }
 .clickable-name.is-intl { color: #93c5fd; text-decoration-color: #93c5fd; }
 .clickable-name.is-intl::after, .intl-mark {
   content: ""; display: inline-block; width: 0.95em; height: 0.95em; margin-left: 4px; vertical-align: -0.1em; border-radius: 50%;
-  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Ccircle cx='10' cy='10' r='10' fill='%230047A0'/%3E%3Cpath d='M0 10a10 10 0 0 1 20 0a5 5 0 0 1-10 0a5 5 0 0 0-10 0z' fill='%23CD2E3A'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Ccircle cx='10' cy='10' r='10' fill='%230047A0'/%3E%3Cpath d='M20 10a10 10 0 0 0-20 0a5 5 0 0 0 10 0a5 5 0 0 1 10 0z' fill='%23CD2E3A'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
   box-shadow: 0 0 0 1.5px #fff; text-decoration: none;
 }
 .pd-intl { background: rgba(59, 130, 246, 0.2) !important; color: #bfdbfe !important; }
