@@ -175,7 +175,7 @@ function injuryStatusText(inj, p = null) {
   if (!inj) return "";
   const il = injuryIl(inj, p);
   const head = il ? `${il}일 부상자 명단` : "출전 불가 (부상자 명단 미등록)";
-  if (inj.daysLeft > 0) return `${head} · ${injuryName(inj)} (회복까지 ${inj.daysLeft}일${il && inj.ilLeft > 0 ? ` · 최소 등록 ${inj.ilLeft}일 남음` : ""})`;
+  if (inj.daysLeft > 0) return `${head} · ${injuryName(inj)} (${inj.intl ? "복귀" : "회복"}까지 ${inj.daysLeft}일${il && inj.ilLeft > 0 ? ` · 최소 등록 ${inj.ilLeft}일 남음` : ""})`;
   return inj.ilLeft > 0 ? `${head} · ${injuryName(inj)} 회복 · 최소 등록 기간 ${inj.ilLeft}일 남음` : `${head} · ${injuryName(inj)} 회복 · 엔트리 등록 가능`;
 }
 // 에디터: 로스터 상태가 IL일 때만 명단 종류 · 부상 일수 · 부상명 입력칸 표시
@@ -1000,8 +1000,9 @@ function recallWaitDays(p) {
   return Math.max(1, d);
 }
 // 이름 표시: 부상 중이면 빨간 이름 + 적십자, 아니면 1군 재등록 대기 표시
-const recallNameCls = p => isHurt(p) ? " is-hurt" : recallWaitDays(p) ? " recall-wait" : "";
-const recallNameTitle = p => isHurt(p) ? ` title="부상: ${esc(injuryName(p.injury))} · ${p.injury.daysLeft}일 남음"` : recallWaitDays(p) ? ` title="1군 재등록까지 ${recallWaitDays(p)}일"` : "";
+const isIntlDuty = p => !!(p && p.injury && p.injury.intl && p.injury.daysLeft > 0);
+const recallNameCls = p => isIntlDuty(p) ? " is-intl" : isHurt(p) ? " is-hurt" : recallWaitDays(p) ? " recall-wait" : "";
+const recallNameTitle = p => isIntlDuty(p) ? ` title="${esc(injuryName(p.injury))} · 복귀까지 약 ${p.injury.daysLeft}일"` : isHurt(p) ? ` title="부상: ${esc(injuryName(p.injury))} · ${p.injury.daysLeft}일 남음"` : recallWaitDays(p) ? ` title="1군 재등록까지 ${recallWaitDays(p)}일"` : "";
 function recallWaitBtn(p) {
   const d = recallWaitDays(p);
   return `<button class="btn-xs" disabled title="1군 말소 후 10일이 지나야 재등록 가능 (${esc(p.recallDate)}부터)">재등록 D-${d}</button>`;
@@ -4436,7 +4437,12 @@ function intlCallUp(year, kind) {
       if (p.military === "미필") { if (mil >= 1) continue; mil++; }
       picks.push(p);
     }
-    picks.forEach(p => ev.called.push({ id: p.id, teamId: t.id, name: p.name, pos: p.pos, mil: p.military === "미필" }));
+    picks.forEach(p => {
+      ev.called.push({ id: p.id, teamId: t.id, name: p.name, pos: p.pos, mil: p.military === "미필" });
+      // 소집 기간: 부상자처럼 출전 불가 (부상자 명단 등록 가능) · 이름 옆 태극 문양
+      p.injury = { name: `${intlEventName(kind)} 대표팀 소집`, part: "", daysLeft: INTL_RESULT_DAYS, total: INTL_RESULT_DAYS, rec: 10, il: 0, ilLeft: 0, severe: false, intl: year };
+    });
+    if (picks.length) { try { if (!t.isUser) autoManageTeamEntries(t); ensureTeamLineup(t); } catch (e) { console.warn(e); } }
   });
   if (!state.intlEvents || typeof state.intlEvents !== "object") state.intlEvents = {};
   state.intlEvents[year] = ev;
@@ -4445,7 +4451,7 @@ function intlCallUp(year, kind) {
   const nm = intlEventName(kind);
   pushLeagueNews("국제대회", { 선수: `${year} ${nm} 야구 대표팀 ${ev.called.length}명 소집 · 미필 ${ev.called.filter(c => c.mil).length}명` });
   if (mine.length) pushLeagueNews("국제대회", { 선수: `${user.name} ${nm} 대표팀 소집: ${mine.map(c => `${c.name}(${c.pos}${c.mil ? "·미필" : ""})`).join(", ")}` });
-  try { notify(`🇰🇷 ${year} ${nm} 야구 대표팀 소집!\n우리 팀: ${mine.length ? mine.map(c => `${c.name}${c.mil ? " (미필)" : ""}`).join(", ") : "없음"}\n약 2주 뒤 결과가 나와요. 메달을 따면 미필 선수는 병역 면제!`); } catch (_) {}
+  try { notify(`🇰🇷 ${year} ${nm} 야구 대표팀 소집!\n우리 팀: ${mine.length ? mine.map(c => `${c.name}${c.mil ? " (미필)" : ""}`).join(", ") : "없음"}\n소집 기간(약 2주)에는 출전할 수 없고, 선수단에서 부상자 명단(IL)에 올릴 수 있어요.\n메달을 따면 미필 선수는 병역 면제!`); } catch (_) {}
 }
 function intlResolve(year) {
   const ev = state.intlEvents && state.intlEvents[year];
@@ -4463,6 +4469,14 @@ function intlResolve(year) {
     if (p && p.military === "미필") { grantMilitaryExemption(p, `${year} ${nm} ${ev.result}`); exempted.push({ name: p.name, teamId: t.id }); }
   });
   ev.exempted = exempted;
+  // 대표팀 복귀: 소집 표시 해제 (부상자 명단에 올린 내 선수는 직접 엔트리 등록)
+  ev.called.forEach(c => {
+    const t = state.teams.find(x => x.id === c.teamId);
+    const p = t && t.roster.find(x => x.id === c.id);
+    if (!p || !p.injury || p.injury.intl !== year) return;
+    if (p.level === "IL" && t.isUser) { p.injury.daysLeft = 0; p.injury.ilLeft = 0; p.injury.readyNoticed = true; }
+    else { p.injury = null; if (p.level === "IL") { p.level = "2군"; p.squad = "SECOND"; } }
+  });
   pushLeagueNews("국제대회", { 선수: `${year} ${nm} 야구 대표팀 ${ev.result}${ev.medal ? ` · 병역 특례 ${exempted.length}명` : " · 병역 특례 없음"}` });
   const user = getUserTeam();
   const mineEx = exempted.filter(x => x.teamId === user.id);
@@ -4996,7 +5010,7 @@ function runSingleDayStep(options = {}) {
           const st2t = p.level !== "1군" ? getSecondTeamForFirstTeam(t) : null;
           const tr = (st2t && staffForRole(st2t, ["트레이너", "재활코치"], "heal")) || staffForRole(t, ["트레이너", "재활코치"], "heal");
           const trainer = tr ? 50 + (ensureCoachRatings(tr.s).heal - 50) * tr.eff : 50;
-          p.injury.daysLeft = Math.max(0, p.injury.daysLeft - 7 - Math.round((trainer - 50) / 10)); // 트레이너 부상 회복 능력 ±3일
+          if (!p.injury.intl) p.injury.daysLeft = Math.max(0, p.injury.daysLeft - 7 - Math.round((trainer - 50) / 10)); // 트레이너 부상 회복 능력 ±3일 (국제대회 소집은 대회 결과 날 복귀)
           injuryIl(p.injury, p);
           if (p.level === "IL") p.injury.ilLeft = Math.max(0, (p.injury.ilLeft || 0) - 7); // 10일/60일 명단 최소 등록 기간
           if (p.injury.daysLeft === 0 && p.level !== "IL") p.injury = null;
@@ -5219,7 +5233,7 @@ function autoStopReasons(w) {
   const u = getUserTeam(), out = [];
   (state.tradeOffers || []).filter(o => !w.offers.has(o.id)).forEach(o => { const f = getTeamById(o.fromTeamId); out.push(`📨 ${f ? teamShort(f) : ""} 트레이드 제의`); });
   (state.extensionRequests || []).filter(e => !w.ext.has((e.player && e.player.id) || "")).forEach(e => out.push(`✍️ ${e.player ? e.player.name : ""} ${e.foreign ? "외국인 재계약" : "재계약 요청"}`));
-  u.roster.filter(p => isHurt(p) && !w.hurt.has(p.id)).forEach(p => out.push(`🩹 ${p.name} 부상 (${injuryName(p.injury)} ${p.injury.daysLeft}일)`));
+  u.roster.filter(p => isHurt(p) && !isIntlDuty(p) && !w.hurt.has(p.id)).forEach(p => out.push(`🩹 ${p.name} 부상 (${injuryName(p.injury)} ${p.injury.daysLeft}일)`));
   u.roster.filter(p => p.unhappy && !w.unhappy.has(p.id)).forEach(p => out.push(`😠 ${p.name} 불만`));
   (state.news || []).slice(0, 40).filter(n => !w.news.has(n.id) && !["등록", "말소"].includes(n.category) && String(n.title || "").includes(u.name) && !/재계약 요청|트레이드 제의/.test(n.title)).forEach(n => out.push(`📰 ${String(n.title).slice(0, 40)}`));
   return [...new Set(out)];
@@ -7734,9 +7748,9 @@ function renderPlayerProfileHtml(p, team) {
   const mood = p.unhappy ? `<span class="res-loss">😠 불만 (트레이드 요청)</span>` : loyalty >= 70 ? "😊 좋음" : loyalty >= 40 ? "🙂 보통" : "😐 서먹함";
   const header = `
     <div class="pd-hero">
-      <div class="pd-hero-name"><span class="pd-num">${numText(p)}</span> ${esc(p.name)}${isHurt(p) ? `<span class="hurt-cross" title="부상">✚</span>` : ""}${team && team.id !== -1 ? franchiseMarkHtml(p, team) : ""}${p.nickname ? ` <span class="pd-nick">"${esc(p.nickname)}"</span>` : ""}</div>
+      <div class="pd-hero-name"><span class="pd-num">${numText(p)}</span> ${esc(p.name)}${isIntlDuty(p) ? `<span class="intl-mark" title="국제대회 소집"></span>` : isHurt(p) ? `<span class="hurt-cross" title="부상">✚</span>` : ""}${team && team.id !== -1 ? franchiseMarkHtml(p, team) : ""}${p.nickname ? ` <span class="pd-nick">"${esc(p.nickname)}"</span>` : ""}</div>
       <div class="pd-hero-sub">${personCodeHtml(p)}${posKorean(p)} | ${esc(team.name)} | ${handText(p)} | ${p.age}세 | ${p.heightCm || "-"}cm · ${p.weightKg || "-"}kg | 연봉 ${salaryText(p)}</div>
-      ${isHurt(p) ? `<div class="pd-recall pd-hurt">✚ 부상: ${esc(injuryName(p.injury))} · 복귀까지 ${p.injury.daysLeft}일</div>` : ""}
+      ${isIntlDuty(p) ? `<div class="pd-recall pd-intl">🇰🇷 ${esc(injuryName(p.injury))} · 복귀까지 약 ${p.injury.daysLeft}일 (부상자 명단에 올릴 수 있어요)</div>` : isHurt(p) ? `<div class="pd-recall pd-hurt">✚ 부상: ${esc(injuryName(p.injury))} · 복귀까지 ${p.injury.daysLeft}일</div>` : ""}
       ${recallWaitDays(p) ? `<div class="pd-recall">⏳ 1군 재등록까지 ${recallWaitDays(p)}일 <span class="sub-info">(${esc(p.recallDate)}부터 등록 가능)</span></div>` : ""}
       ${team.id !== -1 ? `<div class="mt-6">${team.isUser ? `<button class="btn-xs btn-danger-xs" onclick="releaseUserPlayer('${p.id}', true)">✂️ 방출</button> ` : ""}${team.isUser && p.isDevelopmental ? `<button class="btn-xs" onclick="convertDevelopmental(${team.id}, '${p.id}')">정식 선수 전환</button> ` : ""}<button class="btn-xs" onclick="toggleCompare('${p.id}')">${compareIds.includes(p.id) ? "✓ 비교 목록에 있음" : "+ 선수 비교에 추가"}</button>${compareIds.length ? ` <button class="btn-xs" onclick="openCompare()">비교 보기 (${compareIds.length})</button>` : ""}</div>` : ""}
     </div>
