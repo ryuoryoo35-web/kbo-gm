@@ -14694,19 +14694,29 @@ function liveAiOffense(g) {
 /* ---------- 투구 단위 엔진 ----------
    타석 결과 확률(liveOutcomeProbs)은 그대로 두고, 공 하나하나(볼·스트라이크·파울·몸에 맞는 공·인플레이)의 확률을
    볼카운트 마르코프 모델로 역산해 볼넷·삼진 비율이 기존과 같도록 맞춤 → 밸런스 유지 */
+// 타자의 신중함(pat 0~1): 클수록 초구·이른 카운트에 덜 치고 지켜보며, 2스트라이크 뒤엔 파울로 버팀
+// → 볼넷·삼진·안타 비율은 그대로 두고 타석당 투구 수만 늘어남 (1이면 평균 타석 약 4구)
+const LIVE_PATIENCE = 1;
 const LIVE_FIT_CACHE = new Map();
+const liveCountRates = (pat, pB, pS, pH) => [0, 1, 2, 3].map(b => [0, 1, 2].map(s => {
+  const B = pB * (1 + [0, 0, 0, -0.3][b] * pat); // 3볼에선 투수가 존으로 던짐
+  const S = pS * (1 + [1.0, 0.2, -0.4][s] * pat), F = 0.18 + [-0.06, 0.01, 0.09][s] * pat;
+  return { pB: B, pS: S, pF: F, pH, pX: 1 - B - S - F - pH };
+}));
+// m.by[b][s]: 볼 b개 · 스트라이크 s개일 때 공 하나의 확률
 function liveCountDP(m) {
   const memo = new Array(12);
   const f = (b, s) => {
     const key = b * 3 + s;
     if (memo[key]) return memo[key];
-    const r = { bb: 0, k: 0, h: 0, x: 0 };
-    const add = (o, w) => { r.bb += o.bb * w; r.k += o.k * w; r.h += o.h * w; r.x += o.x * w; };
-    if (b === 3) r.bb += m.pB; else add(f(b + 1, s), m.pB);
-    if (s === 2) r.k += m.pS; else add(f(b, s + 1), m.pS + m.pF);
-    r.h += m.pH; r.x += m.pX;
-    const norm = s === 2 ? 1 - m.pF : 1; // 2스트라이크 파울은 제자리
-    r.bb /= norm; r.k /= norm; r.h /= norm; r.x /= norm;
+    const q = m.by[b][s];
+    const r = { bb: 0, k: 0, h: 0 };
+    const add = (o, w) => { r.bb += o.bb * w; r.k += o.k * w; r.h += o.h * w; };
+    if (b === 3) r.bb += q.pB; else add(f(b + 1, s), q.pB);
+    if (s === 2) r.k += q.pS; else add(f(b, s + 1), q.pS + q.pF);
+    r.h += q.pH;
+    const norm = s === 2 ? 1 - q.pF : 1; // 2스트라이크 파울은 제자리
+    r.bb /= norm; r.k /= norm; r.h /= norm;
     memo[key] = r;
     return r;
   };
@@ -14715,21 +14725,32 @@ function liveCountDP(m) {
 function liveFitPitchModel(pr) {
   const key = `${pr.bb.toFixed(3)}|${pr.k.toFixed(3)}|${pr.hbp.toFixed(3)}`;
   if (LIVE_FIT_CACHE.has(key)) return LIVE_FIT_CACHE.get(key);
-  const m = { pB: 0.36, pS: 0.2, pF: 0.18, pH: 0.003, pX: 0.25 };
-  const setX = () => { m.pX = 1 - m.pB - m.pS - m.pF - m.pH; };
+  let m;
+  // 삼진·볼넷이 아주 많은 타석은 신중함을 다 주면 삼진 비율을 못 맞추므로, 맞을 때까지 조금씩 낮춤
+  for (let pat = LIVE_PATIENCE; ; pat = Math.max(0, pat - 0.2)) {
+    m = liveFitAtPatience(pr, pat);
+    if (pat <= 0 || Math.abs(liveCountDP(m).k - pr.k) < 0.003) break;
+  }
+  if (LIVE_FIT_CACHE.size > 3000) LIVE_FIT_CACHE.clear();
+  LIVE_FIT_CACHE.set(key, m);
+  return m;
+}
+function liveFitAtPatience(pr, pat) {
+  const m = { pB: 0.36, pS: 0.2, pH: 0.003, by: null };
+  const set = () => { m.by = liveCountRates(pat, m.pB, m.pS, m.pH); };
   // 바깥: 볼 확률(볼넷 맞춤) / 안쪽: 스트라이크 확률(삼진 맞춤) 이분법
   const fitS = () => {
-    let lo = 0.02, hi = Math.max(0.03, 0.97 - m.pB - m.pF - m.pH);
-    for (let i = 0; i < 28; i++) { m.pS = (lo + hi) / 2; setX(); if (liveCountDP(m).k < pr.k) lo = m.pS; else hi = m.pS; }
+    // 어느 카운트에서도 인플레이 확률이 3% 아래로 내려가지 않는 범위에서만
+    const s0 = liveCountRates(pat, m.pB, 1, m.pH)[0];
+    let lo = 0.01, hi = Math.max(0.02, Math.min(...s0.map(q => (0.97 - m.pB - q.pF - m.pH) / q.pS)));
+    for (let i = 0; i < 24; i++) { m.pS = (lo + hi) / 2; set(); if (liveCountDP(m).k < pr.k) lo = m.pS; else hi = m.pS; }
   };
   for (let rep = 0; rep < 3; rep++) {
     let lo = 0.08, hi = 0.62;
-    for (let i = 0; i < 28; i++) { m.pB = (lo + hi) / 2; fitS(); if (liveCountDP(m).bb < pr.bb) lo = m.pB; else hi = m.pB; }
+    for (let i = 0; i < 24; i++) { m.pB = (lo + hi) / 2; fitS(); if (liveCountDP(m).bb < pr.bb) lo = m.pB; else hi = m.pB; }
     m.pH = clampNum(m.pH * pr.hbp / Math.max(1e-5, liveCountDP(m).h), 0.0005, 0.02);
   }
   fitS();
-  if (LIVE_FIT_CACHE.size > 3000) LIVE_FIT_CACHE.clear();
-  LIVE_FIT_CACHE.set(key, m);
   return m;
 }
 function liveInPlayOutcome(pr) {
@@ -14784,7 +14805,7 @@ function livePitch(g, intent = "normal") {
   const bat = liveBatSide(g), fld = liveFieldSide(g);
   const b = liveCurBatter(g), rec = liveCurRec(fld);
   const pr = liveOutcomeProbs(b, rec);
-  const m = liveFitPitchModel(pr);
+  const m = liveFitPitchModel(pr).by[Math.min(3, g.count.b)][Math.min(2, g.count.s)];
   // 도루: 투구와 동시에 주자가 뜀 (타자는 공을 지켜봄)
   if (intent === "steal2" || intent === "steal3" || intent === "double") {
     if (intent === "double") { liveSteal(g, 2, true); if (g.outs < 3) liveSteal(g, 1, true); }
