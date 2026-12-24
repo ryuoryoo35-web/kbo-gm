@@ -884,6 +884,7 @@ body.start-open { overflow: hidden; }
 }
 
 /* ---------- v5. 직접 지휘 경기 화면 ---------- */
+.modal-backdrop.is-over-live { z-index: 920; } /* 경기 화면(880)·시작 화면(900)보다 위 */
 .live-screen {
   position: fixed;
   inset: 0;

@@ -481,6 +481,7 @@ function notify(message, title = "알림") {
   }
   setText("actionModalTitle", title);
   setHtml("actionModalBody", esc(message).replace(/\n/g, "<br>"));
+  backdrop.classList.toggle("is-over-live", document.body.classList.contains("start-open")); // 경기·시작 화면 위에 보이게
   backdrop.style.display = "flex";
 }
 
@@ -15186,13 +15187,17 @@ function liveRenderLineupPick(g) {
   const { side, bats, pits } = liveLineupPickOpts();
   const d = g.lineupDraft;
   const stam = p => { const v = typeof staminaOf === "function" ? staminaOf(p) : 100; return ` · 체력 ${Math.round(v)}`; };
-  const batOpt = (cur) => bats.map(p => `<option value="${esc(String(p.id))}" ${String(p.id) === String(cur) ? "selected" : ""}>${esc(p.name)} (${p.pos} · ${liveHand(p)}${stam(p)})</option>`).join("");
+  const batOpt = (cur) => `<option value="">-- 선택 --</option>` + bats.map(p => `<option value="${esc(String(p.id))}" ${String(p.id) === String(cur) ? "selected" : ""}>${esc(p.name)} (${p.pos} · ${liveHand(p)}${stam(p)})</option>`).join("");
   const posOpt = cur => `<option value="">-</option>` + LINEUP_DEFENSE_SLOTS.map(x => `<option value="${x}" ${x === cur ? "selected" : ""}>${x}</option>`).join("");
   const opp = liveOther(g, side), oppSp = opp.pitchers[0].p;
   return `
     <div class="lvp-bar"><span>${esc(side.team.name)} 오늘 라인업 설정</span><span class="sub-info">상대 선발 ${esc(oppSp.name)} (${liveThrow(oppSp)})</span></div>
     <div class="pd-panel lvl-pick">
-      <div class="table-wrap"><table class="lvp-tbl"><thead><tr><th>#</th><th class="ta-left">타자</th><th>수비</th></tr></thead><tbody>
+      <div class="hstack">
+        <button class="btn-sub btn-sm" onclick="liveClearLineupPick()">모두 지우기</button>
+        <button class="btn-sub btn-sm" onclick="liveOpenLineupPick()">되돌리기</button>
+      </div>
+      <div class="table-wrap mt-10"><table class="lvp-tbl"><thead><tr><th>#</th><th class="ta-left">타자</th><th>수비</th></tr></thead><tbody>
         ${d.order.map((id, i) => `<tr><td>${i + 1}</td><td class="ta-left"><select aria-label="${i + 1}번 타자" onchange="liveDraftSet('bat', ${i}, this.value)">${batOpt(id)}</select></td><td><select aria-label="${i + 1}번 수비" onchange="liveDraftSet('pos', ${i}, this.value)">${posOpt(d.pos[i])}</select></td></tr>`).join("")}
       </tbody></table></div>
       <div class="field mt-10"><label for="lvlSp">선발투수</label><select id="lvlSp" onchange="liveDraftSet('sp', 0, this.value)">${pits.map(p => `<option value="${esc(String(p.id))}" ${String(p.id) === String(d.sp) ? "selected" : ""}>${esc(p.name)} (${p.pos} · ${liveThrow(p)}${stam(p)})</option>`).join("")}</select></div>
@@ -15203,6 +15208,13 @@ function liveRenderLineupPick(g) {
       </div>
     </div>`;
 }
+// 모두 지우기: 타순 9자리와 수비 위치를 비움 (선발투수는 그대로). [되돌리기]는 이 창을 처음 열었을 때의 라인업으로
+function liveClearLineupPick() {
+  const d = live && live.lineupDraft; if (!d) return;
+  d.order = d.order.map(() => "");
+  d.pos = d.pos.map(() => "");
+  renderLiveGame();
+}
 function liveDraftSet(kind, i, val) {
   const d = live && live.lineupDraft; if (!d) return;
   if (kind === "sp") d.sp = val;
@@ -15211,7 +15223,7 @@ function liveDraftSet(kind, i, val) {
     if (j >= 0) d.pos[j] = d.pos[i]; // 겹치면 서로 바꿈
     d.pos[i] = val;
   } else {
-    const j = d.order.findIndex((x, k) => k !== i && String(x) === String(val));
+    const j = val ? d.order.findIndex((x, k) => k !== i && String(x) === String(val)) : -1; // 빈칸끼리는 바꾸지 않음
     if (j >= 0) d.order[j] = d.order[i]; // 이미 다른 타순이면 서로 바꿈
     else { const pl = liveUserSide(live).team.roster.find(p => String(p.id) === String(val)); if (pl && !d.pos[i]) d.pos[i] = ""; }
     d.order[i] = val;
